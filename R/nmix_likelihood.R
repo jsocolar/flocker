@@ -60,10 +60,10 @@ nmix_poisson_betabinomial <- function() {
     links = c("identity", "identity", "identity"), type = "int",
     loop = FALSE,
     vars = c("ff_unit_offsets", "ff_max_count", "ff_sum_count",
-             "ff_log_factorial"))
+             "ff_log_factorial", "ff_max_terms"))
 }
 
-nmix_poisson_betabinomial_stanvars <- function(auxiliary) {
+nmix_poisson_betabinomial_stanvars <- function(auxiliary, max_terms) {
   source <- paste(readLines(system.file("stan", "nmix_poisson_betabinomial.stan",
     package = "flocker", mustWork = TRUE)), collapse = "\n")
   declarations <- c(
@@ -71,15 +71,19 @@ nmix_poisson_betabinomial_stanvars <- function(auxiliary) {
     ff_unit_offsets = "array[ff_nunit + 1] int<lower=1> ff_unit_offsets;",
     ff_max_count = "array[ff_nunit] int<lower=0> ff_max_count;",
     ff_sum_count = "array[ff_nunit] int<lower=0> ff_sum_count;",
-    ff_log_factorial = "vector[ff_nunit] ff_log_factorial;"
+    ff_log_factorial = "vector[ff_nunit] ff_log_factorial;",
+    ff_max_terms = "int<lower=1> ff_max_terms;"
   )
   vars <- brms::stanvar(scode = source, block = "functions")
   for (name in names(declarations)) {
+    if (name == "ff_max_terms") next
     value <- auxiliary[[name]]
     if (name != "ff_nunit") value <- as.array(value)
     vars <- vars + brms::stanvar(value, name,
       scode = declarations[[name]], block = "data")
   }
+  vars <- vars + brms::stanvar(as.integer(max_terms), "ff_max_terms",
+    scode = declarations[["ff_max_terms"]], block = "data")
   vars
 }
 

@@ -16,7 +16,8 @@ nmix(
   threads = NULL,
   ...,
   family = c("poisson_binomial", "poisson_betabinomial"),
-  f_precision = ~1
+  f_precision = ~1,
+  max_terms = 100000L
 )
 
 nmix_stancode(
@@ -28,7 +29,8 @@ nmix_stancode(
   threads = NULL,
   ...,
   family = c("poisson_binomial", "poisson_betabinomial"),
-  f_precision = ~1
+  f_precision = ~1,
+  max_terms = 100000L
 )
 
 nmix_standata(
@@ -40,7 +42,8 @@ nmix_standata(
   threads = NULL,
   ...,
   family = c("poisson_binomial", "poisson_betabinomial"),
-  f_precision = ~1
+  f_precision = ~1,
+  max_terms = 100000L
 )
 
 get_nmix_prior(
@@ -52,7 +55,8 @@ get_nmix_prior(
   threads = NULL,
   ...,
   family = c("poisson_binomial", "poisson_betabinomial"),
-  f_precision = ~1
+  f_precision = ~1,
+  max_terms = 100000L
 )
 }
 \arguments{
@@ -85,6 +89,10 @@ It is used only with \code{family = "poisson_betabinomial"} and defaults
 to an intercept-only model. Precision is parameterized as
 \code{phi = exp(eta)} with detection shapes \code{alpha = p * phi} and
 \code{beta = (1 - p) * phi}, where \code{p = plogis(f_det)}.}
+
+\item{max_terms}{Maximum number of abundance values summed per unit for the
+beta-binomial family. If the requested error bound is not met before this
+limit, the likelihood rejects the parameter state. Defaults to 100000.}
 }
 \value{
 \code{nmix()} returns a \code{brmsfit} with additional class

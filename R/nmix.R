@@ -22,6 +22,9 @@
 #'   to an intercept-only model. Precision is parameterized as
 #'   \code{phi = exp(eta)} with detection shapes \code{alpha = p * phi} and
 #'   \code{beta = (1 - p) * phi}, where \code{p = plogis(f_det)}.
+#' @param max_terms Maximum number of abundance values summed per unit for the
+#'   beta-binomial family. If the requested error bound is not met before this
+#'   limit, the likelihood rejects the parameter state. Defaults to 100000.
 #' @details Autoregressive terms are not supported.
 #'
 #'   Detection and beta-binomial precision intercepts and group/spline standard
@@ -54,13 +57,13 @@
 nmix <- function(f_abund, f_det, data, data2 = NULL, prior = NULL,
                  threads = NULL, ..., family = c("poisson_binomial",
                                                    "poisson_betabinomial"),
-                 f_precision = ~1) {
+                 f_precision = ~1, max_terms = 100000L) {
   if (!is.character(family)) {
     stop("nmix() supplies the brms family internally; choose 'poisson_binomial' or 'poisson_betabinomial'.")
   }
   family <- match.arg(family)
   nmix_("model", f_abund, f_det, data, data2, prior, threads,
-        family, f_precision, ...)
+        family, f_precision, max_terms, ...)
 }
 
 #' @rdname nmix
@@ -68,13 +71,13 @@ nmix <- function(f_abund, f_det, data, data2 = NULL, prior = NULL,
 nmix_stancode <- function(f_abund, f_det, data, data2 = NULL, prior = NULL,
                            threads = NULL, ..., family = c("poisson_binomial",
                                                              "poisson_betabinomial"),
-                           f_precision = ~1) {
+                           f_precision = ~1, max_terms = 100000L) {
   if (!is.character(family)) {
     stop("nmix() supplies the brms family internally; choose 'poisson_binomial' or 'poisson_betabinomial'.")
   }
   family <- match.arg(family)
   nmix_("code", f_abund, f_det, data, data2, prior, threads,
-        family, f_precision, ...)
+        family, f_precision, max_terms, ...)
 }
 
 #' @rdname nmix
@@ -82,13 +85,13 @@ nmix_stancode <- function(f_abund, f_det, data, data2 = NULL, prior = NULL,
 nmix_standata <- function(f_abund, f_det, data, data2 = NULL, prior = NULL,
                            threads = NULL, ..., family = c("poisson_binomial",
                                                              "poisson_betabinomial"),
-                           f_precision = ~1) {
+                           f_precision = ~1, max_terms = 100000L) {
   if (!is.character(family)) {
     stop("nmix() supplies the brms family internally; choose 'poisson_binomial' or 'poisson_betabinomial'.")
   }
   family <- match.arg(family)
   nmix_("data", f_abund, f_det, data, data2, prior, threads,
-        family, f_precision, ...)
+        family, f_precision, max_terms, ...)
 }
 
 #' @rdname nmix
@@ -96,23 +99,31 @@ nmix_standata <- function(f_abund, f_det, data, data2 = NULL, prior = NULL,
 get_nmix_prior <- function(f_abund, f_det, data, data2 = NULL, prior = NULL,
                             threads = NULL, ..., family = c("poisson_binomial",
                                                               "poisson_betabinomial"),
-                            f_precision = ~1) {
+                            f_precision = ~1, max_terms = 100000L) {
   if (!is.character(family)) {
     stop("nmix() supplies the brms family internally; choose 'poisson_binomial' or 'poisson_betabinomial'.")
   }
   family <- match.arg(family)
   nmix_("prior", f_abund, f_det, data, data2, prior, threads,
-        family, f_precision, ...)
+        family, f_precision, max_terms, ...)
 }
 
 nmix_ <- function(output, f_abund, f_det, data, data2, prior, threads,
-                  family, f_precision, ...) {
+                  family, f_precision, max_terms, ...) {
   dots <- list(...)
   if (!is.character(family) || length(family) != 1L ||
       !family %in% c("poisson_binomial", "poisson_betabinomial")) {
     stop("nmix() supplies the brms family internally; choose 'poisson_binomial' or 'poisson_betabinomial'.")
   }
   beta_binomial <- identical(family, "poisson_betabinomial")
+  if (length(max_terms) != 1L || is.na(max_terms) ||
+      !is.finite(max_terms) || max_terms < 1 || max_terms != floor(max_terms) ||
+      max_terms > .Machine$integer.max) {
+    stop("max_terms must be a positive integer no larger than .Machine$integer.max.")
+  }
+  if (!beta_binomial && max_terms != 100000L) {
+    stop("max_terms is only used with family = 'poisson_betabinomial'.")
+  }
   validate_no_time_series_terms(list(f_abund, f_det, f_precision, dots$autocor))
   if (!is.null(threads)) {
     stop("Threading is not currently supported for N-mixture models.")
@@ -173,6 +184,10 @@ nmix_ <- function(output, f_abund, f_det, data, data2, prior, threads,
   if (!identical(auxiliary$ff_unit_offsets, expected_offsets)) {
     stop("N-mixture unit offsets do not match the packed rows.")
   }
+  if (beta_binomial && max_terms - 1L >
+      .Machine$integer.max - max(auxiliary$ff_max_count)) {
+    stop("max_terms plus the largest observed count must fit in a Stan integer.")
+  }
 
   # Construct calls rather than deparsing, preserving each formula's environment.
   det <- set_formula_response(f_det, quote(ff_y))
@@ -181,7 +196,7 @@ nmix_ <- function(output, f_abund, f_det, data, data2, prior, threads,
     precision <- set_formula_response(f_precision, quote(phi))
     formula <- brms::bf(det, precision, abund)
     brms_family <- nmix_poisson_betabinomial()
-    stanvars <- nmix_poisson_betabinomial_stanvars(auxiliary)
+    stanvars <- nmix_poisson_betabinomial_stanvars(auxiliary, max_terms)
   } else {
     formula <- brms::bf(det, abund)
     brms_family <- nmix_poisson_binomial()
