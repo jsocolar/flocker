@@ -1,0 +1,565 @@
+---
+title: "Adaptive and fixed-cutoff Poisson beta-binomial N-mixture likelihoods"
+output:
+  html_document:
+    toc: true
+params:
+  output_dir: null
+---
+
+## Purpose and scope
+
+This benchmark compares the adaptive Poisson beta-binomial likelihood with
+fixed-cutoff sums and with recursive evaluation of the same adaptive sum. The
+fixed cutoffs match the Poisson-binomial benchmark: `K = 1000` and
+`K = max(10, 10 * count)`. The recursive versions use the same initial
+endpoint and expansion rule as the adaptive likelihood, but check the tail
+criterion on three schedules: only at the planned endpoint, every term, and
+every 10 terms. The adaptive vectorized likelihood is the implementation in
+`inst/stan/nmix_poisson_betabinomial.stan`.
+
+We use 2, 5, and 10 visits; equal observed counts from 0 to 100 by 20; mean
+detection probability 0.5; and expected abundance `max(1, 2 * count)`. To
+represent different amounts of beta-binomial overdispersion, log precision is
+set to `log(2)`, `log(10)`, or `log(50)`. These are evaluation points for the
+likelihood kernel, not simulated datasets or posterior fits. Twenty identical
+units are evaluated per gradient call, matching the likelihood's total-error
+tolerance allocation across units.
+
+The `K=1000` sum is the numerical reference for likelihood and gradient error
+in this grid. We time reverse-mode gradients with RStan, rotating method order
+across three timing rounds and calibrating each round to about 0.08 seconds.
+Compilation and initialization are excluded. The benchmark is about the local
+likelihood kernel, not whole-model sampling speed. It is a development study,
+excluded from the CRAN source package.
+
+## Setup
+
+Knit from a flocker source checkout with `pkgload`, `rstan`, and a working Stan
+C++ toolchain. By default, result files are written to a temporary directory;
+pass `params = list(output_dir = "/path/to/results")` to retain them.
+
+
+``` r
+knitr::opts_chunk$set(fig.path = 'figures/nmix_betabinomial_benchmark/', fig.retina = 2)
+package_root <- normalizePath(getwd())
+while (!file.exists(file.path(package_root, 'DESCRIPTION'))) {
+  parent <- dirname(package_root)
+  if (identical(parent, package_root)) stop('Render from within the flocker checkout.')
+  package_root <- parent
+}
+stopifnot(read.dcf(file.path(package_root, 'DESCRIPTION'))[1, 'Package'] == 'flocker')
+pkgload::load_all(package_root, helpers = FALSE, quiet = TRUE)
+library(rstan)
+output_dir <- params$output_dir
+if (is.null(output_dir)) output_dir <- tempfile('flocker-nmix-betabinomial-benchmark-')
+dir.create(output_dir, recursive = TRUE, showWarnings = FALSE)
+output_dir <- normalizePath(output_dir, mustWork = TRUE)
+```
+
+## Stan implementations
+
+The vectorized adaptive method is included directly from the package source.
+The recursive methods update each log term using the exact adjacent-term
+ratio. Checkpoint intervals affect only when the tail criterion is evaluated;
+all three recursive methods use the same expansion jump as the vectorized
+adaptive likelihood.
+
+
+``` r
+source_code <- paste(readLines(system.file('stan', 'nmix_poisson_betabinomial.stan',
+  package = 'flocker', mustWork = TRUE)), collapse='\n')
+extra_functions <- '
+real nmix_betabinomial_exact_log_ratio(int n, array[] int y,
+    vector alpha, vector beta, real log_lambda) {
+  real out = nmix_betabinomial_log_rho(n, log_lambda, y);
+  for (t in 1:num_elements(y))
+    out += log(n - y[t] + beta[t]) - log(n + alpha[t] + beta[t]);
+  return out;
+}
+int nmix_betabinomial_tail_pass(real log_last, real log_sum, int endpoint,
+    real log_lambda, array[] int y, real log_tolerance) {
+  real log_rho = nmix_betabinomial_log_rho(endpoint, log_lambda, y);
+  if (is_nan(log_rho) || log_rho >= 0) return 0;
+  return log_last + log_rho - log1m_exp(log_rho) <= log_sum + log_tolerance;
+}
+real nmix_betabinomial_fixed_lpmf(array[] int y, vector mu, vector lp_phi,
+    real lp_lambda, int K, real log_factorial) {
+  int m = max(y);
+  int T = num_elements(y);
+  vector[T] alpha;
+  vector[T] beta;
+  for (t in 1:T) {
+    alpha[t] = exp(log_inv_logit(mu[t]) + lp_phi[t]);
+    beta[t] = exp(log1m_inv_logit(mu[t]) + lp_phi[t]);
+  }
+  return log_sum_exp(nmix_betabinomial_log_terms_block(m, K - m + 1,
+    y, alpha, beta, lp_lambda, exp(lp_lambda), log_factorial));
+}
+real nmix_betabinomial_recursive_adaptive_lpmf(array[] int y, vector mu,
+    vector lp_phi, real lp_lambda, int max_count, int sum_count,
+    real log_factorial, int nunit, int max_terms, int check_every) {
+  int T = num_elements(y);
+  int m = max_count;
+  int max_endpoint = m + max_terms - 1;
+  vector[T] alpha;
+  vector[T] beta;
+  real lambda = exp(lp_lambda);
+  real sum_p = 0;
+  real data_abundance;
+  real heuristic_target;
+  int heuristic_end;
+  int krho;
+  int planned_end;
+  int endpoint = m - 1;
+  int since_check = 0;
+  int checked_endpoint = -1;
+  real log_sum = negative_infinity();
+  real log_last = negative_infinity();
+  real log_tolerance = log(1e-6) - log(nunit);
+  for (t in 1:T) {
+    real p = inv_logit(mu[t]);
+    alpha[t] = exp(log_inv_logit(mu[t]) + lp_phi[t]);
+    beta[t] = exp(log1m_inv_logit(mu[t]) + lp_phi[t]);
+    sum_p += p;
+  }
+  krho = nmix_betabinomial_find_krho(m, lp_lambda, y, max_endpoint);
+  if (sum_p > 0) data_abundance = sum_count / sum_p;
+  else data_abundance = positive_infinity();
+  heuristic_target = fmin(lambda + 4 * sqrt(lambda), 1.5 * data_abundance);
+  if (max_endpoint - m < 20) heuristic_end = max_endpoint;
+  else heuristic_end = m + 20;
+  if (heuristic_end < heuristic_target) {
+    int lo = heuristic_end;
+    int hi = max_endpoint;
+    while (hi - lo > 1) {
+      int mid = lo + (hi - lo) / 2;
+      if (mid >= heuristic_target) hi = mid;
+      else lo = mid;
+    }
+    heuristic_end = hi;
+  }
+  planned_end = max(heuristic_end, krho);
+  while (1) {
+    while (endpoint < planned_end) {
+      real next_log_term;
+      int should_check;
+      if (endpoint == m - 1)
+        next_log_term = nmix_betabinomial_log_term(m, y, alpha, beta,
+          lp_lambda, lambda, log_factorial);
+      else
+        next_log_term = log_last + nmix_betabinomial_exact_log_ratio(
+          endpoint, y, alpha, beta, lp_lambda);
+      endpoint += 1;
+      log_sum = log_sum_exp(log_sum, next_log_term);
+      log_last = next_log_term;
+      since_check += 1;
+      should_check = endpoint == planned_end;
+      if (check_every > 0 && since_check >= check_every) should_check = 1;
+      if (should_check) {
+        if (nmix_betabinomial_tail_pass(log_last, log_sum, endpoint,
+              lp_lambda, y, log_tolerance)) return log_sum;
+        since_check = 0;
+        checked_endpoint = endpoint;
+      }
+    }
+    if (checked_endpoint != endpoint &&
+        nmix_betabinomial_tail_pass(log_last, log_sum, endpoint,
+          lp_lambda, y, log_tolerance)) return log_sum;
+    {
+      real log_rho = nmix_betabinomial_log_rho(endpoint, lp_lambda, y);
+      real log_gap = log_last + log_rho - log1m_exp(log_rho)
+                     - log_sum - log_tolerance;
+      real jump_target = log_gap / -log_rho + 1;
+      int jump = 1;
+      if (jump_target >= 100000) jump = 100000;
+      else if (jump_target > 1) {
+        int lo = 1;
+        int hi = 100000;
+        while (hi - lo > 1) {
+          int mid = lo + (hi - lo) / 2;
+          if (mid >= jump_target) hi = mid;
+          else lo = mid;
+        }
+        jump = hi;
+      }
+      if (jump > max_endpoint - endpoint) planned_end = max_endpoint;
+      else planned_end = endpoint + jump;
+      if (endpoint >= max_endpoint)
+        reject("Recursive adaptive benchmark exceeded max_terms.");
+    }
+  }
+}
+'
+code <- paste0('functions {\n', source_code, '\n', extra_functions, '\n}
+data {
+  int T; array[T] int y; int M; int sum_y; real log_factorial;
+  int K_count; int max_terms; int batch; int method;
+}
+parameters { real lp_lambda; vector[T] mu; vector[T] lp_phi; }
+model {
+  for (i in 1:batch) {
+    if (method == 1) target += nmix_betabinomial_fixed_lpmf(y | mu, lp_phi, lp_lambda, 1000, log_factorial);
+    else if (method == 2) target += nmix_betabinomial_fixed_lpmf(y | mu, lp_phi, lp_lambda, K_count, log_factorial);
+    else if (method == 3) target += nmix_poisson_betabinomial_unit_lpmf(y | mu, lp_phi, lp_lambda, M, sum_y, log_factorial, batch, max_terms);
+    else if (method == 4) target += nmix_betabinomial_recursive_adaptive_lpmf(y | mu, lp_phi, lp_lambda, M, sum_y, log_factorial, batch, max_terms, 0);
+    else if (method == 5) target += nmix_betabinomial_recursive_adaptive_lpmf(y | mu, lp_phi, lp_lambda, M, sum_y, log_factorial, batch, max_terms, 1);
+    else target += nmix_betabinomial_recursive_adaptive_lpmf(y | mu, lp_phi, lp_lambda, M, sum_y, log_factorial, batch, max_terms, 10);
+  }
+}')
+sm <- stan_model(model_code = code)
+```
+
+## Run the benchmark
+
+The fixed methods use vectorized blocks through their selected cutoff. The
+adaptive vectorized method is the package implementation. Recursive methods
+are: same planned-endpoint checkpoints as the package, checks after every
+term, and checks after each 10 terms (also checking at the planned endpoint).
+The first recursive variant isolates serial term evaluation from checkpoint
+frequency; the latter two also test whether more frequent opportunities to
+stop compensate for serial evaluation.
+
+
+``` r
+timed <- function(f, calls) unname(system.time(for (i in seq_len(calls)) f())[['elapsed']])
+settings <- expand.grid(T = c(2L, 5L, 10L), count = seq.int(0L, 100L, 20L),
+                        precision = c(2, 10, 50))
+batch <- 20L
+method_names <- c('fixed_K1000', 'fixed_K10x', 'adaptive_vectorized',
+                  'recursive_same_schedule', 'recursive_every_term',
+                  'recursive_every_10')
+results <- vector('list', nrow(settings))
+for (case in seq_len(nrow(settings))) {
+  T <- settings$T[case]
+  count <- settings$count[case]
+  precision <- settings$precision[case]
+  y <- rep(count, T)
+  lambda <- max(1, 2 * count)
+  max_terms <- as.integer(100 * max(1L, count))
+  K_count <- as.integer(max(10L, 10L * count))
+  d <- list(T = T, y = as.array(as.integer(y)), M = as.integer(count),
+    sum_y = as.integer(sum(y)), log_factorial = sum(lgamma(y + 1)),
+    K_count = K_count, max_terms = max_terms, batch = batch)
+  init <- list(list(lp_lambda = log(lambda), mu = as.array(rep(0, T)),
+                    lp_phi = as.array(rep(log(precision), T))))
+  fits <- lapply(seq_along(method_names), function(method) sampling(sm,
+    data = c(d, list(method = as.integer(method))), algorithm = 'Fixed_param',
+    chains = 1, iter = 1, warmup = 0, refresh = 0, seed = 1, init = init))
+  pars <- c(log(lambda), rep(0, T), rep(log(precision), T))
+  lp <- vapply(fits, function(fit) log_prob(fit, pars), numeric(1)) / batch
+  gradient <- lapply(fits, function(fit) as.numeric(grad_log_prob(fit, pars)) / batch)
+  loglik_error <- abs(lp - lp[1])
+  gradient_error <- vapply(gradient, function(g) max(abs(g - gradient[[1]])), numeric(1))
+  for (fit in fits) for (i in 1:5) grad_log_prob(fit, pars)
+  calls <- vapply(fits, function(fit) {
+    elapsed <- timed(function() grad_log_prob(fit, pars), 10L)
+    as.integer(max(10, ceiling(10 * 0.08 / max(elapsed, 0.001))))
+  }, integer(1))
+  times <- matrix(NA_real_, 3, length(fits))
+  for (round in 1:3) for (method in ((seq_along(fits) + round - 2) %% length(fits)) + 1) {
+    gc()
+    times[round, method] <- 1e6 * timed(function() grad_log_prob(fits[[method]], pars),
+      calls[method]) / calls[method] / batch
+  }
+  results[[case]] <- data.frame(T = T, count = count, precision = precision,
+    lambda = lambda, max_terms = max_terms, K_count = K_count,
+    as.list(setNames(apply(times, 2, median), paste0(method_names, '_us'))),
+    as.list(setNames(loglik_error, paste0(method_names, '_loglik_error'))),
+    as.list(setNames(gradient_error, paste0(method_names, '_gradient_error'))))
+  write.csv(do.call(rbind, results[seq_len(case)]),
+            file.path(output_dir, 'progress.csv'), row.names = FALSE)
+  cat(sprintf('T=%d count=%d phi=%g adaptive=%.2fus recursive(1)=%.2fus\n',
+    T, count, precision, median(times[, 3]), median(times[, 5])))
+  flush.console()
+  rm(fits)
+  gc()
+}
+```
+
+```
+## T=2 count=0 phi=2 adaptive=16.25us recursive(1)=3.25us
+## T=5 count=0 phi=2 adaptive=32.61us recursive(1)=4.25us
+## T=10 count=0 phi=2 adaptive=61.19us recursive(1)=5.44us
+## T=2 count=20 phi=2 adaptive=303.57us recursive(1)=16.00us
+## T=5 count=20 phi=2 adaptive=645.00us recursive(1)=42.50us
+## T=10 count=20 phi=2 adaptive=1235.00us recursive(1)=108.11us
+## T=2 count=40 phi=2 adaptive=590.00us recursive(1)=27.61us
+## T=5 count=40 phi=2 adaptive=1250.00us recursive(1)=83.33us
+## T=10 count=40 phi=2 adaptive=2380.00us recursive(1)=218.42us
+## T=2 count=60 phi=2 adaptive=895.00us recursive(1)=40.45us
+## T=5 count=60 phi=2 adaptive=1910.00us recursive(1)=125.00us
+## T=10 count=60 phi=2 adaptive=3635.00us recursive(1)=319.23us
+## T=2 count=80 phi=2 adaptive=1195.00us recursive(1)=54.79us
+## T=5 count=80 phi=2 adaptive=2605.00us recursive(1)=170.00us
+## T=10 count=80 phi=2 adaptive=4770.00us recursive(1)=430.00us
+## T=2 count=100 phi=2 adaptive=1505.00us recursive(1)=67.74us
+## T=5 count=100 phi=2 adaptive=3225.00us recursive(1)=207.50us
+## T=10 count=100 phi=2 adaptive=6060.00us recursive(1)=550.00us
+## T=2 count=0 phi=10 adaptive=17.25us recursive(1)=3.13us
+## T=5 count=0 phi=10 adaptive=37.31us recursive(1)=4.31us
+## T=10 count=0 phi=10 adaptive=64.66us recursive(1)=5.00us
+## T=2 count=20 phi=10 adaptive=303.85us recursive(1)=15.92us
+## T=5 count=20 phi=10 adaptive=665.00us recursive(1)=43.26us
+## T=10 count=20 phi=10 adaptive=1250.00us recursive(1)=110.81us
+## T=2 count=40 phi=10 adaptive=600.00us recursive(1)=28.36us
+## T=5 count=40 phi=10 adaptive=1275.00us recursive(1)=85.42us
+## T=10 count=40 phi=10 adaptive=2415.00us recursive(1)=219.44us
+## T=2 count=60 phi=10 adaptive=915.00us recursive(1)=41.11us
+## T=5 count=60 phi=10 adaptive=1940.00us recursive(1)=127.42us
+## T=10 count=60 phi=10 adaptive=3785.00us recursive(1)=326.92us
+## T=2 count=80 phi=10 adaptive=1205.00us recursive(1)=55.48us
+## T=5 count=80 phi=10 adaptive=2570.00us recursive(1)=168.75us
+## T=10 count=80 phi=10 adaptive=4855.00us recursive(1)=430.00us
+## T=2 count=100 phi=10 adaptive=1510.00us recursive(1)=68.97us
+## T=5 count=100 phi=10 adaptive=3220.00us recursive(1)=210.00us
+## T=10 count=100 phi=10 adaptive=6060.00us recursive(1)=545.00us
+## T=2 count=0 phi=50 adaptive=16.67us recursive(1)=3.19us
+## T=5 count=0 phi=50 adaptive=33.04us recursive(1)=3.81us
+## T=10 count=0 phi=50 adaptive=64.18us recursive(1)=5.11us
+## T=2 count=20 phi=50 adaptive=307.69us recursive(1)=15.00us
+## T=5 count=20 phi=50 adaptive=655.00us recursive(1)=42.70us
+## T=10 count=20 phi=50 adaptive=1235.00us recursive(1)=109.46us
+## T=2 count=40 phi=50 adaptive=595.00us recursive(1)=27.99us
+## T=5 count=40 phi=50 adaptive=1270.00us recursive(1)=84.38us
+## T=10 count=40 phi=50 adaptive=2390.00us recursive(1)=218.42us
+## T=2 count=60 phi=50 adaptive=915.00us recursive(1)=41.58us
+## T=5 count=60 phi=50 adaptive=1925.00us recursive(1)=126.67us
+## T=10 count=60 phi=50 adaptive=3610.00us recursive(1)=323.08us
+## T=2 count=80 phi=50 adaptive=1195.00us recursive(1)=55.48us
+## T=5 count=80 phi=50 adaptive=2515.00us recursive(1)=168.00us
+## T=10 count=80 phi=50 adaptive=4785.00us recursive(1)=430.00us
+## T=2 count=100 phi=50 adaptive=1495.00us recursive(1)=68.10us
+## T=5 count=100 phi=50 adaptive=3175.00us recursive(1)=207.50us
+## T=10 count=100 phi=50 adaptive=6020.00us recursive(1)=540.00us
+```
+
+``` r
+results <- do.call(rbind, results)
+write.csv(results, file.path(output_dir, 'results.csv'), row.names = FALSE)
+```
+
+## Results
+
+All times are median microseconds per unit. Fixed-cutoff methods can be faster
+or slower depending on how many terms they include. The adaptive methods are
+compared with the `K=1000` sum for both value and gradient error; value error
+is the truncation-accuracy criterion, while gradient error is reported as a
+sampling-efficiency diagnostic.
+
+
+``` r
+time_columns <- paste0(method_names, '_us')
+knitr::kable(results[c('T', 'count', 'precision', 'K_count', time_columns)],
+  digits = 3, row.names = FALSE,
+  caption = 'Gradient evaluation time in microseconds per unit')
+```
+
+
+
+Table: Gradient evaluation time in microseconds per unit
+
+|  T| count| precision| K_count| fixed_K1000_us| fixed_K10x_us| adaptive_vectorized_us| recursive_same_schedule_us| recursive_every_term_us| recursive_every_10_us|
+|--:|-----:|---------:|-------:|--------------:|-------------:|----------------------:|--------------------------:|-----------------------:|---------------------:|
+|  2|     0|         2|      10|        140.000|         4.063|                 16.250|                     18.750|                   3.250|                 2.813|
+|  5|     0|         2|      10|        300.000|         7.562|                 32.609|                     36.087|                   4.250|                 4.938|
+| 10|     0|         2|      10|        610.000|        12.921|                 61.194|                     61.940|                   5.438|                 8.625|
+|  2|    20|         2|     200|        151.852|        27.239|                303.571|                    368.182|                  16.000|                13.109|
+|  5|    20|         2|     200|        318.182|        58.955|                645.000|                    765.000|                  42.500|                37.826|
+| 10|    20|         2|     200|        630.000|       118.919|               1235.000|                   1330.000|                 108.108|                97.674|
+|  2|    40|         2|     400|        139.655|        52.740|                590.000|                    740.000|                  27.612|                22.813|
+|  5|    40|         2|     400|        315.385|       114.286|               1250.000|                   1510.000|                  83.333|                72.222|
+| 10|    40|         2|     400|        610.000|       250.000|               2380.000|                   2675.000|                 218.421|               195.238|
+|  2|    60|         2|     600|        137.500|        78.889|                895.000|                   1105.000|                  40.449|                34.783|
+|  5|    60|         2|     600|        311.538|       176.087|               1910.000|                   2270.000|                 125.000|               107.692|
+| 10|    60|         2|     600|        610.000|       354.545|               3635.000|                   4030.000|                 319.231|               289.286|
+|  2|    80|         2|     800|        138.333|       107.692|               1195.000|                   1500.000|                  54.795|                44.944|
+|  5|    80|         2|     800|        311.538|       252.941|               2605.000|                   3060.000|                 170.000|               146.000|
+| 10|    80|         2|     800|        600.000|       480.000|               4770.000|                   5365.000|                 430.000|               386.364|
+|  2|   100|         2|    1000|        136.667|       138.333|               1505.000|                   1870.000|                  67.742|                57.534|
+|  5|   100|         2|    1000|        311.538|       307.692|               3225.000|                   3825.000|                 207.500|               184.091|
+| 10|   100|         2|    1000|        595.000|       585.000|               6060.000|                   6790.000|                 550.000|               480.000|
+|  2|     0|        10|      10|        141.379|         4.125|                 17.250|                     18.750|                   3.125|                 3.000|
+|  5|     0|        10|      10|        323.077|         8.250|                 37.313|                     38.261|                   4.312|                 5.500|
+| 10|     0|        10|      10|        610.000|        13.670|                 64.655|                     63.710|                   5.000|                 8.500|
+|  2|    20|        10|     200|        153.846|        27.950|                303.846|                    386.364|                  15.918|                13.500|
+|  5|    20|        10|     200|        329.167|        60.484|                665.000|                    775.000|                  43.258|                37.500|
+| 10|    20|        10|     200|        645.000|       120.588|               1250.000|                   1365.000|                 110.811|               100.000|
+|  2|    40|        10|     400|        146.552|        53.704|                600.000|                    760.000|                  28.358|                23.292|
+|  5|    40|        10|     400|        325.000|       121.429|               1275.000|                   1535.000|                  85.417|                73.148|
+| 10|    40|        10|     400|        635.000|       244.118|               2415.000|                   2705.000|                 219.444|               200.000|
+|  2|    60|        10|     600|        144.828|        81.000|                915.000|                   1140.000|                  41.111|                35.217|
+|  5|    60|        10|     600|        326.923|       181.818|               1940.000|                   2320.000|                 127.419|               109.459|
+| 10|    60|        10|     600|        630.000|       386.364|               3785.000|                   4090.000|                 326.923|               300.000|
+|  2|    80|        10|     800|        143.103|       114.865|               1205.000|                   1520.000|                  55.479|                47.191|
+|  5|    80|        10|     800|        319.231|       247.059|               2570.000|                   3075.000|                 168.750|               146.429|
+| 10|    80|        10|     800|        615.000|       485.000|               4855.000|                   5415.000|                 430.000|               386.364|
+|  2|   100|        10|    1000|        137.500|       141.071|               1510.000|                   1890.000|                  68.966|                58.209|
+|  5|   100|        10|    1000|        303.846|       303.571|               3220.000|                   4020.000|                 210.000|               182.609|
+| 10|   100|        10|    1000|        585.000|       590.000|               6060.000|                   6755.000|                 545.000|               480.000|
+|  2|     0|        50|      10|        144.444|         4.250|                 16.667|                     18.944|                   3.187|                 2.938|
+|  5|     0|        50|      10|        311.538|         7.812|                 33.043|                     38.272|                   3.813|                 5.237|
+| 10|     0|        50|      10|        605.000|        13.670|                 64.179|                     64.516|                   5.112|                 8.688|
+|  2|    20|        50|     200|        146.154|        29.478|                307.692|                    385.000|                  15.000|                13.500|
+|  5|    20|        50|     200|        326.923|        58.955|                655.000|                    770.000|                  42.697|                37.826|
+| 10|    20|        50|     200|        635.000|       115.152|               1235.000|                   1340.000|                 109.459|               100.000|
+|  2|    40|        50|     400|        142.857|        52.740|                595.000|                    755.000|                  27.985|                23.383|
+|  5|    40|        50|     400|        319.231|       118.571|               1270.000|                   1540.000|                  84.375|                72.222|
+| 10|    40|        50|     400|        625.000|       233.333|               2390.000|                   2705.000|                 218.421|               195.238|
+|  2|    60|        50|     600|        148.276|        81.250|                915.000|                   1125.000|                  41.584|                36.087|
+|  5|    60|        50|     600|        319.231|       186.364|               1925.000|                   2285.000|                 126.667|               109.459|
+| 10|    60|        50|     600|        605.000|       354.167|               3610.000|                   4020.000|                 323.077|               292.857|
+|  2|    80|        50|     800|        136.667|       107.692|               1195.000|                   1495.000|                  55.479|                45.506|
+|  5|    80|        50|     800|        303.846|       236.111|               2515.000|                   3035.000|                 168.000|               146.429|
+| 10|    80|        50|     800|        595.000|       470.000|               4785.000|                   5340.000|                 430.000|               381.818|
+|  2|   100|        50|    1000|        135.000|       133.871|               1495.000|                   1865.000|                  68.103|                57.534|
+|  5|   100|        50|    1000|        300.000|       296.429|               3175.000|                   3815.000|                 207.500|               180.435|
+| 10|   100|        50|    1000|        600.000|       595.000|               6020.000|                   6680.000|                 540.000|               490.000|
+
+``` r
+error_columns <- c(paste0(method_names[-1], '_loglik_error'),
+                   paste0(method_names[-1], '_gradient_error'))
+knitr::kable(results[c('T', 'count', 'precision', error_columns)],
+  digits = 10, row.names = FALSE,
+  caption = 'Absolute likelihood and gradient differences from the K=1000 sum')
+```
+
+
+
+Table: Absolute likelihood and gradient differences from the K=1000 sum
+
+|  T| count| precision| fixed_K10x_loglik_error| adaptive_vectorized_loglik_error| recursive_same_schedule_loglik_error| recursive_every_term_loglik_error| recursive_every_10_loglik_error| fixed_K10x_gradient_error| adaptive_vectorized_gradient_error| recursive_same_schedule_gradient_error| recursive_every_term_gradient_error| recursive_every_10_gradient_error|
+|--:|-----:|---------:|-----------------------:|--------------------------------:|------------------------------------:|---------------------------------:|-------------------------------:|-------------------------:|----------------------------------:|--------------------------------------:|-----------------------------------:|---------------------------------:|
+|  2|     0|         2|                   1e-10|                                0|                                    0|                          2.28e-08|                         1.9e-09|                   1.5e-09|                                  0|                                      0|                           2.001e-07|                         1.830e-08|
+|  5|     0|         2|                   0e+00|                                0|                                    0|                          6.30e-09|                         0.0e+00|                   0.0e+00|                                  0|                                      0|                           4.430e-08|                         0.000e+00|
+| 10|     0|         2|                   0e+00|                                0|                                    0|                          1.00e-10|                         0.0e+00|                   0.0e+00|                                  0|                                      0|                           7.000e-10|                         0.000e+00|
+|  2|    20|         2|                   0e+00|                                0|                                    0|                          3.90e-09|                         3.9e-09|                   0.0e+00|                                  0|                                      0|                           1.692e-07|                         1.692e-07|
+|  5|    20|         2|                   0e+00|                                0|                                    0|                          0.00e+00|                         0.0e+00|                   0.0e+00|                                  0|                                      0|                           0.000e+00|                         0.000e+00|
+| 10|    20|         2|                   0e+00|                                0|                                    0|                          0.00e+00|                         0.0e+00|                   0.0e+00|                                  0|                                      0|                           0.000e+00|                         0.000e+00|
+|  2|    40|         2|                   0e+00|                                0|                                    0|                          0.00e+00|                         0.0e+00|                   0.0e+00|                                  0|                                      0|                           0.000e+00|                         0.000e+00|
+|  5|    40|         2|                   0e+00|                                0|                                    0|                          0.00e+00|                         0.0e+00|                   0.0e+00|                                  0|                                      0|                           0.000e+00|                         0.000e+00|
+| 10|    40|         2|                   0e+00|                                0|                                    0|                          0.00e+00|                         0.0e+00|                   0.0e+00|                                  0|                                      0|                           0.000e+00|                         0.000e+00|
+|  2|    60|         2|                   0e+00|                                0|                                    0|                          0.00e+00|                         0.0e+00|                   0.0e+00|                                  0|                                      0|                           0.000e+00|                         0.000e+00|
+|  5|    60|         2|                   0e+00|                                0|                                    0|                          0.00e+00|                         0.0e+00|                   0.0e+00|                                  0|                                      0|                           0.000e+00|                         0.000e+00|
+| 10|    60|         2|                   0e+00|                                0|                                    0|                          0.00e+00|                         0.0e+00|                   0.0e+00|                                  0|                                      0|                           0.000e+00|                         0.000e+00|
+|  2|    80|         2|                   0e+00|                                0|                                    0|                          0.00e+00|                         0.0e+00|                   0.0e+00|                                  0|                                      0|                           0.000e+00|                         0.000e+00|
+|  5|    80|         2|                   0e+00|                                0|                                    0|                          0.00e+00|                         0.0e+00|                   0.0e+00|                                  0|                                      0|                           0.000e+00|                         0.000e+00|
+| 10|    80|         2|                   0e+00|                                0|                                    0|                          0.00e+00|                         0.0e+00|                   0.0e+00|                                  0|                                      0|                           0.000e+00|                         0.000e+00|
+|  2|   100|         2|                   0e+00|                                0|                                    0|                          0.00e+00|                         0.0e+00|                   0.0e+00|                                  0|                                      0|                           0.000e+00|                         0.000e+00|
+|  5|   100|         2|                   0e+00|                                0|                                    0|                          0.00e+00|                         0.0e+00|                   0.0e+00|                                  0|                                      0|                           0.000e+00|                         0.000e+00|
+| 10|   100|         2|                   0e+00|                                0|                                    0|                          0.00e+00|                         0.0e+00|                   0.0e+00|                                  0|                                      0|                           0.000e+00|                         0.000e+00|
+|  2|     0|        10|                   0e+00|                                0|                                    0|                          8.40e-09|                         0.0e+00|                   0.0e+00|                                  0|                                      0|                           6.590e-08|                         3.000e-10|
+|  5|     0|        10|                   0e+00|                                0|                                    0|                          2.00e-10|                         0.0e+00|                   0.0e+00|                                  0|                                      0|                           1.100e-09|                         0.000e+00|
+| 10|     0|        10|                   0e+00|                                0|                                    0|                          0.00e+00|                         0.0e+00|                   0.0e+00|                                  0|                                      0|                           0.000e+00|                         0.000e+00|
+|  2|    20|        10|                   0e+00|                                0|                                    0|                          3.20e-09|                         7.0e-10|                   0.0e+00|                                  0|                                      0|                           1.263e-07|                         2.780e-08|
+|  5|    20|        10|                   0e+00|                                0|                                    0|                          0.00e+00|                         0.0e+00|                   0.0e+00|                                  0|                                      0|                           0.000e+00|                         0.000e+00|
+| 10|    20|        10|                   0e+00|                                0|                                    0|                          0.00e+00|                         0.0e+00|                   0.0e+00|                                  0|                                      0|                           0.000e+00|                         0.000e+00|
+|  2|    40|        10|                   0e+00|                                0|                                    0|                          0.00e+00|                         0.0e+00|                   0.0e+00|                                  0|                                      0|                           0.000e+00|                         0.000e+00|
+|  5|    40|        10|                   0e+00|                                0|                                    0|                          0.00e+00|                         0.0e+00|                   0.0e+00|                                  0|                                      0|                           0.000e+00|                         0.000e+00|
+| 10|    40|        10|                   0e+00|                                0|                                    0|                          0.00e+00|                         0.0e+00|                   0.0e+00|                                  0|                                      0|                           0.000e+00|                         0.000e+00|
+|  2|    60|        10|                   0e+00|                                0|                                    0|                          0.00e+00|                         0.0e+00|                   0.0e+00|                                  0|                                      0|                           0.000e+00|                         0.000e+00|
+|  5|    60|        10|                   0e+00|                                0|                                    0|                          0.00e+00|                         0.0e+00|                   0.0e+00|                                  0|                                      0|                           0.000e+00|                         0.000e+00|
+| 10|    60|        10|                   0e+00|                                0|                                    0|                          0.00e+00|                         0.0e+00|                   0.0e+00|                                  0|                                      0|                           0.000e+00|                         0.000e+00|
+|  2|    80|        10|                   0e+00|                                0|                                    0|                          0.00e+00|                         0.0e+00|                   0.0e+00|                                  0|                                      0|                           0.000e+00|                         0.000e+00|
+|  5|    80|        10|                   0e+00|                                0|                                    0|                          0.00e+00|                         0.0e+00|                   0.0e+00|                                  0|                                      0|                           0.000e+00|                         0.000e+00|
+| 10|    80|        10|                   0e+00|                                0|                                    0|                          0.00e+00|                         0.0e+00|                   0.0e+00|                                  0|                                      0|                           0.000e+00|                         0.000e+00|
+|  2|   100|        10|                   0e+00|                                0|                                    0|                          0.00e+00|                         0.0e+00|                   0.0e+00|                                  0|                                      0|                           0.000e+00|                         0.000e+00|
+|  5|   100|        10|                   0e+00|                                0|                                    0|                          0.00e+00|                         0.0e+00|                   0.0e+00|                                  0|                                      0|                           0.000e+00|                         0.000e+00|
+| 10|   100|        10|                   0e+00|                                0|                                    0|                          0.00e+00|                         0.0e+00|                   0.0e+00|                                  0|                                      0|                           0.000e+00|                         0.000e+00|
+|  2|     0|        50|                   0e+00|                                0|                                    0|                          8.00e-10|                         0.0e+00|                   0.0e+00|                                  0|                                      0|                           6.300e-09|                         0.000e+00|
+|  5|     0|        50|                   0e+00|                                0|                                    0|                          6.00e-10|                         0.0e+00|                   0.0e+00|                                  0|                                      0|                           3.000e-09|                         0.000e+00|
+| 10|     0|        50|                   0e+00|                                0|                                    0|                          0.00e+00|                         0.0e+00|                   0.0e+00|                                  0|                                      0|                           0.000e+00|                         0.000e+00|
+|  2|    20|        50|                   0e+00|                                0|                                    0|                          3.00e-10|                         0.0e+00|                   0.0e+00|                                  0|                                      0|                           9.600e-09|                         1.000e-10|
+|  5|    20|        50|                   0e+00|                                0|                                    0|                          0.00e+00|                         0.0e+00|                   0.0e+00|                                  0|                                      0|                           0.000e+00|                         0.000e+00|
+| 10|    20|        50|                   0e+00|                                0|                                    0|                          0.00e+00|                         0.0e+00|                   0.0e+00|                                  0|                                      0|                           0.000e+00|                         0.000e+00|
+|  2|    40|        50|                   0e+00|                                0|                                    0|                          0.00e+00|                         0.0e+00|                   0.0e+00|                                  0|                                      0|                           0.000e+00|                         0.000e+00|
+|  5|    40|        50|                   0e+00|                                0|                                    0|                          0.00e+00|                         0.0e+00|                   0.0e+00|                                  0|                                      0|                           0.000e+00|                         0.000e+00|
+| 10|    40|        50|                   0e+00|                                0|                                    0|                          0.00e+00|                         0.0e+00|                   0.0e+00|                                  0|                                      0|                           0.000e+00|                         0.000e+00|
+|  2|    60|        50|                   0e+00|                                0|                                    0|                          0.00e+00|                         0.0e+00|                   0.0e+00|                                  0|                                      0|                           0.000e+00|                         0.000e+00|
+|  5|    60|        50|                   0e+00|                                0|                                    0|                          0.00e+00|                         0.0e+00|                   0.0e+00|                                  0|                                      0|                           0.000e+00|                         0.000e+00|
+| 10|    60|        50|                   0e+00|                                0|                                    0|                          0.00e+00|                         0.0e+00|                   0.0e+00|                                  0|                                      0|                           0.000e+00|                         0.000e+00|
+|  2|    80|        50|                   0e+00|                                0|                                    0|                          0.00e+00|                         0.0e+00|                   0.0e+00|                                  0|                                      0|                           0.000e+00|                         0.000e+00|
+|  5|    80|        50|                   0e+00|                                0|                                    0|                          0.00e+00|                         0.0e+00|                   0.0e+00|                                  0|                                      0|                           0.000e+00|                         0.000e+00|
+| 10|    80|        50|                   0e+00|                                0|                                    0|                          0.00e+00|                         0.0e+00|                   0.0e+00|                                  0|                                      0|                           0.000e+00|                         0.000e+00|
+|  2|   100|        50|                   0e+00|                                0|                                    0|                          0.00e+00|                         0.0e+00|                   0.0e+00|                                  0|                                      0|                           0.000e+00|                         0.000e+00|
+|  5|   100|        50|                   0e+00|                                0|                                    0|                          0.00e+00|                         0.0e+00|                   0.0e+00|                                  0|                                      0|                           0.000e+00|                         0.000e+00|
+| 10|   100|        50|                   0e+00|                                0|                                    0|                          0.00e+00|                         0.0e+00|                   0.0e+00|                                  0|                                      0|                           0.000e+00|                         0.000e+00|
+
+
+Across this grid, the adaptive vectorized likelihood took a median 5.08 times
+as long as the fixed `K=1000` sum. Recursive evaluation with the same
+planned-endpoint checks was another 18% slower than the adaptive vectorized
+version. In contrast, checking the recursive sum every term or every 10 terms
+reduced median time to 6.7% and 5.8% of the adaptive vectorized time,
+respectively. Since recursion with the same checkpoint schedule was slower,
+the faster frequent-check variants appear to benefit mainly from stopping
+earlier, rather than from recursion itself.
+
+Relative to the `K=1000` reference, the largest observed log-likelihood
+difference was `2.28e-8` for the every-term recursive version and `3.9e-9`
+for the every-10-term version. The adaptive vectorized and same-schedule
+recursive values matched the reference in this grid. Gradient differences
+were larger but remained below `2.01e-7`; they are reported as diagnostics.
+
+``` r
+writeLines(capture.output(sessionInfo()), file.path(output_dir, 'session.txt'))
+sessionInfo()
+```
+
+```
+## R version 4.5.2 (2025-10-31)
+## Platform: aarch64-apple-darwin20
+## Running under: macOS Sequoia 15.6.1
+##
+## Matrix products: default
+## BLAS:   /System/Library/Frameworks/Accelerate.framework/Versions/A/Frameworks/vecLib.framework/Versions/A/libBLAS.dylib
+## LAPACK: /Library/Frameworks/R.framework/Versions/4.5-arm64/Resources/lib/libRlapack.dylib;  LAPACK version 3.12.1
+##
+## locale:
+## [1] C.UTF-8/C.UTF-8/C.UTF-8/C/C.UTF-8/C.UTF-8
+##
+## time zone: America/New_York
+## tzcode source: internal
+##
+## attached base packages:
+## [1] stats     graphics  grDevices utils     datasets  methods   base
+##
+## other attached packages:
+## [1] rstan_2.32.7       StanHeaders_2.39.1 flocker_1.1-1      testthat_3.3.2
+##
+## loaded via a namespace (and not attached):
+##  [1] gtable_0.3.6         tensorA_0.36.2.1     xfun_0.56
+##  [4] ggplot2_4.0.3        QuickJSR_1.11.0      processx_3.9.0
+##  [7] inline_0.3.21        lattice_0.22-7       callr_3.8.0
+## [10] vctrs_0.7.3          tools_4.5.2          generics_0.1.4
+## [13] stats4_4.5.2         curl_7.0.0           parallel_4.5.2
+## [16] tibble_3.3.1         pkgconfig_2.0.3      brms_2.23.0
+## [19] Matrix_1.7-4         checkmate_2.3.4      RColorBrewer_1.1-3
+## [22] S7_0.2.2             desc_1.4.3           distributional_0.8.1
+## [25] RcppParallel_6.2.1   assertthat_0.2.1     lifecycle_1.0.5
+## [28] compiler_4.5.2       farver_2.1.2         stringr_1.6.0
+## [31] Brobdingnag_1.2-9    brio_1.1.5           terra_1.8-93
+## [34] codetools_0.2-20     htmltools_0.5.9      bayesplot_1.15.0
+## [37] yaml_2.3.12          pillar_1.11.1        MASS_7.3-65
+## [40] bridgesampling_1.2-1 boot_1.3-32          abind_1.4-8
+## [43] nlme_3.1-168         posterior_1.7.0      tidyselect_1.2.1
+## [46] digest_0.6.39        mvtnorm_1.4-2        stringi_1.8.9
+## [49] dplyr_1.2.1          rprojroot_2.1.1      fastmap_1.2.0
+## [52] grid_4.5.2           cli_3.6.6            magrittr_2.0.5
+## [55] loo_2.10.1           pkgbuild_1.4.8       withr_3.0.3
+## [58] scales_1.4.0         backports_1.5.1      timechange_0.4.0
+## [61] lubridate_1.9.5      rmarkdown_2.30       matrixStats_1.5.0
+## [64] otel_0.2.0           gridExtra_2.3.1      coda_0.19-4.1
+## [67] evaluate_1.0.5       knitr_1.51           V8_8.2.0
+## [70] rstantools_2.7.1     rlang_1.3.0          Rcpp_1.1.2
+## [73] glue_1.8.1           pkgload_1.5.0        jsonlite_2.0.0
+## [76] R6_2.6.1
+```
+
+``` r
+output_dir
+```
+
+```
+## [1] "/private/var/folders/52/5l_0lt6d73j_p9p24drhyly00000gn/T/RtmpSjCGEz/flocker-nmix-betabinomial-benchmark-6b326cceafc"
+```

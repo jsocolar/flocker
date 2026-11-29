@@ -93,7 +93,7 @@ output_dir <- normalizePath(output_dir, mustWork = TRUE)
 ## Stan implementations
 
 The exact implementation is read directly from the package's `.stan` file.
-All four methods, including the recursion described below, share the same
+All five methods, including both recursive formulations described below, share the same
 compiled model and parameterization.
 
 ```{r stan-source}
@@ -136,6 +136,33 @@ code <- paste0('functions {', source_code, '
    }
    return base + log_nested_sum;
  }
+ // Evaluate the exact precomputed falling-factorial polynomial with a
+ // log-scale Horner recursion. Coefficient construction remains data-only.
+ real nmix_poisson_binomial_exact_recursive_lpmf(array[] int y, vector eta,
+                                  real log_lambda, int M, real lf,
+                                  vector log_coef) {
+   real log_q = 0;
+   real log_seen = negative_infinity();
+   real base = M * log_lambda - lf;
+   real log_x;
+   int C = num_elements(log_coef);
+   real log_poly = log_coef[C];
+   for (t in 1:num_elements(y)) {
+     real log_p = log_inv_logit(eta[t]);
+     real log_miss = log1m_inv_logit(eta[t]);
+     log_seen = log_sum_exp(log_seen, log_q + log_p);
+     log_q += log_miss;
+     base += y[t] * log_p + (M-y[t]) * log_miss;
+   }
+   log_x = log_lambda + log_q;
+   if (C > 1) {
+     for (i in 1:(C-1)) {
+       int j = C - i;
+       log_poly = log_sum_exp(log_coef[j], log_x + log_poly);
+     }
+   }
+   return base - exp(log_lambda + log_seen) + log_poly;
+ }
 }
 data {
  int T; array[T] int y; int M; int C; vector[C] lc; vector[C] coef_power; real lf;
@@ -149,7 +176,8 @@ model {
    if (method == 1) target += nmix_poisson_binomial_unit_lpmf(y | eta, log_lambda, M, lf, lc, coef_power);
    else if (method == 2) target += nmix_poisson_binomial_truncated_precomputed_lpmf(y | eta, log_lambda, M, log_weights, excess);
    else if (method == 3) target += nmix_poisson_binomial_truncated_lpmf(y | eta, log_lambda, K);
-   else target += nmix_poisson_binomial_truncated_recursive_lpmf(y | eta, log_lambda, M, log_weights[1], log_ratio_factors);
+   else if (method == 4) target += nmix_poisson_binomial_truncated_recursive_lpmf(y | eta, log_lambda, M, log_weights[1], log_ratio_factors);
+   else target += nmix_poisson_binomial_exact_recursive_lpmf(y | eta, log_lambda, M, lf, lc);
  }
 }')
 writeLines(code, file.path(output_dir, 'benchmark.stan'))
@@ -237,6 +265,64 @@ for (T in c(2L,5L,10L)) for (count in seq.int(0L,100L,10L)) {
   flush.console()
 }
 ```
+
+## Recursive evaluation of the exact polynomial
+
+The exact likelihood precomputes the data-only polynomial coefficients in R
+and evaluates their weighted sum with one vectorized `log_sum_exp`. This
+comparison keeps that same precomputation, but evaluates the polynomial with
+a log-scale Horner recursion. It isolates whether serial recursion improves
+the parameter-dependent evaluation when coefficient construction is already
+out of the Stan autodiff tape. Values and gradients are checked against the
+vectorized exact likelihood before timing.
+
+```{r exact-recursion-benchmark}
+exact_recursive_results <- list()
+for (key in names(exact_reference)) {
+  reference <- exact_reference[[key]]
+  d <- reference$data
+  pars <- reference$pars
+  methods <- c(1L, 5L)
+  fits <- lapply(methods, function(method) sampling(sm,
+    data = c(d, list(method = method)), algorithm = 'Fixed_param',
+    chains = 1, iter = 1, warmup = 0, refresh = 0, seed = 1,
+    init = list(list(log_lambda = pars[1], eta = as.array(pars[-1])))))
+  lp <- vapply(fits, function(f) log_prob(f, pars), numeric(1)) / d$batch
+  gradient <- lapply(fits, function(f) as.numeric(grad_log_prob(f, pars)) / d$batch)
+  stopifnot(abs(lp[2] - lp[1]) < 1e-7,
+            max(abs(gradient[[2]] - gradient[[1]])) < 1e-7)
+  for (fit in fits) for (i in 1:5) grad_log_prob(fit, pars)
+  calls <- vapply(fits, function(fit) {
+    elapsed <- timed(function() grad_log_prob(fit, pars), 10L)
+    as.integer(max(10, ceiling(10 * 0.15 / max(elapsed, 0.001))))
+  }, integer(1))
+  times <- matrix(NA_real_, 5, 2)
+  for (round in 1:5) for (i in if (round %% 2) 1:2 else 2:1) {
+    gc()
+    times[round, i] <- 1e6 * timed(function() grad_log_prob(fits[[i]], pars), calls[i]) /
+      calls[i] / d$batch
+  }
+  exact_recursive_results[[key]] <- data.frame(
+    visits = d$T, count = d$M,
+    vectorized_exact_us = median(times[, 1]),
+    recursive_exact_us = median(times[, 2]),
+    recursive_over_vectorized = median(times[, 2]) / median(times[, 1]),
+    loglik_difference = abs(lp[2] - lp[1]),
+    gradient_difference = max(abs(gradient[[2]] - gradient[[1]])))
+}
+exact_recursive_results <- do.call(rbind, exact_recursive_results)
+knitr::kable(exact_recursive_results[c('visits', 'count',
+  'vectorized_exact_us', 'recursive_exact_us', 'recursive_over_vectorized',
+  'loglik_difference', 'gradient_difference')], digits = 5, row.names = FALSE,
+  caption = 'Vectorized exact likelihood versus log-scale Horner recursion')
+```
+
+Across these 33 settings, the recursive-to-vectorized median time ratio is
+2.44 (range 0.88 to 3.43). Horner recursion is slightly faster for the
+all-zero cases, but slower once counts are positive, with the gap growing as
+the polynomial gets larger. This comparison uses the same precomputed
+coefficients for both methods, so it isolates evaluation strategy rather than
+coefficient construction.
 
 ## Results
 
