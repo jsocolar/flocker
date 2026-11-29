@@ -41,7 +41,7 @@ N-mixture likelihood with two implementations that sum over abundance through
 
 Every visit within a unit has the same observed count: 0, 10, ..., 100.
 We consider 2, 5, and 10 visits, with detection probability 0.5 or 0.1,
-and expected abundance `max(1, 2 * count)`. The truncation starts at the
+and expected abundance `max(1, count / p_detect)`. The truncation starts at the
 observed maximum and does not renormalize the Poisson distribution. For low
 detection and high counts, even `K = 1,000` may omit appreciable likelihood
 mass; all truncation errors are therefore measured against the exact method.
@@ -211,8 +211,8 @@ timed <- function(f, calls) {
 }
 for (p_detect in c(0.5, 0.1)) for (T in c(2L,5L,10L)) for (count in seq.int(0L,100L,10L)) {
   y <- rep(count,T)
-  # Positive abundance even for all-zero histories; far below the cutoff.
-  lambda <- max(1,2*count)
+  # Abundance tracks the count-to-detection ratio, with a floor for all-zero histories.
+  lambda <- max(1,count/p_detect)
   eta <- rep(qlogis(p_detect),T)
   pars <- c(log(lambda),eta)
   pre_calls <- 20L
@@ -587,6 +587,7 @@ local({
         col = 'red', cex = 1.4, lwd = 1.5)
     }
   }
+  par(mar = c(0, 0, 0, 0))
   plot.new()
   legend('center', timing_specs$label, col = colors, lty = ltys,
     pch = pchs, cex = 0.8, bty = 'n', ncol = 3)
