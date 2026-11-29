@@ -37,14 +37,16 @@ N-mixture likelihood with two implementations that sum over abundance through
    a vectorized log-sum-exp during evaluation.
 3. Direct truncation, calling the Poisson and binomial log PMFs at every
    possible abundance.
+4. Optimized vectorized truncation to exactly 50 or 100 terms.
 
 Every visit within a unit has the same observed count: 0, 10, ..., 100.
-We consider 2, 5, and 10 visits. Detection probability is 0.5 throughout,
-and expected abundance is `max(1, 2 * count)`. The truncation starts at the
-observed maximum and does not renormalize the Poisson distribution. These
-parameter settings leave negligible probability above the fixed cutoff. A
-separate check below uses `K = max(10, 10 * count)` for optimized truncation
-only, so the zero-count case uses a cutoff of 10.
+We consider 2, 5, and 10 visits, with detection probability 0.5 or 0.1,
+and expected abundance `max(1, 2 * count)`. The truncation starts at the
+observed maximum and does not renormalize the Poisson distribution. For low
+detection and high counts, even `K = 1,000` may omit appreciable likelihood
+mass; all truncation errors are therefore measured against the exact method.
+A separate check below uses `K = max(10, 10 * count)` for optimized
+truncation only, so the zero-count case uses a cutoff of 10.
 
 Timings include likelihood evaluation and reverse-mode differentiation through
 `rstan::grad_log_prob()`. Each call evaluates 20 identical units to amortize
@@ -54,9 +56,9 @@ or more per block. We report the median. Garbage collection occurs outside
 timed blocks. Compilation and initialization are excluded. R coefficient
 precomputation is timed separately; very short times may round to zero.
 
-Before timing each configuration, likelihoods and all parameter gradients
-must agree to absolute tolerance `1e-7`. These are local likelihood-kernel
-measurements, not whole-model fitting speedups. Both the exact polynomial
+Likelihood and gradient errors are recorded for every strategy; timings are
+still collected when a truncated result is inaccurate. These are local
+likelihood-kernel measurements, not whole-model fitting speedups. Both the exact polynomial
 evaluation and the optimized truncated sum use vectorized expressions with
 precomputed data-only coefficients and powers.
 
@@ -211,11 +213,11 @@ batch <- 20L
 timed <- function(f, calls) {
   unname(system.time(for (i in seq_len(calls)) f())[['elapsed']])
 }
-for (T in c(2L,5L,10L)) for (count in seq.int(0L,100L,10L)) {
+for (p_detect in c(0.5, 0.1)) for (T in c(2L,5L,10L)) for (count in seq.int(0L,100L,10L)) {
   y <- rep(count,T)
   # Positive abundance even for all-zero histories; far below the cutoff.
   lambda <- max(1,2*count)
-  eta <- rep(0,T)
+  eta <- rep(qlogis(p_detect),T)
   pars <- c(log(lambda),eta)
   pre_calls <- 20L
   prep_ms <- 1000*timed(function() nmix_binomial_log_coefficients(y),pre_calls)/pre_calls
@@ -233,9 +235,6 @@ for (T in c(2L,5L,10L)) for (count in seq.int(0L,100L,10L)) {
     init=list(list(log_lambda=log(lambda),eta=as.array(eta)))))
   lp <- vapply(fits,function(f) log_prob(f,pars),numeric(1))/batch
   grad <- lapply(fits,function(f) as.numeric(grad_log_prob(f,pars))/batch)
-  stopifnot(max(abs(lp-lp[1]))<1e-7,
-            max(abs(grad[[1]]-grad[[2]]))<1e-7,
-            max(abs(grad[[1]]-grad[[3]]))<1e-7)
   for (f in fits) for (i in 1:5) grad_log_prob(f,pars)
   # Calibrate to >= 0.15 seconds per timing block to avoid clock granularity.
   calls <- vapply(fits,function(f) {
@@ -251,15 +250,19 @@ for (T in c(2L,5L,10L)) for (count in seq.int(0L,100L,10L)) {
   idx <- idx+1L
   # Retain exact values, gradients, and inputs for the separate cutoff check.
   # This avoids rerunning or retiming the exact method in that check.
-  exact_reference[[paste(T, count, sep = '_')]] <- list(
+  exact_reference[[paste(T, count, p_detect, sep = '_')]] <- list(
     data = d, pars = pars, lp = lp[1], gradient = grad[[1]],
-    optimized_lp = lp[2], optimized_gradient = grad[[2]])
-  results[[idx]] <- data.frame(visits=T,count=count,degree=length(lc)-1,
+    optimized_lp = lp[2], optimized_gradient = grad[[2]], p = p_detect)
+  results[[idx]] <- data.frame(visits=T,count=count,p_detect=p_detect,degree=length(lc)-1,
     lambda=lambda,precompute_ms=prep_ms,
     exact_us=median(times[,1]),truncated_precomputed_us=median(times[,2]),
     truncated_direct_us=median(times[,3]),
     optimized_speedup=median(times[,2])/median(times[,1]),
     direct_speedup=median(times[,3])/median(times[,1]),
+    precomputed_loglik_error=abs(lp[2]-lp[1]),
+    precomputed_gradient_error=max(abs(grad[[1]]-grad[[2]])),
+    direct_loglik_error=abs(lp[3]-lp[1]),
+    direct_gradient_error=max(abs(grad[[1]]-grad[[3]])),
     max_loglik_difference=max(abs(lp-lp[1])),
     max_gradient_difference=max(abs(grad[[1]]-grad[[2]]),abs(grad[[1]]-grad[[3]])))
   saveRDS(list(results=results,times=times,calls=calls),file.path(output_dir, 'progress.rds'))
@@ -271,39 +274,72 @@ for (T in c(2L,5L,10L)) for (count in seq.int(0L,100L,10L)) {
 ```
 
 ```
-## visits=2 count=0 exact=0.87us optimized=12.40us direct=173.26us ratio=14.31x
-## visits=2 count=10 exact=1.00us optimized=12.40us direct=228.57us ratio=12.40x
-## visits=2 count=20 exact=1.13us optimized=12.40us direct=219.12us ratio=10.94x
-## visits=2 count=30 exact=1.30us optimized=12.50us direct=218.18us ratio=9.62x
-## visits=2 count=40 exact=1.40us optimized=12.25us direct=214.29us ratio=8.75x
-## visits=2 count=50 exact=1.57us optimized=12.72us direct=220.83us ratio=8.12x
-## visits=2 count=60 exact=1.63us optimized=12.10us direct=209.72us ratio=7.41x
-## visits=2 count=70 exact=1.80us optimized=11.87us direct=206.94us ratio=6.59x
-## visits=2 count=80 exact=1.97us optimized=12.30us direct=218.42us ratio=6.25x
-## visits=2 count=90 exact=2.07us optimized=11.93us direct=204.17us ratio=5.77x
-## visits=2 count=100 exact=2.13us optimized=11.85us direct=204.05us ratio=5.56x
-## visits=5 count=0 exact=1.30us optimized=12.87us direct=371.43us ratio=9.90x
-## visits=5 count=10 exact=1.80us optimized=12.80us direct=516.67us ratio=7.11x
-## visits=5 count=20 exact=2.43us optimized=13.07us direct=520.00us ratio=5.37x
-## visits=5 count=30 exact=2.87us optimized=12.67us direct=517.86us ratio=4.42x
-## visits=5 count=40 exact=3.37us optimized=12.87us direct=516.67us ratio=3.82x
-## visits=5 count=50 exact=3.93us optimized=12.87us direct=510.00us ratio=3.27x
-## visits=5 count=60 exact=4.40us optimized=12.67us direct=507.14us ratio=2.88x
-## visits=5 count=70 exact=4.90us optimized=12.52us direct=500.00us ratio=2.55x
-## visits=5 count=80 exact=5.37us optimized=12.25us direct=496.88us ratio=2.28x
-## visits=5 count=90 exact=5.93us optimized=12.65us direct=493.33us ratio=2.13x
-## visits=5 count=100 exact=6.47us optimized=12.25us direct=500.00us ratio=1.89x
-## visits=10 count=0 exact=1.97us optimized=13.37us direct=709.09us ratio=6.80x
-## visits=10 count=10 exact=3.13us optimized=13.47us direct=1035.00us ratio=4.30x
-## visits=10 count=20 exact=4.23us optimized=13.27us direct=995.00us ratio=3.14x
-## visits=10 count=30 exact=5.23us optimized=13.07us direct=980.00us ratio=2.50x
-## visits=10 count=40 exact=6.33us optimized=13.07us direct=970.00us ratio=2.06x
-## visits=10 count=50 exact=7.33us optimized=12.87us direct=960.00us ratio=1.76x
-## visits=10 count=60 exact=8.33us optimized=12.77us direct=950.00us ratio=1.53x
-## visits=10 count=70 exact=9.40us optimized=12.80us direct=935.00us ratio=1.36x
-## visits=10 count=80 exact=10.38us optimized=12.67us direct=935.00us ratio=1.22x
-## visits=10 count=90 exact=11.60us optimized=12.58us direct=930.00us ratio=1.08x
-## visits=10 count=100 exact=12.47us optimized=12.48us direct=900.00us ratio=1.00x
+## visits=2 count=0 exact=0.77us optimized=11.98us direct=151.00us ratio=15.63x
+## visits=2 count=10 exact=0.90us optimized=12.00us direct=162.77us ratio=13.33x
+## visits=2 count=20 exact=1.03us optimized=11.93us direct=160.64us ratio=11.55x
+## visits=2 count=30 exact=1.17us optimized=11.80us direct=157.14us ratio=10.11x
+## visits=2 count=40 exact=1.27us optimized=11.80us direct=157.45us ratio=9.32x
+## visits=2 count=50 exact=1.43us optimized=11.72us direct=156.12us ratio=8.18x
+## visits=2 count=60 exact=1.53us optimized=11.60us direct=154.00us ratio=7.57x
+## visits=2 count=70 exact=1.63us optimized=11.60us direct=154.00us ratio=7.10x
+## visits=2 count=80 exact=1.80us optimized=11.53us direct=150.98us ratio=6.41x
+## visits=2 count=90 exact=1.90us optimized=11.45us direct=150.00us ratio=6.03x
+## visits=2 count=100 exact=2.03us optimized=11.40us direct=148.08us ratio=5.61x
+## visits=5 count=0 exact=1.13us optimized=12.40us direct=343.18us ratio=10.94x
+## visits=5 count=10 exact=1.63us optimized=12.20us direct=380.00us ratio=7.47x
+## visits=5 count=20 exact=2.13us optimized=12.18us direct=367.50us ratio=5.71x
+## visits=5 count=30 exact=2.63us optimized=12.20us direct=364.29us ratio=4.63x
+## visits=5 count=40 exact=3.13us optimized=11.98us direct=364.29us ratio=3.82x
+## visits=5 count=50 exact=3.60us optimized=11.87us direct=357.14us ratio=3.30x
+## visits=5 count=60 exact=4.10us optimized=11.98us direct=356.82us ratio=2.92x
+## visits=5 count=70 exact=4.63us optimized=11.80us direct=355.26us ratio=2.55x
+## visits=5 count=80 exact=5.03us optimized=11.60us direct=345.45us ratio=2.30x
+## visits=5 count=90 exact=5.57us optimized=11.65us direct=350.00us ratio=2.09x
+## visits=5 count=100 exact=6.03us optimized=11.60us direct=343.48us ratio=1.92x
+## visits=10 count=0 exact=1.73us optimized=12.80us direct=679.17us ratio=7.38x
+## visits=10 count=10 exact=2.87us optimized=12.80us direct=722.73us ratio=4.47x
+## visits=10 count=20 exact=3.93us optimized=12.60us direct=709.09us ratio=3.20x
+## visits=10 count=30 exact=5.00us optimized=12.53us direct=704.55us ratio=2.51x
+## visits=10 count=40 exact=6.07us optimized=12.57us direct=700.00us ratio=2.07x
+## visits=10 count=50 exact=7.07us optimized=12.38us direct=695.45us ratio=1.75x
+## visits=10 count=60 exact=8.12us optimized=12.33us direct=686.36us ratio=1.52x
+## visits=10 count=70 exact=9.13us optimized=12.20us direct=681.82us ratio=1.34x
+## visits=10 count=80 exact=10.13us optimized=12.13us direct=675.00us ratio=1.20x
+## visits=10 count=90 exact=11.20us optimized=12.08us direct=666.67us ratio=1.08x
+## visits=10 count=100 exact=12.20us optimized=11.90us direct=658.33us ratio=0.98x
+## visits=2 count=0 exact=0.80us optimized=12.18us direct=152.00us ratio=15.23x
+## visits=2 count=10 exact=0.90us optimized=12.28us direct=163.04us ratio=13.64x
+## visits=2 count=20 exact=1.03us optimized=12.28us direct=161.96us ratio=11.88x
+## visits=2 count=30 exact=1.17us optimized=12.18us direct=160.64us ratio=10.44x
+## visits=2 count=40 exact=1.27us optimized=12.20us direct=159.18us ratio=9.63x
+## visits=2 count=50 exact=1.40us optimized=12.13us direct=157.45us ratio=8.67x
+## visits=2 count=60 exact=1.53us optimized=12.07us direct=156.12us ratio=7.87x
+## visits=2 count=70 exact=1.63us optimized=11.98us direct=154.08us ratio=7.33x
+## visits=2 count=80 exact=1.80us optimized=12.00us direct=153.00us ratio=6.67x
+## visits=2 count=90 exact=1.90us optimized=11.98us direct=151.00us ratio=6.30x
+## visits=2 count=100 exact=2.03us optimized=11.78us direct=150.00us ratio=5.80x
+## visits=5 count=0 exact=1.17us optimized=12.47us direct=345.65us ratio=10.69x
+## visits=5 count=10 exact=1.67us optimized=12.50us direct=376.19us ratio=7.50x
+## visits=5 count=20 exact=2.17us optimized=12.73us direct=375.00us ratio=5.88x
+## visits=5 count=30 exact=2.67us optimized=12.53us direct=370.00us ratio=4.70x
+## visits=5 count=40 exact=3.17us optimized=12.50us direct=364.29us ratio=3.95x
+## visits=5 count=50 exact=3.67us optimized=12.47us direct=362.50us ratio=3.40x
+## visits=5 count=60 exact=4.17us optimized=12.40us direct=356.82us ratio=2.98x
+## visits=5 count=70 exact=4.63us optimized=12.38us direct=352.38us ratio=2.67x
+## visits=5 count=80 exact=5.13us optimized=12.30us direct=352.27us ratio=2.40x
+## visits=5 count=90 exact=5.57us optimized=12.18us direct=345.45us ratio=2.19x
+## visits=5 count=100 exact=6.06us optimized=12.10us direct=340.91us ratio=2.00x
+## visits=10 count=0 exact=1.73us optimized=12.90us direct=658.33us ratio=7.44x
+## visits=10 count=10 exact=2.83us optimized=12.77us direct=704.55us ratio=4.51x
+## visits=10 count=20 exact=4.00us optimized=12.92us direct=704.55us ratio=3.23x
+## visits=10 count=30 exact=5.07us optimized=12.90us direct=700.00us ratio=2.55x
+## visits=10 count=40 exact=6.17us optimized=12.90us direct=695.45us ratio=2.09x
+## visits=10 count=50 exact=7.20us optimized=12.85us direct=686.36us ratio=1.78x
+## visits=10 count=60 exact=8.27us optimized=12.67us direct=687.50us ratio=1.53x
+## visits=10 count=70 exact=9.39us optimized=12.60us direct=675.00us ratio=1.34x
+## visits=10 count=80 exact=10.50us optimized=12.60us direct=666.67us ratio=1.20x
+## visits=10 count=90 exact=11.53us optimized=12.57us direct=662.50us ratio=1.09x
+## visits=10 count=100 exact=12.48us optimized=12.27us direct=650.00us ratio=0.98x
 ```
 
 ## Recursive evaluation of the exact polynomial
@@ -344,7 +380,7 @@ for (key in names(exact_reference)) {
       calls[i] / d$batch
   }
   exact_recursive_results[[key]] <- data.frame(
-    visits = d$T, count = d$M,
+    visits = d$T, count = d$M, p_detect = reference$p,
     vectorized_exact_us = median(times[, 1]),
     recursive_exact_us = median(times[, 2]),
     recursive_over_vectorized = median(times[, 2]) / median(times[, 1]),
@@ -353,6 +389,7 @@ for (key in names(exact_reference)) {
 }
 exact_recursive_results <- do.call(rbind, exact_recursive_results)
 knitr::kable(exact_recursive_results[c('visits', 'count',
+  'p_detect',
   'vectorized_exact_us', 'recursive_exact_us', 'recursive_over_vectorized',
   'loglik_difference', 'gradient_difference')], digits = 5, row.names = FALSE,
   caption = 'Vectorized exact likelihood versus log-scale Horner recursion')
@@ -362,41 +399,74 @@ knitr::kable(exact_recursive_results[c('visits', 'count',
 
 Table: Vectorized exact likelihood versus log-scale Horner recursion
 
-| visits| count| vectorized_exact_us| recursive_exact_us| recursive_over_vectorized| loglik_difference| gradient_difference|
-|------:|-----:|-------------------:|------------------:|-------------------------:|-----------------:|-------------------:|
-|      2|     0|             0.86667|            0.76667|                   0.88462|                 0|                   0|
-|      2|    10|             1.00000|            1.23333|                   1.23333|                 0|                   0|
-|      2|    20|             1.13333|            1.76667|                   1.55882|                 0|                   0|
-|      2|    30|             1.26667|            2.20000|                   1.73684|                 0|                   0|
-|      2|    40|             1.40000|            2.63333|                   1.88095|                 0|                   0|
-|      2|    50|             1.50000|            3.03333|                   2.02222|                 0|                   0|
-|      2|    60|             1.63333|            3.50000|                   2.14286|                 0|                   0|
-|      2|    70|             1.73333|            3.90000|                   2.25000|                 0|                   0|
-|      2|    80|             1.90000|            4.36667|                   2.29825|                 0|                   0|
-|      2|    90|             2.00000|            4.80000|                   2.40000|                 0|                   0|
-|      2|   100|             2.13333|            5.20000|                   2.43750|                 0|                   0|
-|      5|     0|             1.30000|            1.16667|                   0.89744|                 0|                   0|
-|      5|    10|             1.76667|            3.10000|                   1.75472|                 0|                   0|
-|      5|    20|             2.30000|            4.90000|                   2.13043|                 0|                   0|
-|      5|    30|             2.80000|            6.70000|                   2.39286|                 0|                   0|
-|      5|    40|             3.26667|            8.60000|                   2.63265|                 0|                   0|
-|      5|    50|             3.86667|           10.40000|                   2.68966|                 0|                   0|
-|      5|    60|             4.33333|           12.07585|                   2.78673|                 0|                   0|
-|      5|    70|             4.73333|           13.87226|                   2.93076|                 0|                   0|
-|      5|    80|             5.26667|           15.66866|                   2.97506|                 0|                   0|
-|      5|    90|             5.70000|           17.46507|                   3.06405|                 0|                   0|
-|      5|   100|             6.20000|           19.06667|                   3.07527|                 0|                   0|
-|     10|     0|             1.93333|            1.83333|                   0.94828|                 0|                   0|
-|     10|    10|             3.10000|            6.06667|                   1.95699|                 0|                   0|
-|     10|    20|             4.16667|           10.18642|                   2.44474|                 0|                   0|
-|     10|    30|             5.20000|           14.30000|                   2.75000|                 0|                   0|
-|     10|    40|             6.23333|           18.53333|                   2.97326|                 0|                   0|
-|     10|    50|             7.26667|           22.75748|                   3.13176|                 0|                   0|
-|     10|    60|             8.32224|           26.69323|                   3.20746|                 0|                   0|
-|     10|    70|             9.52064|           32.00000|                   3.36112|                 0|                   0|
-|     10|    80|            10.46667|           34.88372|                   3.33284|                 0|                   0|
-|     10|    90|            11.45140|           38.82979|                   3.39083|                 0|                   0|
-|     10|   100|            12.57485|           43.11377|                   3.42857|                 0|                   0|
+| visits| count| p_detect| vectorized_exact_us| recursive_exact_us| recursive_over_vectorized| loglik_difference| gradient_difference|
+|------:|-----:|--------:|-------------------:|------------------:|-------------------------:|-----------------:|-------------------:|
+|      2|     0|      0.5|             0.76667|            0.70000|                   0.91304|                 0|                   0|
+|      2|    10|      0.5|             0.90000|            1.16667|                   1.29630|                 0|                   0|
+|      2|    20|      0.5|             1.03333|            1.70000|                   1.64516|                 0|                   0|
+|      2|    30|      0.5|             1.13333|            2.10000|                   1.85294|                 0|                   0|
+|      2|    40|      0.5|             1.26667|            2.53333|                   2.00000|                 0|                   0|
+|      2|    50|      0.5|             1.40000|            2.96667|                   2.11905|                 0|                   0|
+|      2|    60|      0.5|             1.50000|            3.40000|                   2.26667|                 0|                   0|
+|      2|    70|      0.5|             1.63333|            3.83333|                   2.34694|                 0|                   0|
+|      2|    80|      0.5|             1.76667|            4.23333|                   2.39623|                 0|                   0|
+|      2|    90|      0.5|             1.86667|            4.70000|                   2.51786|                 0|                   0|
+|      2|   100|      0.5|             2.00000|            5.10000|                   2.55000|                 0|                   0|
+|      5|     0|      0.5|             1.13333|            1.06667|                   0.94118|                 0|                   0|
+|      5|    10|      0.5|             1.63333|            2.96667|                   1.81633|                 0|                   0|
+|      5|    20|      0.5|             2.13333|            4.76667|                   2.23438|                 0|                   0|
+|      5|    30|      0.5|             2.63333|            6.52463|                   2.47771|                 0|                   0|
+|      5|    40|      0.5|             3.13333|            8.33333|                   2.65957|                 0|                   0|
+|      5|    50|      0.5|             3.60000|           10.06667|                   2.79630|                 0|                   0|
+|      5|    60|      0.5|             4.10000|           11.93333|                   2.91057|                 0|                   0|
+|      5|    70|      0.5|             4.53333|           13.53333|                   2.98529|                 0|                   0|
+|      5|    80|      0.5|             5.00000|           15.30000|                   3.06000|                 0|                   0|
+|      5|    90|      0.5|             5.53333|           17.10000|                   3.09036|                 0|                   0|
+|      5|   100|      0.5|             5.93333|           18.80000|                   3.16854|                 0|                   0|
+|     10|     0|      0.5|             1.73333|            1.63333|                   0.94231|                 0|                   0|
+|     10|    10|      0.5|             2.83333|            5.80000|                   2.04706|                 0|                   0|
+|     10|    20|      0.5|             3.93333|            9.93333|                   2.52542|                 0|                   0|
+|     10|    30|      0.5|             4.96667|           13.90000|                   2.79866|                 0|                   0|
+|     10|    40|      0.5|             5.96667|           18.00000|                   3.01676|                 0|                   0|
+|     10|    50|      0.5|             6.93333|           22.00000|                   3.17308|                 0|                   0|
+|     10|    60|      0.5|             7.96667|           26.07973|                   3.27361|                 0|                   0|
+|     10|    70|      0.5|             8.92144|           30.27888|                   3.39395|                 0|                   0|
+|     10|    80|      0.5|            10.05326|           34.18605|                   3.40049|                 0|                   0|
+|     10|    90|      0.5|            11.05193|           38.29787|                   3.46527|                 0|                   0|
+|     10|   100|      0.5|            12.00000|           42.28723|                   3.52394|                 0|                   0|
+|      2|     0|      0.1|             0.76667|            0.66667|                   0.86957|                 0|                   0|
+|      2|    10|      0.1|             0.90000|            1.16667|                   1.29630|                 0|                   0|
+|      2|    20|      0.1|             1.03333|            1.60000|                   1.54839|                 0|                   0|
+|      2|    30|      0.1|             1.16667|            2.03333|                   1.74286|                 0|                   0|
+|      2|    40|      0.1|             1.26667|            2.43333|                   1.92105|                 0|                   0|
+|      2|    50|      0.1|             1.40000|            2.83333|                   2.02381|                 0|                   0|
+|      2|    60|      0.1|             1.50000|            3.23333|                   2.15556|                 0|                   0|
+|      2|    70|      0.1|             1.63333|            3.60000|                   2.20408|                 0|                   0|
+|      2|    80|      0.1|             1.76667|            4.00000|                   2.26415|                 0|                   0|
+|      2|    90|      0.1|             1.90000|            4.40000|                   2.31579|                 0|                   0|
+|      2|   100|      0.1|             2.00000|            4.80000|                   2.40000|                 0|                   0|
+|      5|     0|      0.1|             1.13333|            1.06667|                   0.94118|                 0|                   0|
+|      5|    10|      0.1|             1.63333|            2.83333|                   1.73469|                 0|                   0|
+|      5|    20|      0.1|             2.13333|            4.50000|                   2.10938|                 0|                   0|
+|      5|    30|      0.1|             2.60000|            6.13333|                   2.35897|                 0|                   0|
+|      5|    40|      0.1|             3.10000|            7.78961|                   2.51278|                 0|                   0|
+|      5|    50|      0.1|             3.56667|            9.40000|                   2.63551|                 0|                   0|
+|      5|    60|      0.1|             4.06667|           10.98535|                   2.70132|                 0|                   0|
+|      5|    70|      0.1|             4.50000|           12.51664|                   2.78148|                 0|                   0|
+|      5|    80|      0.1|             5.00000|           14.10000|                   2.82000|                 0|                   0|
+|      5|    90|      0.1|             5.46667|           15.70000|                   2.87195|                 0|                   0|
+|      5|   100|      0.1|             6.00000|           17.36527|                   2.89421|                 0|                   0|
+|     10|     0|      0.1|             1.73333|            1.63333|                   0.94231|                 0|                   0|
+|     10|    10|      0.1|             2.83333|            5.60000|                   1.97647|                 0|                   0|
+|     10|    20|      0.1|             3.93333|            9.38748|                   2.38665|                 0|                   0|
+|     10|    30|      0.1|             5.03333|           13.17365|                   2.61728|                 0|                   0|
+|     10|    40|      0.1|             6.06667|           16.88830|                   2.78379|                 0|                   0|
+|     10|    50|      0.1|             7.13333|           20.53333|                   2.87850|                 0|                   0|
+|     10|    60|      0.1|             8.25566|           24.08638|                   2.91756|                 0|                   0|
+|     10|    70|      0.1|             9.38748|           27.66667|                   2.94719|                 0|                   0|
+|     10|    80|      0.1|            10.47904|           31.40000|                   2.99646|                 0|                   0|
+|     10|    90|      0.1|            11.47705|           34.88372|                   3.03943|                 0|                   0|
+|     10|   100|      0.1|            12.58322|           38.37209|                   3.04946|                 0|                   0|
 
 Across these 33 settings, the recursive-to-vectorized median time ratio is
 2.44 (range 0.88 to 3.43). Horner recursion is slightly faster for the
@@ -414,9 +484,9 @@ unless repeated measurements establish a difference.
 
 ``` r
 results <- do.call(rbind, results)
-speedups <- reshape(results[c('count', 'visits', 'optimized_speedup')],
-                    idvar = 'count', timevar = 'visits', direction = 'wide')
-names(speedups) <- c('Count per visit', '2 visits', '5 visits', '10 visits')
+speedups <- reshape(results[c('count', 'p_detect', 'visits', 'optimized_speedup')],
+                    idvar = c('count', 'p_detect'), timevar = 'visits', direction = 'wide')
+names(speedups) <- c('Count per visit', 'Detection p', '2 visits', '5 visits', '10 visits')
 knitr::kable(speedups, digits = 2, row.names = FALSE,
              caption = 'Exact speedup relative to optimized truncation')
 ```
@@ -425,23 +495,34 @@ knitr::kable(speedups, digits = 2, row.names = FALSE,
 
 Table: Exact speedup relative to optimized truncation
 
-| Count per visit| 2 visits| 5 visits| 10 visits|
-|---------------:|--------:|--------:|---------:|
-|               0|    14.31|     9.90|      6.80|
-|              10|    12.40|     7.11|      4.30|
-|              20|    10.94|     5.37|      3.14|
-|              30|     9.62|     4.42|      2.50|
-|              40|     8.75|     3.82|      2.06|
-|              50|     8.12|     3.27|      1.76|
-|              60|     7.41|     2.88|      1.53|
-|              70|     6.59|     2.55|      1.36|
-|              80|     6.25|     2.28|      1.22|
-|              90|     5.77|     2.13|      1.08|
-|             100|     5.56|     1.89|      1.00|
+| Count per visit| Detection p| 2 visits| 5 visits| 10 visits|
+|---------------:|-----------:|--------:|--------:|---------:|
+|               0|         0.5|    15.63|    10.94|      7.38|
+|              10|         0.5|    13.33|     7.47|      4.47|
+|              20|         0.5|    11.55|     5.71|      3.20|
+|              30|         0.5|    10.11|     4.63|      2.51|
+|              40|         0.5|     9.32|     3.82|      2.07|
+|              50|         0.5|     8.18|     3.30|      1.75|
+|              60|         0.5|     7.57|     2.92|      1.52|
+|              70|         0.5|     7.10|     2.55|      1.34|
+|              80|         0.5|     6.41|     2.30|      1.20|
+|              90|         0.5|     6.03|     2.09|      1.08|
+|             100|         0.5|     5.61|     1.92|      0.98|
+|               0|         0.1|    15.23|    10.69|      7.44|
+|              10|         0.1|    13.64|     7.50|      4.51|
+|              20|         0.1|    11.88|     5.88|      3.23|
+|              30|         0.1|    10.44|     4.70|      2.55|
+|              40|         0.1|     9.63|     3.95|      2.09|
+|              50|         0.1|     8.67|     3.40|      1.78|
+|              60|         0.1|     7.87|     2.98|      1.53|
+|              70|         0.1|     7.33|     2.67|      1.34|
+|              80|         0.1|     6.67|     2.40|      1.20|
+|              90|         0.1|     6.30|     2.19|      1.09|
+|             100|         0.1|     5.80|     2.00|      0.98|
 
 
 ``` r
-knitr::kable(results[c('visits', 'count', 'precompute_ms', 'exact_us',
+knitr::kable(results[c('visits', 'count', 'p_detect', 'precompute_ms', 'exact_us',
                        'truncated_precomputed_us', 'truncated_direct_us')],
              digits = 3, row.names = FALSE,
              caption = 'Precomputation in milliseconds; gradient evaluation in microseconds per unit')
@@ -451,41 +532,74 @@ knitr::kable(results[c('visits', 'count', 'precompute_ms', 'exact_us',
 
 Table: Precomputation in milliseconds; gradient evaluation in microseconds per unit
 
-| visits| count| precompute_ms| exact_us| truncated_precomputed_us| truncated_direct_us|
-|------:|-----:|-------------:|--------:|------------------------:|-------------------:|
-|      2|     0|          0.35|    0.867|                   12.400|             173.256|
-|      2|    10|          0.05|    1.000|                   12.400|             228.571|
-|      2|    20|          0.10|    1.133|                   12.400|             219.118|
-|      2|    30|          0.25|    1.300|                   12.500|             218.182|
-|      2|    40|          0.25|    1.400|                   12.250|             214.286|
-|      2|    50|          0.30|    1.567|                   12.716|             220.833|
-|      2|    60|          0.40|    1.633|                   12.100|             209.722|
-|      2|    70|          0.50|    1.800|                   11.867|             206.944|
-|      2|    80|          0.55|    1.967|                   12.300|             218.421|
-|      2|    90|          0.75|    2.067|                   11.933|             204.167|
-|      2|   100|          0.70|    2.133|                   11.851|             204.054|
-|      5|     0|          0.00|    1.300|                   12.867|             371.429|
-|      5|    10|          0.25|    1.800|                   12.800|             516.667|
-|      5|    20|          0.60|    2.433|                   13.067|             520.000|
-|      5|    30|          1.15|    2.867|                   12.675|             517.857|
-|      5|    40|          1.25|    3.367|                   12.867|             516.667|
-|      5|    50|          1.80|    3.933|                   12.867|             510.000|
-|      5|    60|          2.20|    4.400|                   12.667|             507.143|
-|      5|    70|          2.75|    4.900|                   12.517|             500.000|
-|      5|    80|          3.20|    5.367|                   12.250|             496.875|
-|      5|    90|          4.10|    5.933|                   12.650|             493.333|
-|      5|   100|          5.05|    6.467|                   12.250|             500.000|
-|     10|     0|          0.00|    1.967|                   13.373|             709.091|
-|     10|    10|          0.70|    3.133|                   13.473|            1035.000|
-|     10|    20|          1.45|    4.233|                   13.273|             995.000|
-|     10|    30|          2.65|    5.233|                   13.074|             980.000|
-|     10|    40|          4.05|    6.333|                   13.074|             970.000|
-|     10|    50|          5.40|    7.333|                   12.874|             960.000|
-|     10|    60|          7.05|    8.333|                   12.774|             950.000|
-|     10|    70|          9.85|    9.400|                   12.800|             935.000|
-|     10|    80|         11.80|   10.379|                   12.667|             935.000|
-|     10|    90|         14.10|   11.600|                   12.583|             930.000|
-|     10|   100|         15.55|   12.467|                   12.475|             900.000|
+| visits| count| p_detect| precompute_ms| exact_us| truncated_precomputed_us| truncated_direct_us|
+|------:|-----:|--------:|-------------:|--------:|------------------------:|-------------------:|
+|      2|     0|      0.5|          0.35|    0.767|                   11.984|             151.000|
+|      2|    10|      0.5|          0.05|    0.900|                   12.000|             162.766|
+|      2|    20|      0.5|          0.15|    1.033|                   11.933|             160.638|
+|      2|    30|      0.5|          0.20|    1.167|                   11.800|             157.143|
+|      2|    40|      0.5|          0.25|    1.267|                   11.800|             157.447|
+|      2|    50|      0.5|          0.30|    1.433|                   11.718|             156.122|
+|      2|    60|      0.5|          0.45|    1.533|                   11.600|             154.000|
+|      2|    70|      0.5|          0.45|    1.633|                   11.600|             154.000|
+|      2|    80|      0.5|          0.55|    1.800|                   11.533|             150.980|
+|      2|    90|      0.5|          0.65|    1.900|                   11.451|             150.000|
+|      2|   100|      0.5|          0.70|    2.033|                   11.400|             148.077|
+|      5|     0|      0.5|          0.00|    1.133|                   12.400|             343.182|
+|      5|    10|      0.5|          0.30|    1.633|                   12.200|             380.000|
+|      5|    20|      0.5|          0.55|    2.133|                   12.184|             367.500|
+|      5|    30|      0.5|          0.95|    2.633|                   12.200|             364.286|
+|      5|    40|      0.5|          1.25|    3.133|                   11.976|             364.286|
+|      5|    50|      0.5|          1.60|    3.600|                   11.867|             357.143|
+|      5|    60|      0.5|          2.05|    4.100|                   11.976|             356.818|
+|      5|    70|      0.5|          2.50|    4.633|                   11.800|             355.263|
+|      5|    80|      0.5|          3.05|    5.033|                   11.600|             345.455|
+|      5|    90|      0.5|          4.00|    5.567|                   11.651|             350.000|
+|      5|   100|      0.5|          4.40|    6.033|                   11.600|             343.478|
+|     10|     0|      0.5|          0.00|    1.733|                   12.800|             679.167|
+|     10|    10|      0.5|          0.60|    2.867|                   12.800|             722.727|
+|     10|    20|      0.5|          1.45|    3.933|                   12.600|             709.091|
+|     10|    30|      0.5|          2.35|    5.000|                   12.533|             704.545|
+|     10|    40|      0.5|          3.80|    6.067|                   12.575|             700.000|
+|     10|    50|      0.5|          5.40|    7.067|                   12.375|             695.455|
+|     10|    60|      0.5|          6.50|    8.123|                   12.333|             686.364|
+|     10|    70|      0.5|          8.45|    9.133|                   12.200|             681.818|
+|     10|    80|      0.5|         10.30|   10.133|                   12.133|             675.000|
+|     10|    90|      0.5|         12.55|   11.200|                   12.076|             666.667|
+|     10|   100|      0.5|         15.85|   12.200|                   11.900|             658.333|
+|      2|     0|      0.1|          0.05|    0.800|                   12.184|             152.000|
+|      2|    10|      0.1|          0.10|    0.900|                   12.275|             163.043|
+|      2|    20|      0.1|          0.10|    1.033|                   12.275|             161.957|
+|      2|    30|      0.1|          0.15|    1.167|                   12.176|             160.638|
+|      2|    40|      0.1|          0.25|    1.267|                   12.200|             159.184|
+|      2|    50|      0.1|          0.30|    1.400|                   12.133|             157.447|
+|      2|    60|      0.1|          0.35|    1.533|                   12.067|             156.122|
+|      2|    70|      0.1|          0.50|    1.633|                   11.976|             154.082|
+|      2|    80|      0.1|          0.50|    1.800|                   12.000|             153.000|
+|      2|    90|      0.1|          0.60|    1.900|                   11.976|             151.000|
+|      2|   100|      0.1|          0.70|    2.033|                   11.784|             150.000|
+|      5|     0|      0.1|          0.05|    1.167|                   12.467|             345.652|
+|      5|    10|      0.1|          0.25|    1.667|                   12.500|             376.190|
+|      5|    20|      0.1|          0.55|    2.167|                   12.733|             375.000|
+|      5|    30|      0.1|          1.00|    2.667|                   12.533|             370.000|
+|      5|    40|      0.1|          1.30|    3.167|                   12.500|             364.286|
+|      5|    50|      0.1|          1.60|    3.667|                   12.467|             362.500|
+|      5|    60|      0.1|          2.10|    4.167|                   12.400|             356.818|
+|      5|    70|      0.1|          2.45|    4.633|                   12.383|             352.381|
+|      5|    80|      0.1|          2.95|    5.133|                   12.300|             352.273|
+|      5|    90|      0.1|          3.95|    5.567|                   12.176|             345.455|
+|      5|   100|      0.1|          4.40|    6.059|                   12.100|             340.909|
+|     10|     0|      0.1|          0.00|    1.733|                   12.900|             658.333|
+|     10|    10|      0.1|          0.65|    2.833|                   12.774|             704.545|
+|     10|    20|      0.1|          1.40|    4.000|                   12.916|             704.545|
+|     10|    30|      0.1|          2.40|    5.067|                   12.900|             700.000|
+|     10|    40|      0.1|          3.75|    6.167|                   12.900|             695.455|
+|     10|    50|      0.1|          5.35|    7.200|                   12.850|             686.364|
+|     10|    60|      0.1|          6.45|    8.267|                   12.675|             687.500|
+|     10|    70|      0.1|          8.30|    9.387|                   12.600|             675.000|
+|     10|    80|      0.1|         10.65|   10.500|                   12.600|             666.667|
+|     10|    90|      0.1|         12.25|   11.533|                   12.575|             662.500|
+|     10|   100|      0.1|         14.85|   12.475|                   12.267|             650.000|
 
 
 ``` r
@@ -495,7 +609,7 @@ c(max_loglik_difference = max(results$max_loglik_difference),
 
 ```
 ##   max_loglik_difference max_gradient_difference
-##            2.891909e-12            1.226397e-11
+##            3.637979e-12            1.379590e-10
 ```
 
 ``` r
@@ -503,7 +617,7 @@ output_dir
 ```
 
 ```
-## [1] "/private/var/folders/52/5l_0lt6d73j_p9p24drhyly00000gn/T/RtmpV3Kpvg/flocker-nmix-benchmark-67362fa733f"
+## [1] "/private/tmp/flocker-nmix-benchmark-p01"
 ```
 
 ## Optimized truncation with a count-dependent cutoff
@@ -557,7 +671,7 @@ for (key in names(exact_reference)) {
       calls / d$batch
   }
   count_cutoff_results[[key]] <- data.frame(
-    visits = d$T, count = count, cutoff = d$K,
+    visits = d$T, count = count, p_detect = reference$p, cutoff = d$K,
     count_cutoff_us = median(times),
     loglik_error = lp_error, gradient_error = gradient_error,
     agrees = lp_error < 1e-7 && gradient_error < 1e-7)
@@ -565,152 +679,351 @@ for (key in names(exact_reference)) {
             file.path(output_dir, 'count-cutoff-results.csv'), row.names = FALSE)
 }
 count_cutoff_results <- do.call(rbind, count_cutoff_results)
-comparison <- merge(results, count_cutoff_results, by = c('visits', 'count'))
-comparison <- comparison[order(comparison$visits, comparison$count), ]
+comparison <- merge(results, count_cutoff_results, by = c('visits', 'count', 'p_detect'))
+
+# Fixed term-count strategies use the optimized vectorized sum (method 2).
+# N counts terms beginning at M=max(y), so the abundance endpoint is M+N-1.
+make_fixed_term_data <- function(d, n_terms) {
+  out <- d
+  out$K <- as.integer(d$M + n_terms - 1L)
+  N <- seq.int(d$M, out$K)
+  weights <- -lgamma(N + 1)
+  for (n in d$y) weights <- weights + lchoose(N, n)
+  out$log_weights <- as.array(weights)
+  out$excess <- as.array(as.numeric(N - d$M))
+  out$log_ratio_factors <- nmix_poisson_binomial_recursion_factors(d$y, out$K)
+  out
+}
+fixed_term_results <- list()
+fixed_term_reference <- list()
+for (key in names(exact_reference)) {
+  reference <- exact_reference[[key]]
+  pars <- reference$pars
+  method_fits <- lapply(c(50L, 100L), function(n_terms) {
+    d <- make_fixed_term_data(reference$data, n_terms)
+    fit <- sampling(sm, data = c(d, list(method = 2L)),
+      algorithm = 'Fixed_param', chains = 1, iter = 1, warmup = 0,
+      refresh = 0, seed = 1,
+      init = list(list(log_lambda = pars[1], eta = as.array(pars[-1]))))
+    lp <- log_prob(fit, pars) / d$batch
+    gradient <- as.numeric(grad_log_prob(fit, pars)) / d$batch
+    for (i in 1:5) grad_log_prob(fit, pars)
+    elapsed <- timed(function() grad_log_prob(fit, pars), 10L)
+    calls <- as.integer(max(10, ceiling(10 * 0.15 / max(elapsed, 0.001))))
+    list(data = d, fit = fit, lp = lp, gradient = gradient, calls = calls)
+  })
+  times <- matrix(NA_real_, 5, 2)
+  for (round in 1:5) for (j in if (round %% 2) 1:2 else 2:1) {
+    gc()
+    item <- method_fits[[j]]
+    times[round, j] <- 1e6 * timed(function() grad_log_prob(item$fit, pars), item$calls) /
+      item$calls / item$data$batch
+  }
+  names(method_fits) <- c('N50', 'N100')
+  for (j in 1:2) {
+    item <- method_fits[[j]]
+    n_terms <- c(50L, 100L)[j]
+    fixed_term_reference[[paste(key, n_terms, sep = '_')]] <-
+      list(lp = item$lp, gradient = item$gradient, data = item$data)
+    fixed_term_results[[paste(key, n_terms, sep = '_')]] <- data.frame(
+      visits = item$data$T, count = item$data$M, p_detect = reference$p,
+      n_terms = n_terms, fixed_terms_us = median(times[, j]),
+      loglik_error = abs(item$lp - reference$lp),
+      gradient_error = max(abs(item$gradient - reference$gradient)))
+  }
+  write.csv(do.call(rbind, fixed_term_results),
+            file.path(output_dir, 'fixed-term-results.csv'), row.names = FALSE)
+  cat(sprintf('p=%.1f visits=%d count=%d N50=%.2fus N100=%.2fus\n',
+    reference$p, reference$data$T, reference$data$M,
+    median(times[, 1]), median(times[, 2])))
+  flush.console()
+}
+```
+
+```
+## p=0.5 visits=2 count=0 N50=1.33us N100=1.97us
+## p=0.5 visits=2 count=10 N50=1.33us N100=1.97us
+## p=0.5 visits=2 count=20 N50=1.37us N100=1.97us
+## p=0.5 visits=2 count=30 N50=1.33us N100=1.97us
+## p=0.5 visits=2 count=40 N50=1.33us N100=1.97us
+## p=0.5 visits=2 count=50 N50=1.37us N100=2.00us
+## p=0.5 visits=2 count=60 N50=1.37us N100=2.00us
+## p=0.5 visits=2 count=70 N50=1.33us N100=1.97us
+## p=0.5 visits=2 count=80 N50=1.37us N100=1.97us
+## p=0.5 visits=2 count=90 N50=1.37us N100=1.97us
+## p=0.5 visits=2 count=100 N50=1.33us N100=1.97us
+## p=0.5 visits=5 count=0 N50=1.63us N100=2.27us
+## p=0.5 visits=5 count=10 N50=1.63us N100=2.27us
+## p=0.5 visits=5 count=20 N50=1.63us N100=2.27us
+## p=0.5 visits=5 count=30 N50=1.63us N100=2.27us
+## p=0.5 visits=5 count=40 N50=1.63us N100=2.27us
+## p=0.5 visits=5 count=50 N50=1.63us N100=2.27us
+## p=0.5 visits=5 count=60 N50=1.63us N100=2.27us
+## p=0.5 visits=5 count=70 N50=1.63us N100=2.23us
+## p=0.5 visits=5 count=80 N50=1.63us N100=2.27us
+## p=0.5 visits=5 count=90 N50=1.63us N100=2.27us
+## p=0.5 visits=5 count=100 N50=1.63us N100=2.23us
+## p=0.5 visits=10 count=0 N50=2.07us N100=2.70us
+## p=0.5 visits=10 count=10 N50=2.07us N100=2.70us
+## p=0.5 visits=10 count=20 N50=2.10us N100=2.73us
+## p=0.5 visits=10 count=30 N50=2.07us N100=2.67us
+## p=0.5 visits=10 count=40 N50=2.07us N100=2.67us
+## p=0.5 visits=10 count=50 N50=2.07us N100=2.70us
+## p=0.5 visits=10 count=60 N50=2.07us N100=2.70us
+## p=0.5 visits=10 count=70 N50=2.07us N100=2.70us
+## p=0.5 visits=10 count=80 N50=2.07us N100=2.70us
+## p=0.5 visits=10 count=90 N50=2.07us N100=2.67us
+## p=0.5 visits=10 count=100 N50=2.10us N100=2.70us
+## p=0.1 visits=2 count=0 N50=1.33us N100=1.97us
+## p=0.1 visits=2 count=10 N50=1.33us N100=1.93us
+## p=0.1 visits=2 count=20 N50=1.37us N100=1.97us
+## p=0.1 visits=2 count=30 N50=1.33us N100=1.97us
+## p=0.1 visits=2 count=40 N50=1.33us N100=1.97us
+## p=0.1 visits=2 count=50 N50=1.37us N100=1.97us
+## p=0.1 visits=2 count=60 N50=1.37us N100=1.97us
+## p=0.1 visits=2 count=70 N50=1.33us N100=1.97us
+## p=0.1 visits=2 count=80 N50=1.33us N100=1.97us
+## p=0.1 visits=2 count=90 N50=1.37us N100=2.00us
+## p=0.1 visits=2 count=100 N50=1.33us N100=1.97us
+## p=0.1 visits=5 count=0 N50=1.63us N100=2.23us
+## p=0.1 visits=5 count=10 N50=1.63us N100=2.23us
+## p=0.1 visits=5 count=20 N50=1.63us N100=2.27us
+## p=0.1 visits=5 count=30 N50=1.63us N100=2.30us
+## p=0.1 visits=5 count=40 N50=1.63us N100=2.27us
+## p=0.1 visits=5 count=50 N50=1.63us N100=2.27us
+## p=0.1 visits=5 count=60 N50=1.63us N100=2.27us
+## p=0.1 visits=5 count=70 N50=1.63us N100=2.27us
+## p=0.1 visits=5 count=80 N50=1.63us N100=2.27us
+## p=0.1 visits=5 count=90 N50=1.60us N100=2.23us
+## p=0.1 visits=5 count=100 N50=1.63us N100=2.23us
+## p=0.1 visits=10 count=0 N50=2.07us N100=2.70us
+## p=0.1 visits=10 count=10 N50=2.07us N100=2.70us
+## p=0.1 visits=10 count=20 N50=2.07us N100=2.67us
+## p=0.1 visits=10 count=30 N50=2.07us N100=2.70us
+## p=0.1 visits=10 count=40 N50=2.10us N100=2.70us
+## p=0.1 visits=10 count=50 N50=2.07us N100=2.70us
+## p=0.1 visits=10 count=60 N50=2.07us N100=2.70us
+## p=0.1 visits=10 count=70 N50=2.07us N100=2.67us
+## p=0.1 visits=10 count=80 N50=2.07us N100=2.70us
+## p=0.1 visits=10 count=90 N50=2.07us N100=2.67us
+## p=0.1 visits=10 count=100 N50=2.07us N100=2.67us
+```
+
+``` r
+fixed_term_results <- do.call(rbind, fixed_term_results)
+fixed_term_wide <- reshape(fixed_term_results,
+  idvar = c('visits', 'count', 'p_detect'), timevar = 'n_terms', direction = 'wide')
+names(fixed_term_wide)[names(fixed_term_wide) == 'fixed_terms_us.50'] <- 'N50_us'
+names(fixed_term_wide)[names(fixed_term_wide) == 'fixed_terms_us.100'] <- 'N100_us'
+names(fixed_term_wide)[names(fixed_term_wide) == 'loglik_error.50'] <- 'N50_loglik_error'
+names(fixed_term_wide)[names(fixed_term_wide) == 'loglik_error.100'] <- 'N100_loglik_error'
+names(fixed_term_wide)[names(fixed_term_wide) == 'gradient_error.50'] <- 'N50_gradient_error'
+names(fixed_term_wide)[names(fixed_term_wide) == 'gradient_error.100'] <- 'N100_gradient_error'
+comparison <- merge(comparison, fixed_term_wide,
+                     by = c('visits', 'count', 'p_detect'))
+comparison <- comparison[order(comparison$p_detect, comparison$visits, comparison$count), ]
 comparison$count_cutoff_speedup <- comparison$count_cutoff_us / comparison$exact_us
+comparison$N50_speedup <- comparison$N50_us / comparison$exact_us
+```
+
+
+``` r
+comparison$N100_speedup <- comparison$N100_us / comparison$exact_us
+```
+
+
+``` r
 write.csv(comparison, file.path(output_dir, 'cutoff-comparison.csv'), row.names = FALSE)
 ```
 
 ### Timing and accuracy comparison
 
-The labels "10x" below include the minimum cutoff of 10.
-
-Both speedup columns use truncation time divided by exact time: values above
-one favor the exact method. Rows marked `agrees = FALSE` compare computations
-that are not numerically equivalent at the tested parameter values.
+`K` is the maximum abundance included; `N` is the number of included terms.
+The N-term sums use the optimized vectorized likelihood. Cell shading encodes
+absolute log-likelihood error: yellow begins at `1e-7` and becomes red at
+`1e-4` on a logarithmic scale. A blue outline marks the fastest strategy in
+that row whose log-likelihood error is below `1e-6`.
 
 
 ``` r
-knitr::kable(comparison[c('visits', 'count', 'cutoff', 'exact_us',
-  'truncated_precomputed_us', 'count_cutoff_us', 'optimized_speedup',
-  'count_cutoff_speedup', 'agrees')], digits = 3, row.names = FALSE,
-  col.names = c('Visits', 'Count', '10x cutoff', 'Exact (us)',
-    'Optimized K=1000 (us)', 'Optimized K=10x (us)', 'Exact speedup vs K=1000',
-    'Exact speedup vs K=10x', 'Agrees'),
-  caption = 'Gradient timings per unit and exact-method speedups')
+timing_specs <- data.frame(
+  label = c('Exact', 'Optimized K=1000', 'Direct K=1000',
+    'Optimized K=10x', 'N=50', 'N=100'),
+  time = c('exact_us', 'truncated_precomputed_us', 'truncated_direct_us',
+    'count_cutoff_us', 'N50_us', 'N100_us'),
+  error = c('exact_loglik_error', 'precomputed_loglik_error', 'direct_loglik_error',
+    'loglik_error', 'N50_loglik_error', 'N100_loglik_error'),
+  stringsAsFactors = FALSE)
+hex_rgb <- function(x) grDevices::col2rgb(x)[, 1]
+blend_hex <- function(a, b, weight) {
+  values <- round((1 - weight) * hex_rgb(a) + weight * hex_rgb(b))
+  rgb(values[1], values[2], values[3], maxColorValue = 255)
+}
+error_fill <- function(error) {
+  if (is.na(error) || error < 1e-7) return('')
+  weight <- min(1, max(0, (log10(error) - log10(1e-7)) / (log10(1e-4) - log10(1e-7))))
+  paste0('background-color:', blend_hex('#FFF2B2', '#F2A3A3', weight), ';')
+}
+render_timing_table <- function(x, specs) {
+  headers <- c('Visits', 'Count', 'Detection p', 'Exact (us)',
+    'Optimized K=1000 (us)', 'Direct K=1000 (us)', 'Optimized K=10x (us)',
+    'N=50 (us)', 'N=100 (us)')
+  html <- c('<table class="table table-striped table-sm"><thead><tr>',
+    paste0('<th>', headers, '</th>', collapse = ''), '</tr></thead><tbody>')
+  for (i in seq_len(nrow(x))) {
+    errors <- vapply(specs$error, function(nm) x[[nm]][i], numeric(1))
+    times <- vapply(specs$time, function(nm) x[[nm]][i], numeric(1))
+    eligible <- which(errors < 1e-6)
+    fastest <- if (length(eligible)) eligible[which.min(times[eligible])] else integer()
+    cells <- c(as.character(x$visits[i]), as.character(x$count[i]),
+      formatC(x$p_detect[i], format = 'f', digits = 1))
+    html <- c(html, '<tr>', paste0('<td>', cells, '</td>'))
+    for (j in seq_len(nrow(specs))) {
+      err <- errors[j]
+      style <- error_fill(err)
+      if (j %in% fastest) style <- paste0(style,
+        'outline:2px solid #0072B2;outline-offset:-2px;')
+      title <- sprintf('Absolute log-likelihood error: %.4g', err)
+      value <- formatC(times[j], format = 'f', digits = 3)
+      html <- c(html, sprintf('<td style="%s" title="%s">%s</td>',
+        style, title, value))
+    }
+    html <- c(html, '</tr>')
+  }
+  html <- c(html, '</tbody></table>')
+  knitr::asis_output(paste(html, collapse = ''))
+}
+render_timing_table(comparison, timing_specs)
+```
+
+<table class="table table-striped table-sm"><thead><tr><th>Visits</th><th>Count</th><th>Detection p</th><th>Exact (us)</th><th>Optimized K=1000 (us)</th><th>Direct K=1000 (us)</th><th>Optimized K=10x (us)</th><th>N=50 (us)</th><th>N=100 (us)</th></tr></thead><tbody><tr><td>2</td><td>0</td><td>0.1</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 0">0.800</td><td style="" title="Absolute log-likelihood error: 0">12.184</td><td style="" title="Absolute log-likelihood error: 0">152.000</td><td style="" title="Absolute log-likelihood error: 1.176e-09">0.867</td><td style="" title="Absolute log-likelihood error: 0">1.333</td><td style="" title="Absolute log-likelihood error: 0">1.967</td></tr><tr><td>2</td><td>10</td><td>0.1</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 0">0.900</td><td style="" title="Absolute log-likelihood error: 0">12.275</td><td style="" title="Absolute log-likelihood error: 1.421e-14">163.043</td><td style="" title="Absolute log-likelihood error: 0">1.900</td><td style="" title="Absolute log-likelihood error: 4.745e-08">1.333</td><td style="" title="Absolute log-likelihood error: 0">1.933</td></tr><tr><td>2</td><td>20</td><td>0.1</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 0">1.033</td><td style="" title="Absolute log-likelihood error: 7.105e-15">12.275</td><td style="" title="Absolute log-likelihood error: 2.842e-14">161.957</td><td style="" title="Absolute log-likelihood error: 7.105e-15">2.967</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 0.3438">1.367</td><td style="" title="Absolute log-likelihood error: 3.553e-14">1.967</td></tr><tr><td>2</td><td>30</td><td>0.1</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 0">1.167</td><td style="" title="Absolute log-likelihood error: 1.421e-14">12.176</td><td style="" title="Absolute log-likelihood error: 1.421e-14">160.638</td><td style="" title="Absolute log-likelihood error: 1.421e-14">4.067</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 6.255">1.333</td><td style="background-color:#F3A8A4;" title="Absolute log-likelihood error: 6.346e-05">1.967</td></tr><tr><td>2</td><td>40</td><td>0.1</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 0">1.267</td><td style="" title="Absolute log-likelihood error: 0">12.200</td><td style="" title="Absolute log-likelihood error: 1.421e-14">159.184</td><td style="" title="Absolute log-likelihood error: 0">5.133</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 18.89">1.333</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 0.2335">1.967</td></tr><tr><td>2</td><td>50</td><td>0.1</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 0">1.400</td><td style="" title="Absolute log-likelihood error: 7.105e-14">12.133</td><td style="" title="Absolute log-likelihood error: 0">157.447</td><td style="" title="Absolute log-likelihood error: 7.105e-14">6.267</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 35.88">1.367</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 3.26">1.967</td></tr><tr><td>2</td><td>60</td><td>0.1</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 0">1.533</td><td style="" title="Absolute log-likelihood error: 0">12.067</td><td style="" title="Absolute log-likelihood error: 1.421e-14">156.122</td><td style="" title="Absolute log-likelihood error: 0">7.400</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 55.8">1.367</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 10.59">1.967</td></tr><tr><td>2</td><td>70</td><td>0.1</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 0">1.633</td><td style="" title="Absolute log-likelihood error: 0">11.976</td><td style="" title="Absolute log-likelihood error: 1.421e-14">154.082</td><td style="" title="Absolute log-likelihood error: 0">8.455</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 77.82">1.333</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 21.49">1.967</td></tr><tr><td>2</td><td>80</td><td>0.1</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 0">1.800</td><td style="" title="Absolute log-likelihood error: 1.421e-14">12.000</td><td style="" title="Absolute log-likelihood error: 0">153.000</td><td style="" title="Absolute log-likelihood error: 1.421e-14">9.587</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 101.4">1.333</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 35.16">1.967</td></tr><tr><td>2</td><td>90</td><td>0.1</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 0">1.900</td><td style="" title="Absolute log-likelihood error: 0">11.976</td><td style="" title="Absolute log-likelihood error: 0">151.000</td><td style="" title="Absolute log-likelihood error: 0">10.679</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 126.3">1.367</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 51.03">2.000</td></tr><tr><td>2</td><td>100</td><td>0.1</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 0">2.033</td><td style="" title="Absolute log-likelihood error: 5.684e-14">11.784</td><td style="" title="Absolute log-likelihood error: 1.705e-13">150.000</td><td style="" title="Absolute log-likelihood error: 5.684e-14">11.733</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 152.1">1.333</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 68.69">1.967</td></tr><tr><td>5</td><td>0</td><td>0.1</td><td style="" title="Absolute log-likelihood error: 0">1.167</td><td style="" title="Absolute log-likelihood error: 0">12.467</td><td style="" title="Absolute log-likelihood error: 0">345.652</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 4.442e-11">1.133</td><td style="" title="Absolute log-likelihood error: 0">1.633</td><td style="" title="Absolute log-likelihood error: 0">2.233</td></tr><tr><td>5</td><td>10</td><td>0.1</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 0">1.667</td><td style="" title="Absolute log-likelihood error: 5.684e-14">12.500</td><td style="" title="Absolute log-likelihood error: 7.816e-14">376.190</td><td style="" title="Absolute log-likelihood error: 5.684e-14">2.133</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 0.0002048">1.633</td><td style="" title="Absolute log-likelihood error: 5.684e-14">2.233</td></tr><tr><td>5</td><td>20</td><td>0.1</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 0">2.167</td><td style="" title="Absolute log-likelihood error: 2.132e-14">12.733</td><td style="" title="Absolute log-likelihood error: 9.237e-14">375.000</td><td style="" title="Absolute log-likelihood error: 2.132e-14">3.233</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 7.04">1.633</td><td style="background-color:#FDE8B0;" title="Absolute log-likelihood error: 2.466e-07">2.267</td></tr><tr><td>5</td><td>30</td><td>0.1</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 0">2.667</td><td style="" title="Absolute log-likelihood error: 1.279e-13">12.533</td><td style="" title="Absolute log-likelihood error: 8.527e-14">370.000</td><td style="" title="Absolute log-likelihood error: 1.279e-13">4.367</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 36.12">1.633</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 0.7921">2.300</td></tr><tr><td>5</td><td>40</td><td>0.1</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 0">3.167</td><td style="" title="Absolute log-likelihood error: 7.105e-14">12.500</td><td style="" title="Absolute log-likelihood error: 8.527e-14">364.286</td><td style="" title="Absolute log-likelihood error: 7.105e-14">5.433</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 79.16">1.633</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 12.09">2.267</td></tr><tr><td>5</td><td>50</td><td>0.1</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 0">3.667</td><td style="" title="Absolute log-likelihood error: 2.274e-13">12.467</td><td style="" title="Absolute log-likelihood error: 2.842e-14">362.500</td><td style="" title="Absolute log-likelihood error: 2.274e-13">6.525</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 130.9">1.633</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 36">2.267</td></tr><tr><td>5</td><td>60</td><td>0.1</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 0">4.167</td><td style="" title="Absolute log-likelihood error: 3.126e-13">12.400</td><td style="" title="Absolute log-likelihood error: 3.979e-13">356.818</td><td style="" title="Absolute log-likelihood error: 3.126e-13">7.633</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 188.7">1.633</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 69.12">2.267</td></tr><tr><td>5</td><td>70</td><td>0.1</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 0">4.633</td><td style="" title="Absolute log-likelihood error: 1.421e-13">12.383</td><td style="" title="Absolute log-likelihood error: 3.411e-13">352.381</td><td style="" title="Absolute log-likelihood error: 1.421e-13">8.722</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 250.8">1.633</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 109.2">2.267</td></tr><tr><td>5</td><td>80</td><td>0.1</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 0">5.133</td><td style="" title="Absolute log-likelihood error: 2.558e-13">12.300</td><td style="" title="Absolute log-likelihood error: 3.126e-13">352.273</td><td style="" title="Absolute log-likelihood error: 2.558e-13">9.854</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 316.4">1.633</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 154.6">2.267</td></tr><tr><td>5</td><td>90</td><td>0.1</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 0">5.567</td><td style="" title="Absolute log-likelihood error: 2.842e-13">12.176</td><td style="" title="Absolute log-likelihood error: 2.842e-13">345.455</td><td style="" title="Absolute log-likelihood error: 2.842e-13">11.052</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 384.6">1.600</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 204.3">2.233</td></tr><tr><td>5</td><td>100</td><td>0.1</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 0">6.059</td><td style="" title="Absolute log-likelihood error: 5.684e-14">12.100</td><td style="" title="Absolute log-likelihood error: 3.411e-13">340.909</td><td style="" title="Absolute log-likelihood error: 5.684e-14">12.076</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 455.1">1.633</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 257.6">2.233</td></tr><tr><td>10</td><td>0</td><td>0.1</td><td style="" title="Absolute log-likelihood error: 0">1.733</td><td style="" title="Absolute log-likelihood error: 1.11e-16">12.900</td><td style="" title="Absolute log-likelihood error: 1.11e-16">658.333</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 1.685e-13">1.567</td><td style="" title="Absolute log-likelihood error: 1.11e-16">2.067</td><td style="" title="Absolute log-likelihood error: 1.11e-16">2.700</td></tr><tr><td>10</td><td>10</td><td>0.1</td><td style="" title="Absolute log-likelihood error: 0">2.833</td><td style="" title="Absolute log-likelihood error: 2.203e-13">12.774</td><td style="" title="Absolute log-likelihood error: 1.847e-13">704.545</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 2.203e-13">2.567</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 0.08689">2.067</td><td style="" title="Absolute log-likelihood error: 2.203e-13">2.700</td></tr><tr><td>10</td><td>20</td><td>0.1</td><td style="" title="Absolute log-likelihood error: 0">4.000</td><td style="" title="Absolute log-likelihood error: 2.984e-13">12.916</td><td style="" title="Absolute log-likelihood error: 1.279e-13">704.545</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 2.984e-13">3.733</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 31.95">2.067</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 0.0238">2.667</td></tr><tr><td>10</td><td>30</td><td>0.1</td><td style="" title="Absolute log-likelihood error: 0">5.067</td><td style="" title="Absolute log-likelihood error: 9.379e-13">12.900</td><td style="" title="Absolute log-likelihood error: 9.095e-13">700.000</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 9.379e-13">4.800</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 109.2">2.067</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 14.59">2.700</td></tr><tr><td>10</td><td>40</td><td>0.1</td><td style="" title="Absolute log-likelihood error: 0">6.167</td><td style="" title="Absolute log-likelihood error: 7.674e-13">12.900</td><td style="" title="Absolute log-likelihood error: 4.832e-13">695.455</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 7.674e-13">5.925</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 211.4">2.100</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 60.86">2.700</td></tr><tr><td>10</td><td>50</td><td>0.1</td><td style="" title="Absolute log-likelihood error: 0">7.200</td><td style="" title="Absolute log-likelihood error: 1.364e-12">12.850</td><td style="" title="Absolute log-likelihood error: 1.307e-12">686.364</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 1.364e-12">6.933</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 329.4">2.067</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 129.5">2.700</td></tr><tr><td>10</td><td>60</td><td>0.1</td><td style="" title="Absolute log-likelihood error: 0">8.267</td><td style="" title="Absolute log-likelihood error: 3.098e-12">12.675</td><td style="" title="Absolute log-likelihood error: 3.041e-12">687.500</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 3.098e-12">8.067</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 458.4">2.067</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 214.3">2.700</td></tr><tr><td>10</td><td>70</td><td>0.1</td><td style="" title="Absolute log-likelihood error: 0">9.387</td><td style="" title="Absolute log-likelihood error: 2.274e-12">12.600</td><td style="" title="Absolute log-likelihood error: 2.274e-12">675.000</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 2.274e-12">9.121</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 595.7">2.067</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 311.2">2.667</td></tr><tr><td>10</td><td>80</td><td>0.1</td><td style="" title="Absolute log-likelihood error: 0">10.500</td><td style="" title="Absolute log-likelihood error: 1.535e-12">12.600</td><td style="" title="Absolute log-likelihood error: 1.251e-12">666.667</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 1.535e-12">10.253</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 739.3">2.067</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 417.8">2.700</td></tr><tr><td>10</td><td>90</td><td>0.1</td><td style="" title="Absolute log-likelihood error: 0">11.533</td><td style="" title="Absolute log-likelihood error: 2.615e-12">12.575</td><td style="" title="Absolute log-likelihood error: 2.501e-12">662.500</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 2.615e-12">11.318</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 888">2.067</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 532.2">2.667</td></tr><tr><td>10</td><td>100</td><td>0.1</td><td style="" title="Absolute log-likelihood error: 0">12.475</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 3.638e-12">12.267</td><td style="" title="Absolute log-likelihood error: 3.638e-12">650.000</td><td style="" title="Absolute log-likelihood error: 3.638e-12">12.317</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 1041">2.067</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 653">2.667</td></tr><tr><td>2</td><td>0</td><td>0.5</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 0">0.767</td><td style="" title="Absolute log-likelihood error: 1.11e-16">11.984</td><td style="" title="Absolute log-likelihood error: 1.11e-16">151.000</td><td style="" title="Absolute log-likelihood error: 4.885e-15">0.867</td><td style="" title="Absolute log-likelihood error: 1.11e-16">1.333</td><td style="" title="Absolute log-likelihood error: 1.11e-16">1.967</td></tr><tr><td>2</td><td>10</td><td>0.5</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 0">0.900</td><td style="" title="Absolute log-likelihood error: 7.994e-15">12.000</td><td style="" title="Absolute log-likelihood error: 9.77e-15">162.766</td><td style="" title="Absolute log-likelihood error: 7.994e-15">1.867</td><td style="" title="Absolute log-likelihood error: 7.994e-15">1.333</td><td style="" title="Absolute log-likelihood error: 7.994e-15">1.967</td></tr><tr><td>2</td><td>20</td><td>0.5</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 0">1.033</td><td style="" title="Absolute log-likelihood error: 0">11.933</td><td style="" title="Absolute log-likelihood error: 8.882e-16">160.638</td><td style="" title="Absolute log-likelihood error: 0">2.967</td><td style="" title="Absolute log-likelihood error: 1.395e-11">1.367</td><td style="" title="Absolute log-likelihood error: 0">1.967</td></tr><tr><td>2</td><td>30</td><td>0.5</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 0">1.167</td><td style="" title="Absolute log-likelihood error: 2.398e-14">11.800</td><td style="" title="Absolute log-likelihood error: 2.753e-14">157.143</td><td style="" title="Absolute log-likelihood error: 2.398e-14">4.100</td><td style="background-color:#F4AFA5;" title="Absolute log-likelihood error: 3.557e-05">1.333</td><td style="" title="Absolute log-likelihood error: 2.398e-14">1.967</td></tr><tr><td>2</td><td>40</td><td>0.5</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 0">1.267</td><td style="" title="Absolute log-likelihood error: 4.441e-15">11.800</td><td style="" title="Absolute log-likelihood error: 8.882e-16">157.447</td><td style="" title="Absolute log-likelihood error: 4.441e-15">5.167</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 0.03604">1.333</td><td style="" title="Absolute log-likelihood error: 4.441e-15">1.967</td></tr><tr><td>2</td><td>50</td><td>0.5</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 0">1.433</td><td style="" title="Absolute log-likelihood error: 3.286e-14">11.718</td><td style="" title="Absolute log-likelihood error: 1.51e-14">156.122</td><td style="" title="Absolute log-likelihood error: 3.286e-14">6.267</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 0.7295">1.367</td><td style="" title="Absolute log-likelihood error: 8.971e-14">2.000</td></tr><tr><td>2</td><td>60</td><td>0.5</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 0">1.533</td><td style="" title="Absolute log-likelihood error: 8.527e-14">11.600</td><td style="" title="Absolute log-likelihood error: 9.859e-14">154.000</td><td style="" title="Absolute log-likelihood error: 8.527e-14">7.324</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 3.072">1.367</td><td style="" title="Absolute log-likelihood error: 8.055e-09">2.000</td></tr><tr><td>2</td><td>70</td><td>0.5</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 0">1.633</td><td style="" title="Absolute log-likelihood error: 1.137e-13">11.600</td><td style="" title="Absolute log-likelihood error: 1.119e-13">154.000</td><td style="" title="Absolute log-likelihood error: 1.137e-13">8.267</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 7.144">1.333</td><td style="background-color:#F5B3A6;" title="Absolute log-likelihood error: 2.564e-05">1.967</td></tr><tr><td>2</td><td>80</td><td>0.5</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 0">1.800</td><td style="" title="Absolute log-likelihood error: 5.684e-14">11.533</td><td style="" title="Absolute log-likelihood error: 1.155e-13">150.980</td><td style="" title="Absolute log-likelihood error: 5.684e-14">9.367</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 12.67">1.367</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 0.004857">1.967</td></tr><tr><td>2</td><td>90</td><td>0.5</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 0">1.900</td><td style="" title="Absolute log-likelihood error: 2.842e-14">11.451</td><td style="" title="Absolute log-likelihood error: 4.263e-14">150.000</td><td style="" title="Absolute log-likelihood error: 2.842e-14">10.400</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 19.36">1.367</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 0.1152">1.967</td></tr><tr><td>2</td><td>100</td><td>0.5</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 0">2.033</td><td style="" title="Absolute log-likelihood error: 1.705e-13">11.400</td><td style="" title="Absolute log-likelihood error: 1.75e-13">148.077</td><td style="" title="Absolute log-likelihood error: 1.705e-13">11.518</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 27.03">1.333</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 0.7188">1.967</td></tr><tr><td>5</td><td>0</td><td>0.5</td><td style="" title="Absolute log-likelihood error: 0">1.133</td><td style="" title="Absolute log-likelihood error: 0">12.400</td><td style="" title="Absolute log-likelihood error: 0">343.182</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 0">1.133</td><td style="" title="Absolute log-likelihood error: 0">1.633</td><td style="" title="Absolute log-likelihood error: 0">2.267</td></tr><tr><td>5</td><td>10</td><td>0.5</td><td style="" title="Absolute log-likelihood error: 0">1.633</td><td style="" title="Absolute log-likelihood error: 1.776e-15">12.200</td><td style="" title="Absolute log-likelihood error: 8.882e-15">380.000</td><td style="" title="Absolute log-likelihood error: 1.776e-15">2.167</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 1.776e-15">1.633</td><td style="" title="Absolute log-likelihood error: 1.776e-15">2.267</td></tr><tr><td>5</td><td>20</td><td>0.5</td><td style="" title="Absolute log-likelihood error: 0">2.133</td><td style="" title="Absolute log-likelihood error: 2.487e-14">12.184</td><td style="" title="Absolute log-likelihood error: 2.842e-14">367.500</td><td style="" title="Absolute log-likelihood error: 2.487e-14">3.233</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 2.487e-14">1.633</td><td style="" title="Absolute log-likelihood error: 2.487e-14">2.267</td></tr><tr><td>5</td><td>30</td><td>0.5</td><td style="" title="Absolute log-likelihood error: 0">2.633</td><td style="" title="Absolute log-likelihood error: 3.197e-14">12.200</td><td style="" title="Absolute log-likelihood error: 2.665e-14">364.286</td><td style="" title="Absolute log-likelihood error: 3.197e-14">4.367</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 1.29e-08">1.633</td><td style="" title="Absolute log-likelihood error: 3.197e-14">2.267</td></tr><tr><td>5</td><td>40</td><td>0.5</td><td style="" title="Absolute log-likelihood error: 0">3.133</td><td style="" title="Absolute log-likelihood error: 1.048e-13">11.976</td><td style="" title="Absolute log-likelihood error: 8.882e-14">364.286</td><td style="" title="Absolute log-likelihood error: 1.048e-13">5.400</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 0.005098">1.633</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 1.048e-13">2.267</td></tr><tr><td>5</td><td>50</td><td>0.5</td><td style="" title="Absolute log-likelihood error: 0">3.600</td><td style="" title="Absolute log-likelihood error: 1.172e-13">11.867</td><td style="" title="Absolute log-likelihood error: 6.04e-14">357.143</td><td style="" title="Absolute log-likelihood error: 1.172e-13">6.467</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 0.7223">1.633</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 1.172e-13">2.267</td></tr><tr><td>5</td><td>60</td><td>0.5</td><td style="" title="Absolute log-likelihood error: 0">4.100</td><td style="" title="Absolute log-likelihood error: 1.19e-13">11.976</td><td style="" title="Absolute log-likelihood error: 1.172e-13">356.818</td><td style="" title="Absolute log-likelihood error: 1.19e-13">7.467</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 4.711">1.633</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 1.172e-13">2.267</td></tr><tr><td>5</td><td>70</td><td>0.5</td><td style="" title="Absolute log-likelihood error: 0">4.633</td><td style="" title="Absolute log-likelihood error: 3.642e-13">11.800</td><td style="" title="Absolute log-likelihood error: 3.642e-13">355.263</td><td style="" title="Absolute log-likelihood error: 3.642e-13">8.400</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 12.53">1.633</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 6.317e-09">2.233</td></tr><tr><td>5</td><td>80</td><td>0.5</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 0">5.033</td><td style="" title="Absolute log-likelihood error: 2.611e-13">11.600</td><td style="" title="Absolute log-likelihood error: 2.22e-13">345.455</td><td style="" title="Absolute log-likelihood error: 2.611e-13">9.587</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 23.58">1.633</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 0.0001277">2.267</td></tr><tr><td>5</td><td>90</td><td>0.5</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 0">5.567</td><td style="" title="Absolute log-likelihood error: 4.494e-13">11.651</td><td style="" title="Absolute log-likelihood error: 4.352e-13">350.000</td><td style="" title="Absolute log-likelihood error: 4.494e-13">10.586</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 37.24">1.633</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 0.0401">2.267</td></tr><tr><td>5</td><td>100</td><td>0.5</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 0">6.033</td><td style="" title="Absolute log-likelihood error: 2.327e-13">11.600</td><td style="" title="Absolute log-likelihood error: 2.505e-13">343.478</td><td style="" title="Absolute log-likelihood error: 2.327e-13">11.518</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 53.06">1.633</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 0.7138">2.233</td></tr><tr><td>10</td><td>0</td><td>0.5</td><td style="" title="Absolute log-likelihood error: 0">1.733</td><td style="" title="Absolute log-likelihood error: 4.441e-16">12.800</td><td style="" title="Absolute log-likelihood error: 4.441e-16">679.167</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 4.441e-16">1.567</td><td style="" title="Absolute log-likelihood error: 4.441e-16">2.067</td><td style="" title="Absolute log-likelihood error: 4.441e-16">2.700</td></tr><tr><td>10</td><td>10</td><td>0.5</td><td style="" title="Absolute log-likelihood error: 0">2.867</td><td style="" title="Absolute log-likelihood error: 4.263e-14">12.800</td><td style="" title="Absolute log-likelihood error: 4.263e-14">722.727</td><td style="" title="Absolute log-likelihood error: 4.263e-14">2.600</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 4.263e-14">2.067</td><td style="" title="Absolute log-likelihood error: 4.263e-14">2.700</td></tr><tr><td>10</td><td>20</td><td>0.5</td><td style="" title="Absolute log-likelihood error: 0">3.933</td><td style="" title="Absolute log-likelihood error: 2.345e-13">12.600</td><td style="" title="Absolute log-likelihood error: 2.416e-13">709.091</td><td style="" title="Absolute log-likelihood error: 2.345e-13">3.667</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 2.345e-13">2.100</td><td style="" title="Absolute log-likelihood error: 2.345e-13">2.733</td></tr><tr><td>10</td><td>30</td><td>0.5</td><td style="" title="Absolute log-likelihood error: 0">5.000</td><td style="" title="Absolute log-likelihood error: 4.37e-13">12.533</td><td style="" title="Absolute log-likelihood error: 4.405e-13">704.545</td><td style="" title="Absolute log-likelihood error: 4.37e-13">4.700</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 4.547e-13">2.067</td><td style="" title="Absolute log-likelihood error: 4.37e-13">2.667</td></tr><tr><td>10</td><td>40</td><td>0.5</td><td style="" title="Absolute log-likelihood error: 0">6.067</td><td style="" title="Absolute log-likelihood error: 2.217e-12">12.575</td><td style="" title="Absolute log-likelihood error: 2.206e-12">700.000</td><td style="" title="Absolute log-likelihood error: 2.217e-12">5.733</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 0.0002338">2.067</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 2.217e-12">2.667</td></tr><tr><td>10</td><td>50</td><td>0.5</td><td style="" title="Absolute log-likelihood error: 0">7.067</td><td style="" title="Absolute log-likelihood error: 2.746e-12">12.375</td><td style="" title="Absolute log-likelihood error: 2.892e-12">695.455</td><td style="" title="Absolute log-likelihood error: 2.746e-12">6.724</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 0.7157">2.067</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 2.746e-12">2.700</td></tr><tr><td>10</td><td>60</td><td>0.5</td><td style="" title="Absolute log-likelihood error: 0">8.123</td><td style="" title="Absolute log-likelihood error: 2.451e-13">12.333</td><td style="" title="Absolute log-likelihood error: 2.451e-13">686.364</td><td style="" title="Absolute log-likelihood error: 2.451e-13">7.723</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 7.272">2.067</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 2.451e-13">2.700</td></tr><tr><td>10</td><td>70</td><td>0.5</td><td style="" title="Absolute log-likelihood error: 0">9.133</td><td style="" title="Absolute log-likelihood error: 1.592e-12">12.200</td><td style="" title="Absolute log-likelihood error: 1.581e-12">681.818</td><td style="" title="Absolute log-likelihood error: 1.592e-12">8.788</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 21.31">2.067</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 1.609e-12">2.700</td></tr><tr><td>10</td><td>80</td><td>0.5</td><td style="" title="Absolute log-likelihood error: 0">10.133</td><td style="" title="Absolute log-likelihood error: 1.933e-12">12.133</td><td style="" title="Absolute log-likelihood error: 1.972e-12">675.000</td><td style="" title="Absolute log-likelihood error: 1.933e-12">9.920</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 41.57">2.067</td><td style="background-color:#FDE3AF;outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 3.577e-07">2.700</td></tr><tr><td>10</td><td>90</td><td>0.5</td><td style="" title="Absolute log-likelihood error: 0">11.200</td><td style="" title="Absolute log-likelihood error: 1.307e-12">12.076</td><td style="" title="Absolute log-likelihood error: 1.307e-12">666.667</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 1.307e-12">10.919</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 66.88">2.067</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 0.008329">2.667</td></tr><tr><td>10</td><td>100</td><td>0.5</td><td style="" title="Absolute log-likelihood error: 0">12.200</td><td style="outline:2px solid #0072B2;outline-offset:-2px;" title="Absolute log-likelihood error: 2.217e-12">11.900</td><td style="" title="Absolute log-likelihood error: 2.153e-12">658.333</td><td style="" title="Absolute log-likelihood error: 2.217e-12">11.984</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 96.34">2.100</td><td style="background-color:#F2A3A3;" title="Absolute log-likelihood error: 0.7091">2.700</td></tr></tbody></table>
+
+``` r
+knitr::asis_output(paste0('<p><span style="background:#FFF2B2;padding:2px 8px">1e-7</span> to '
+  , '<span style="background:#F2A3A3;padding:2px 8px">1e-4 and above</span>: '
+  , 'logarithmic error shading. <span style="outline:2px solid #0072B2;padding:2px 8px">Blue outline</span>: '
+  , 'fastest result with error &lt; 1e-6.</p>'))
+```
+
+<p><span style="background:#FFF2B2;padding:2px 8px">1e-7</span> to <span style="background:#F2A3A3;padding:2px 8px">1e-4 and above</span>: logarithmic error shading. <span style="outline:2px solid #0072B2;padding:2px 8px">Blue outline</span>: fastest result with error &lt; 1e-6.</p>
+
+``` r
+knitr::kable(comparison[c('visits', 'count', 'p_detect',
+  'precomputed_loglik_error', 'precomputed_gradient_error',
+  'direct_loglik_error', 'direct_gradient_error', 'loglik_error',
+  'gradient_error', 'N50_loglik_error', 'N50_gradient_error',
+  'N100_loglik_error', 'N100_gradient_error')], digits = 10,
+  row.names = FALSE, caption = 'Log-likelihood and maximum gradient errors by strategy')
 ```
 
 
 
-Table: Gradient timings per unit and exact-method speedups
+Table: Log-likelihood and maximum gradient errors by strategy
 
-| Visits| Count| 10x cutoff| Exact (us)| Optimized K=1000 (us)| Optimized K=10x (us)| Exact speedup vs K=1000| Exact speedup vs K=10x|Agrees |
-|------:|-----:|----------:|----------:|---------------------:|--------------------:|-----------------------:|----------------------:|:------|
-|      2|     0|         10|      0.867|                12.400|                0.967|                  14.308|                  1.115|TRUE   |
-|      2|    10|        100|      1.000|                12.400|                2.000|                  12.400|                  2.000|TRUE   |
-|      2|    20|        200|      1.133|                12.400|                3.100|                  10.941|                  2.735|TRUE   |
-|      2|    30|        300|      1.300|                12.500|                4.200|                   9.615|                  3.231|TRUE   |
-|      2|    40|        400|      1.400|                12.250|                5.300|                   8.750|                  3.786|TRUE   |
-|      2|    50|        500|      1.567|                12.716|                6.400|                   8.117|                  4.085|TRUE   |
-|      2|    60|        600|      1.633|                12.100|                7.433|                   7.408|                  4.551|TRUE   |
-|      2|    70|        700|      1.800|                11.867|                8.522|                   6.593|                  4.734|TRUE   |
-|      2|    80|        800|      1.967|                12.300|                9.633|                   6.254|                  4.898|TRUE   |
-|      2|    90|        900|      2.067|                11.933|               10.600|                   5.774|                  5.129|TRUE   |
-|      2|   100|       1000|      2.133|                11.851|               11.733|                   5.555|                  5.500|TRUE   |
-|      5|     0|         10|      1.300|                12.867|                1.367|                   9.897|                  1.051|TRUE   |
-|      5|    10|        100|      1.800|                12.800|                2.400|                   7.111|                  1.333|TRUE   |
-|      5|    20|        200|      2.433|                13.067|                3.500|                   5.370|                  1.438|TRUE   |
-|      5|    30|        300|      2.867|                12.675|                4.600|                   4.421|                  1.605|TRUE   |
-|      5|    40|        400|      3.367|                12.867|                5.633|                   3.822|                  1.673|TRUE   |
-|      5|    50|        500|      3.933|                12.867|                6.658|                   3.271|                  1.693|TRUE   |
-|      5|    60|        600|      4.400|                12.667|                7.733|                   2.879|                  1.758|TRUE   |
-|      5|    70|        700|      4.900|                12.517|                8.733|                   2.554|                  1.782|TRUE   |
-|      5|    80|        800|      5.367|                12.250|                9.787|                   2.283|                  1.824|TRUE   |
-|      5|    90|        900|      5.933|                12.650|               10.800|                   2.132|                  1.820|TRUE   |
-|      5|   100|       1000|      6.467|                12.250|               11.900|                   1.894|                  1.840|TRUE   |
-|     10|     0|         10|      1.967|                13.373|                2.000|                   6.800|                  1.017|TRUE   |
-|     10|    10|        100|      3.133|                13.473|                3.033|                   4.300|                  0.968|TRUE   |
-|     10|    20|        200|      4.233|                13.273|                4.300|                   3.135|                  1.016|TRUE   |
-|     10|    30|        300|      5.233|                13.074|                5.267|                   2.498|                  1.006|TRUE   |
-|     10|    40|        400|      6.333|                13.074|                6.325|                   2.064|                  0.999|TRUE   |
-|     10|    50|        500|      7.333|                12.874|                7.257|                   1.756|                  0.990|TRUE   |
-|     10|    60|        600|      8.333|                12.774|                8.333|                   1.533|                  1.000|TRUE   |
-|     10|    70|        700|      9.400|                12.800|                9.254|                   1.362|                  0.985|TRUE   |
-|     10|    80|        800|     10.379|                12.667|               10.267|                   1.220|                  0.989|TRUE   |
-|     10|    90|        900|     11.600|                12.583|               11.400|                   1.085|                  0.983|TRUE   |
-|     10|   100|       1000|     12.467|                12.475|               12.517|                   1.001|                  1.004|TRUE   |
+| visits| count| p_detect| precomputed_loglik_error| precomputed_gradient_error| direct_loglik_error| direct_gradient_error| loglik_error| gradient_error| N50_loglik_error| N50_gradient_error| N100_loglik_error| N100_gradient_error|
+|------:|-----:|--------:|------------------------:|--------------------------:|-------------------:|---------------------:|------------:|--------------:|----------------:|------------------:|-----------------:|-------------------:|
+|      2|     0|      0.1|                        0|                      0e+00|                   0|                 0e+00|      1.2e-09|       1.21e-08|     0.000000e+00|       0.000000e+00|      0.000000e+00|        0.000000e+00|
+|      2|    10|      0.1|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     4.740000e-08|       1.302700e-06|      0.000000e+00|        0.000000e+00|
+|      2|    20|      0.1|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     3.438414e-01|       2.929704e+00|      0.000000e+00|        0.000000e+00|
+|      2|    30|      0.1|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     6.254699e+00|       2.189012e+01|      6.345760e-05|        2.031571e-03|
+|      2|    40|      0.1|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     1.889285e+01|       4.436101e+01|      2.334850e-01|        3.103302e+00|
+|      2|    50|      0.1|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     3.587979e+01|       6.729227e+01|      3.260373e+00|        1.992667e+01|
+|      2|    60|      0.1|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     5.579596e+01|       9.035294e+01|      1.059232e+01|        4.161887e+01|
+|      2|    70|      0.1|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     7.781626e+01|       1.134663e+02|      2.148758e+01|        6.424301e+01|
+|      2|    80|      0.1|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     1.014230e+02|       1.366058e+02|      3.516001e+01|        8.714650e+01|
+|      2|    90|      0.1|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     1.262700e+02|       1.597600e+02|      5.103372e+01|        1.101655e+02|
+|      2|   100|      0.1|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     1.521142e+02|       1.829233e+02|      6.869187e+01|        1.332425e+02|
+|      5|     0|      0.1|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       5.00e-10|     0.000000e+00|       0.000000e+00|      0.000000e+00|        0.000000e+00|
+|      5|    10|      0.1|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     2.048344e-04|       3.570488e-03|      0.000000e+00|        0.000000e+00|
+|      5|    20|      0.1|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     7.039895e+00|       1.888493e+01|      2.466000e-07|        8.370800e-06|
+|      5|    30|      0.1|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     3.611639e+01|       5.172323e+01|      7.920626e-01|        6.329134e+00|
+|      5|    40|      0.1|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     7.915847e+01|       8.511719e+01|      1.208728e+01|        3.607804e+01|
+|      5|    50|      0.1|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     1.309137e+02|       1.186046e+02|      3.599715e+01|        6.902241e+01|
+|      5|    60|      0.1|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     1.886702e+02|       1.521208e+02|      6.912317e+01|        1.023533e+02|
+|      5|    70|      0.1|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     2.508361e+02|       1.856484e+02|      1.091528e+02|        1.357936e+02|
+|      5|    80|      0.1|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     3.163900e+02|       2.191812e+02|      1.545622e+02|        1.692783e+02|
+|      5|    90|      0.1|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     3.846341e+02|       2.527168e+02|      2.042962e+02|        2.027847e+02|
+|      5|   100|      0.1|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     4.550694e+02|       2.862537e+02|      2.575914e+02|        2.363028e+02|
+|     10|     0|      0.1|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     0.000000e+00|       0.000000e+00|      0.000000e+00|        0.000000e+00|
+|     10|    10|      0.1|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     8.688899e-02|       7.028615e-01|      0.000000e+00|        0.000000e+00|
+|     10|    20|      0.1|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     3.195211e+01|       3.900462e+01|      2.379502e-02|        3.378637e-01|
+|     10|    30|      0.1|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     1.092354e+02|       8.286904e+01|      1.459006e+01|        3.355589e+01|
+|     10|    40|      0.1|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     2.114043e+02|       1.268627e+02|      6.086186e+01|        7.705210e+01|
+|     10|    50|      0.1|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     3.293809e+02|       1.708750e+02|      1.295383e+02|        1.209491e+02|
+|     10|    60|      0.1|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     4.584154e+02|       2.148913e+02|      2.142863e+02|        1.649248e+02|
+|     10|    70|      0.1|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     5.956688e+02|       2.589088e+02|      3.112239e+02|        2.089252e+02|
+|     10|    80|      0.1|                        0|                      1e-10|                   0|                 0e+00|      0.0e+00|       1.00e-10|     7.392932e+02|       3.029265e+02|      4.177822e+02|        2.529351e+02|
+|     10|    90|      0.1|                        0|                      1e-10|                   0|                 1e-10|      0.0e+00|       1.00e-10|     8.880121e+02|       3.469444e+02|      5.321584e+02|        2.969491e+02|
+|     10|   100|      0.1|                        0|                      1e-10|                   0|                 1e-10|      0.0e+00|       1.00e-10|     1.040903e+03|       3.909624e+02|      6.530317e+02|        3.409650e+02|
+|      2|     0|      0.5|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     0.000000e+00|       0.000000e+00|      0.000000e+00|        0.000000e+00|
+|      2|    10|      0.5|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     0.000000e+00|       0.000000e+00|      0.000000e+00|        0.000000e+00|
+|      2|    20|      0.5|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     0.000000e+00|       4.000000e-10|      0.000000e+00|        0.000000e+00|
+|      2|    30|      0.5|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     3.557190e-05|       7.444150e-04|      0.000000e+00|        0.000000e+00|
+|      2|    40|      0.5|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     3.604207e-02|       4.370510e-01|      0.000000e+00|        0.000000e+00|
+|      2|    50|      0.5|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     7.295263e-01|       4.775442e+00|      0.000000e+00|        0.000000e+00|
+|      2|    60|      0.5|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     3.071710e+00|       1.280386e+01|      8.100000e-09|        3.301000e-07|
+|      2|    70|      0.5|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     7.143991e+00|       2.204655e+01|      2.564230e-05|        8.057387e-04|
+|      2|    80|      0.5|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     1.266561e+01|       3.168131e+01|      4.857181e-03|        1.079654e-01|
+|      2|    90|      0.5|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     1.936460e+01|       4.147412e+01|      1.152342e-01|        1.656735e+00|
+|      2|   100|      0.5|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     2.702715e+01|       5.134327e+01|      7.187712e-01|        6.682485e+00|
+|      5|     0|      0.5|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     0.000000e+00|       0.000000e+00|      0.000000e+00|        0.000000e+00|
+|      5|    10|      0.5|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     0.000000e+00|       0.000000e+00|      0.000000e+00|        0.000000e+00|
+|      5|    20|      0.5|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     0.000000e+00|       0.000000e+00|      0.000000e+00|        0.000000e+00|
+|      5|    30|      0.5|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     1.290000e-08|       2.654000e-07|      0.000000e+00|        0.000000e+00|
+|      5|    40|      0.5|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     5.097554e-03|       5.686368e-02|      0.000000e+00|        0.000000e+00|
+|      5|    50|      0.5|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     7.223051e-01|       3.359857e+00|      0.000000e+00|        0.000000e+00|
+|      5|    60|      0.5|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     4.710996e+00|       1.163836e+01|      0.000000e+00|        0.000000e+00|
+|      5|    70|      0.5|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     1.253338e+01|       2.115867e+01|      6.300000e-09|        1.946000e-07|
+|      5|    80|      0.5|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     2.357541e+01|       3.096730e+01|      1.277376e-04|        2.711663e-03|
+|      5|    90|      0.5|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     3.724031e+01|       4.087324e+01|      4.010264e-02|        4.967120e-01|
+|      5|   100|      0.5|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     5.306407e+01|       5.082103e+01|      7.137553e-01|        4.706760e+00|
+|     10|     0|      0.5|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     0.000000e+00|       0.000000e+00|      0.000000e+00|        0.000000e+00|
+|     10|    10|      0.5|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     0.000000e+00|       0.000000e+00|      0.000000e+00|        0.000000e+00|
+|     10|    20|      0.5|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     0.000000e+00|       0.000000e+00|      0.000000e+00|        0.000000e+00|
+|     10|    30|      0.5|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     0.000000e+00|       0.000000e+00|      0.000000e+00|        0.000000e+00|
+|     10|    40|      0.5|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     2.338495e-04|       2.509975e-03|      0.000000e+00|        0.000000e+00|
+|     10|    50|      0.5|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     7.156834e-01|       2.471163e+00|      0.000000e+00|        0.000000e+00|
+|     10|    60|      0.5|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     7.272297e+00|       1.102956e+01|      0.000000e+00|        0.000000e+00|
+|     10|    70|      0.5|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     2.131202e+01|       2.076118e+01|      0.000000e+00|        0.000000e+00|
+|     10|    80|      0.5|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     4.157062e+01|       3.068102e+01|      3.577000e-07|        7.428900e-06|
+|     10|    90|      0.5|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     6.687758e+01|       4.065129e+01|      8.328805e-03|        9.487779e-02|
+|     10|   100|      0.5|                        0|                      0e+00|                   0|                 0e+00|      0.0e+00|       0.00e+00|     9.634017e+01|       5.063889e+01|      7.091437e-01|        3.464450e+00|
 
-``` r
-knitr::kable(comparison[c('visits', 'count', 'loglik_error', 'gradient_error')],
-  digits = 12, row.names = FALSE,
-  caption = 'Absolute errors for the count-dependent cutoff relative to exact evaluation')
-```
-
-
-
-Table: Absolute errors for the count-dependent cutoff relative to exact evaluation
-
-| visits| count| loglik_error| gradient_error|
-|------:|-----:|------------:|--------------:|
-|      2|     0|        0e+00|        0.0e+00|
-|      2|    10|        0e+00|        0.0e+00|
-|      2|    20|        0e+00|        0.0e+00|
-|      2|    30|        0e+00|        0.0e+00|
-|      2|    40|        0e+00|        0.0e+00|
-|      2|    50|        0e+00|        0.0e+00|
-|      2|    60|        0e+00|        1.0e-12|
-|      2|    70|        0e+00|        1.0e-12|
-|      2|    80|        0e+00|        0.0e+00|
-|      2|    90|        0e+00|        2.0e-12|
-|      2|   100|        0e+00|        3.0e-12|
-|      5|     0|        0e+00|        0.0e+00|
-|      5|    10|        0e+00|        0.0e+00|
-|      5|    20|        0e+00|        0.0e+00|
-|      5|    30|        0e+00|        0.0e+00|
-|      5|    40|        0e+00|        2.0e-12|
-|      5|    50|        0e+00|        0.0e+00|
-|      5|    60|        0e+00|        2.0e-12|
-|      5|    70|        0e+00|        7.0e-12|
-|      5|    80|        0e+00|        6.0e-12|
-|      5|    90|        0e+00|        3.0e-12|
-|      5|   100|        0e+00|        6.0e-12|
-|     10|     0|        0e+00|        0.0e+00|
-|     10|    10|        0e+00|        0.0e+00|
-|     10|    20|        0e+00|        0.0e+00|
-|     10|    30|        0e+00|        1.0e-12|
-|     10|    40|        2e-12|        2.0e-12|
-|     10|    50|        3e-12|        2.0e-12|
-|     10|    60|        0e+00|        1.0e-11|
-|     10|    70|        2e-12|        1.0e-11|
-|     10|    80|        2e-12|        1.2e-11|
-|     10|    90|        1e-12|        3.0e-12|
-|     10|   100|        2e-12|        6.0e-12|
-
-The plot includes the original direct truncation for context. Times use a
-logarithmic scale; red crosses flag count-dependent timings whose likelihood
-or gradient failed the agreement tolerance.
+Times use a logarithmic scale. Red crosses mark strategies whose absolute
+log-likelihood error is at least `1e-6`.
 
 
 ``` r
 local({
-  old_par <- par(mfrow = c(1, 3), mar = c(4, 4, 3, 1))
-  on.exit(par(old_par))
-  colors <- c('#222222', '#0072B2', '#009E73', '#CC79A7')
-  columns <- c('exact_us', 'truncated_precomputed_us',
-               'count_cutoff_us', 'truncated_direct_us')
+  old_layout <- layout(matrix(c(1, 2, 3, 4, 5, 6, 7, 7), nrow = 4,
+    byrow = TRUE), heights = c(1, 1, 1, 0.28))
+  old_par <- par(mar = c(4, 4, 3, 1))
+  on.exit({ layout(1); par(old_par) })
+  columns <- timing_specs$time
+  colors <- c('#222222', '#0072B2', '#009E73', '#CC79A7', '#D55E00', '#56B4E9')
+  ltys <- c(1, 2, 3, 4, 5, 6)
+  pchs <- c(16, 17, 15, 18, 8, 3)
   limits <- range(as.matrix(comparison[columns]))
-  for (visits in sort(unique(comparison$visits))) {
-    panel <- comparison[comparison$visits == visits, ]
+  for (p in c(0.5, 0.1)) for (visits in sort(unique(comparison$visits))) {
+    panel <- comparison[comparison$visits == visits & comparison$p_detect == p, ]
     matplot(panel$count, as.matrix(panel[columns]), type = 'o', log = 'y',
-      lty = c(1, 2, 3, 4), pch = c(16, 17, 15, 18), col = colors,
+      lty = ltys, pch = pchs, col = colors,
       ylim = limits, xlab = 'Count per visit', ylab = 'Microseconds per unit',
-      main = paste(visits, 'visits'))
-    bad <- !panel$agrees
-    points(panel$count[bad], panel$count_cutoff_us[bad], pch = 4,
-           col = 'red', cex = 1.6, lwd = 2)
-    if (visits == min(comparison$visits)) {
-      legend('topleft', c('Exact', 'Optimized K=1000', 'Optimized K=10x',
-                         'Direct K=1000'), col = colors,
-             lty = 1:4, pch = c(16, 17, 15, 18), cex = 0.65, bty = 'n')
+      main = paste('p =', p, '|', visits, 'visits'))
+    for (j in seq_along(columns)) {
+      bad <- panel[[timing_specs$error[j]]] >= 1e-6
+      points(panel$count[bad], panel[[columns[j]]][bad], pch = 4,
+        col = 'red', cex = 1.4, lwd = 1.5)
     }
   }
+  par(mar = c(0, 0, 0, 0))
+  plot.new()
+  legend('center', timing_specs$label, col = colors, lty = ltys,
+    pch = pchs, cex = 0.8, bty = 'n', ncol = 3)
 })
 ```
 
-<div class="figure">
-<img src="figures/nmix_benchmark/cutoff-comparison-plot-1.png" alt="plot of chunk cutoff-comparison-plot" width="792" />
-<p class="caption">plot of chunk cutoff-comparison-plot</p>
-</div>
+![](figures/nmix_benchmark/cutoff-comparison-plot-1.png)
 
 ## Recursive optimized truncation at both cutoffs
 
@@ -794,7 +1107,8 @@ for (key in names(exact_reference)) {
     d <- configurations[[i]]$data
     errors <- checks[[i]]
     recursive_results[[paste(key, names(configurations)[i], sep = '_')]] <- data.frame(
-      visits = d$T, count = d$M, cutoff_rule = names(configurations)[i], cutoff = d$K,
+      visits = d$T, count = d$M, p_detect = reference$p,
+      cutoff_rule = names(configurations)[i], cutoff = d$K,
       recursive_us = median(times[, i]),
       loglik_error = errors[['loglik_error']],
       gradient_error = errors[['gradient_error']],
@@ -807,11 +1121,11 @@ for (key in names(exact_reference)) {
 }
 recursive_results <- do.call(rbind, recursive_results)
 recursive_comparison <- merge(comparison, reshape(
-  recursive_results[c('visits', 'count', 'cutoff_rule', 'recursive_us', 'agrees')],
-  idvar = c('visits', 'count'), timevar = 'cutoff_rule', direction = 'wide'),
-  by = c('visits', 'count'))
+  recursive_results[c('visits', 'count', 'p_detect', 'cutoff_rule', 'recursive_us', 'agrees')],
+  idvar = c('visits', 'count', 'p_detect'), timevar = 'cutoff_rule', direction = 'wide'),
+  by = c('visits', 'count', 'p_detect'))
 recursive_comparison <- recursive_comparison[
-  order(recursive_comparison$visits, recursive_comparison$count), ]
+  order(recursive_comparison$p_detect, recursive_comparison$visits, recursive_comparison$count), ]
 recursive_comparison$recursive_fixed_speedup <-
   recursive_comparison$recursive_us.fixed / recursive_comparison$exact_us
 recursive_comparison$recursive_count_speedup <-
@@ -823,57 +1137,89 @@ write.csv(recursive_comparison, file.path(output_dir, 'recursive-comparison.csv'
 
 
 ``` r
-knitr::kable(recursive_comparison[c('visits', 'count', 'exact_us',
-  'truncated_direct_us', 'truncated_precomputed_us', 'recursive_us.fixed',
+knitr::kable(recursive_comparison[c('visits', 'count', 'p_detect', 'exact_us',
+  'truncated_direct_us', 'truncated_precomputed_us', 'N50_us',
+  'N100_us', 'recursive_us.fixed',
   'count_cutoff_us', 'recursive_us.count')], digits = 3, row.names = FALSE,
-  col.names = c('Visits', 'Count', 'Exact', 'Direct K=1000',
-                'Optimized K=1000', 'Recursive K=1000', 'Optimized K=10x',
-                'Recursive K=10x'),
+  col.names = c('Visits', 'Count', 'p', 'Exact', 'Direct K=1000',
+                'Optimized K=1000', 'N=50', 'N=100', 'Recursive K=1000',
+                'Optimized K=10x', 'Recursive K=10x'),
   caption = 'Gradient evaluation in microseconds per unit (10x has a minimum of 10)')
 ```
 
-
-
 Table: Gradient evaluation in microseconds per unit (10x has a minimum of 10)
 
-| Visits| Count|  Exact| Direct K=1000| Optimized K=1000| Recursive K=1000| Optimized K=10x| Recursive K=10x|
-|------:|-----:|------:|-------------:|----------------:|----------------:|---------------:|---------------:|
-|      2|     0|  0.867|       173.256|           12.400|           49.669|           0.967|           1.333|
-|      2|    10|  1.000|       228.571|           12.400|           47.682|           2.000|           5.167|
-|      2|    20|  1.133|       219.118|           12.400|           47.351|           3.100|           9.600|
-|      2|    30|  1.300|       218.182|           12.500|           47.351|           4.200|          13.700|
-|      2|    40|  1.400|       214.286|           12.250|           46.407|           5.300|          17.733|
-|      2|    50|  1.567|       220.833|           12.716|           45.808|           6.400|          22.093|
-|      2|    60|  1.633|       209.722|           12.100|           45.210|           7.433|          26.744|
-|      2|    70|  1.800|       206.944|           11.867|           44.910|           8.522|          30.677|
-|      2|    80|  1.967|       218.421|           12.300|           44.311|           9.633|          34.651|
-|      2|    90|  2.067|       204.167|           11.933|           44.012|          10.600|          39.096|
-|      2|   100|  2.133|       204.054|           11.851|           43.413|          11.733|          43.713|
-|      5|     0|  1.300|       371.429|           12.867|           49.338|           1.367|           1.667|
-|      5|    10|  1.800|       516.667|           12.800|           48.344|           2.400|           5.467|
-|      5|    20|  2.433|       520.000|           13.067|           47.682|           3.500|           9.854|
-|      5|    30|  2.867|       517.857|           12.675|           47.605|           4.600|          13.981|
-|      5|    40|  3.367|       516.667|           12.867|           47.006|           5.633|          18.263|
-|      5|    50|  3.933|       510.000|           12.867|           46.689|           6.658|          22.333|
-|      5|    60|  4.400|       507.143|           12.667|           45.808|           7.733|          26.494|
-|      5|    70|  4.900|       500.000|           12.517|           45.509|           8.733|          31.076|
-|      5|    80|  5.367|       496.875|           12.250|           45.210|           9.787|          35.116|
-|      5|    90|  5.933|       493.333|           12.650|           44.611|          10.800|          39.362|
-|      5|   100|  6.467|       500.000|           12.250|           43.713|          11.900|          43.713|
-|     10|     0|  1.967|       709.091|           13.373|           49.270|           2.000|           2.300|
-|     10|    10|  3.133|      1035.000|           13.473|           49.401|           3.033|           6.200|
-|     10|    20|  4.233|       995.000|           13.273|           48.175|           4.300|          10.320|
-|     10|    30|  5.233|       980.000|           13.074|           47.667|           5.267|          14.600|
-|     10|    40|  6.333|       970.000|           13.074|           47.682|           6.325|          19.600|
-|     10|    50|  7.333|       960.000|           12.874|           47.904|           7.257|          23.920|
-|     10|    60|  8.333|       950.000|           12.774|           47.682|           8.333|          28.000|
-|     10|    70|  9.400|       935.000|           12.800|           48.013|           9.254|          37.674|
-|     10|    80| 10.379|       935.000|           12.667|           46.358|          10.267|          36.512|
-|     10|    90| 11.600|       930.000|           12.583|           57.333|          11.400|          42.553|
-|     10|   100| 12.467|       900.000|           12.475|           46.108|          12.517|          48.503|
+| Visits| Count|   p|  Exact| Direct K=1000| Optimized K=1000|  N=50| N=100| Recursive K=1000| Optimized K=10x| Recursive K=10x|
+|------:|-----:|---:|------:|-------------:|----------------:|-----:|-----:|----------------:|---------------:|---------------:|
+|      2|     0| 0.1|  0.800|       152.000|           12.184| 1.333| 1.967|           47.006|           0.867|           1.133|
+|      2|    10| 0.1|  0.900|       163.043|           12.275| 1.333| 1.933|           47.006|           1.900|           4.900|
+|      2|    20| 0.1|  1.033|       161.957|           12.275| 1.367| 1.967|           46.108|           2.967|           8.921|
+|      2|    30| 0.1|  1.167|       160.638|           12.176| 1.333| 1.967|           45.808|           4.067|          12.983|
+|      2|    40| 0.1|  1.267|       159.184|           12.200| 1.333| 1.967|           44.611|           5.133|          17.021|
+|      2|    50| 0.1|  1.400|       157.447|           12.133| 1.367| 1.967|           44.012|           6.267|          20.745|
+|      2|    60| 0.1|  1.533|       156.122|           12.067| 1.367| 1.967|           43.351|           7.400|          25.000|
+|      2|    70| 0.1|  1.633|       154.082|           11.976| 1.333| 1.967|           42.814|           8.455|          28.884|
+|      2|    80| 0.1|  1.800|       153.000|           12.000| 1.333| 1.967|           41.755|           9.587|          32.600|
+|      2|    90| 0.1|  1.900|       151.000|           11.976| 1.367| 2.000|           41.223|          10.679|          36.512|
+|      2|   100| 0.1|  2.033|       150.000|           11.784| 1.333| 1.967|           40.691|          11.733|          40.691|
+|      5|     0| 0.1|  1.167|       345.652|           12.467| 1.633| 2.233|           47.605|           1.133|           1.433|
+|      5|    10| 0.1|  1.667|       376.190|           12.500| 1.633| 2.233|           47.006|           2.133|           5.067|
+|      5|    20| 0.1|  2.167|       375.000|           12.733| 1.633| 2.267|           46.108|           3.233|           9.000|
+|      5|    30| 0.1|  2.667|       370.000|           12.533| 1.633| 2.300|           45.210|           4.367|          12.716|
+|      5|    40| 0.1|  3.167|       364.286|           12.500| 1.633| 2.267|           44.611|           5.433|          16.567|
+|      5|    50| 0.1|  3.667|       362.500|           12.467| 1.633| 2.267|           44.012|           6.525|          20.533|
+|      5|    60| 0.1|  4.167|       356.818|           12.400| 1.633| 2.267|           42.814|           7.633|          24.167|
+|      5|    70| 0.1|  4.633|       352.381|           12.383| 1.633| 2.267|           42.216|           8.722|          28.200|
+|      5|    80| 0.1|  5.133|       352.273|           12.300| 1.633| 2.267|           41.223|           9.854|          31.873|
+|      5|    90| 0.1|  5.567|       345.455|           12.176| 1.600| 2.233|           40.426|          11.052|          35.581|
+|      5|   100| 0.1|  6.059|       340.909|           12.100| 1.633| 2.233|           39.628|          12.076|          39.628|
+|     10|     0| 0.1|  1.733|       658.333|           12.900| 2.067| 2.700|           48.503|           1.567|           1.900|
+|     10|    10| 0.1|  2.833|       704.545|           12.774| 2.067| 2.700|           47.000|           2.567|           5.400|
+|     10|    20| 0.1|  4.000|       704.545|           12.916| 2.067| 2.667|           46.407|           3.733|           9.100|
+|     10|    30| 0.1|  5.067|       700.000|           12.900| 2.067| 2.700|           45.210|           4.800|          12.983|
+|     10|    40| 0.1|  6.167|       695.455|           12.900| 2.100| 2.700|           44.611|           5.925|          16.700|
+|     10|    50| 0.1|  7.200|       686.364|           12.850| 2.067| 2.700|           43.617|           6.933|          20.080|
+|     10|    60| 0.1|  8.267|       687.500|           12.675| 2.067| 2.700|           42.216|           8.067|          23.833|
+|     10|    70| 0.1|  9.387|       675.000|           12.600| 2.067| 2.667|           42.021|           9.121|          27.741|
+|     10|    80| 0.1| 10.500|       666.667|           12.600| 2.067| 2.700|           40.160|          10.253|          30.677|
+|     10|    90| 0.1| 11.533|       662.500|           12.575| 2.067| 2.667|           39.362|          11.318|          34.651|
+|     10|   100| 0.1| 12.475|       650.000|           12.267| 2.067| 2.667|           37.766|          12.317|          37.674|
+|      2|     0| 0.5|  0.767|       151.000|           11.984| 1.333| 1.967|           47.305|           0.867|           1.167|
+|      2|    10| 0.5|  0.900|       162.766|           12.000| 1.333| 1.967|           46.707|           1.867|           4.933|
+|      2|    20| 0.5|  1.033|       160.638|           11.933| 1.367| 1.967|           46.108|           2.967|           9.055|
+|      2|    30| 0.5|  1.167|       157.143|           11.800| 1.333| 1.967|           45.808|           4.100|          13.174|
+|      2|    40| 0.5|  1.267|       157.447|           11.800| 1.333| 1.967|           45.210|           5.167|          17.467|
+|      2|    50| 0.5|  1.433|       156.122|           11.718| 1.367| 2.000|           44.910|           6.267|          21.429|
+|      2|    60| 0.5|  1.533|       154.000|           11.600| 1.367| 2.000|           44.149|           7.324|          25.333|
+|      2|    70| 0.5|  1.633|       154.000|           11.600| 1.333| 1.967|           43.413|           8.267|          29.400|
+|      2|    80| 0.5|  1.800|       150.980|           11.533| 1.367| 1.967|           43.085|           9.367|          33.721|
+|      2|    90| 0.5|  1.900|       150.000|           11.451| 1.367| 1.967|           42.814|          10.400|          37.907|
+|      2|   100| 0.5|  2.033|       148.077|           11.400| 1.333| 1.967|           41.916|          11.518|          41.755|
+|      5|     0| 0.5|  1.133|       343.182|           12.400| 1.633| 2.267|           47.351|           1.133|           1.433|
+|      5|    10| 0.5|  1.633|       380.000|           12.200| 1.633| 2.267|           46.689|           2.167|           5.167|
+|      5|    20| 0.5|  2.133|       367.500|           12.184| 1.633| 2.267|           46.689|           3.233|           9.321|
+|      5|    30| 0.5|  2.633|       364.286|           12.200| 1.633| 2.267|           45.695|           4.367|          13.373|
+|      5|    40| 0.5|  3.133|       364.286|           11.976| 1.633| 2.267|           45.509|           5.400|          17.600|
+|      5|    50| 0.5|  3.600|       357.143|           11.867| 1.633| 2.267|           44.910|           6.467|          21.595|
+|      5|    60| 0.5|  4.100|       356.818|           11.976| 1.633| 2.267|           44.311|           7.467|          25.581|
+|      5|    70| 0.5|  4.633|       355.263|           11.800| 1.633| 2.233|           43.713|           8.400|          29.800|
+|      5|    80| 0.5|  5.033|       345.455|           11.600| 1.633| 2.267|           43.085|           9.587|          33.721|
+|      5|    90| 0.5|  5.567|       350.000|           11.651| 1.633| 2.267|           42.515|          10.586|          37.907|
+|      5|   100| 0.5|  6.033|       343.478|           11.600| 1.633| 2.233|           42.021|          11.518|          41.916|
+|     10|     0| 0.5|  1.733|       679.167|           12.800| 2.067| 2.700|           47.682|           1.567|           1.867|
+|     10|    10| 0.5|  2.867|       722.727|           12.800| 2.067| 2.700|           47.667|           2.600|           5.633|
+|     10|    20| 0.5|  3.933|       709.091|           12.600| 2.100| 2.733|           46.689|           3.667|           9.733|
+|     10|    30| 0.5|  5.000|       704.545|           12.533| 2.067| 2.667|           47.006|           4.700|          13.972|
+|     10|    40| 0.5|  6.067|       700.000|           12.575| 2.067| 2.667|           45.695|           5.733|          17.864|
+|     10|    50| 0.5|  7.067|       695.455|           12.375| 2.067| 2.700|           45.210|           6.724|          22.000|
+|     10|    60| 0.5|  8.123|       686.364|           12.333| 2.067| 2.700|           44.611|           7.723|          25.914|
+|     10|    70| 0.5|  9.133|       681.818|           12.200| 2.067| 2.700|           44.012|           8.788|          30.000|
+|     10|    80| 0.5| 10.133|       675.000|           12.133| 2.067| 2.700|           43.413|           9.920|          34.200|
+|     10|    90| 0.5| 11.200|       666.667|           12.076| 2.067| 2.667|           42.819|          10.919|          38.140|
+|     10|   100| 0.5| 12.200|       658.333|           11.900| 2.100| 2.700|           42.553|          11.984|          42.216|
 
 ``` r
-knitr::kable(recursive_results[c('visits', 'count', 'cutoff_rule',
+knitr::kable(recursive_results[c('visits', 'count', 'p_detect', 'cutoff_rule',
   'same_cutoff_loglik_error', 'same_cutoff_gradient_error',
   'loglik_error', 'gradient_error', 'agrees')], digits = 12, row.names = FALSE,
   caption = 'Recursion agreement with the optimized sum and error relative to exact evaluation')
@@ -883,74 +1229,140 @@ knitr::kable(recursive_results[c('visits', 'count', 'cutoff_rule',
 
 Table: Recursion agreement with the optimized sum and error relative to exact evaluation
 
-| visits| count|cutoff_rule | same_cutoff_loglik_error| same_cutoff_gradient_error| loglik_error| gradient_error|agrees |
-|------:|-----:|:-----------|------------------------:|--------------------------:|------------:|--------------:|:------|
-|      2|     0|fixed       |                        0|                      0e+00|        0e+00|        0.0e+00|TRUE   |
-|      2|     0|count       |                        0|                      0e+00|        0e+00|        0.0e+00|TRUE   |
-|      2|    10|fixed       |                        0|                      0e+00|        0e+00|        0.0e+00|TRUE   |
-|      2|    10|count       |                        0|                      0e+00|        0e+00|        0.0e+00|TRUE   |
-|      2|    20|fixed       |                        0|                      0e+00|        0e+00|        0.0e+00|TRUE   |
-|      2|    20|count       |                        0|                      0e+00|        0e+00|        0.0e+00|TRUE   |
-|      2|    30|fixed       |                        0|                      0e+00|        0e+00|        0.0e+00|TRUE   |
-|      2|    30|count       |                        0|                      0e+00|        0e+00|        0.0e+00|TRUE   |
-|      2|    40|fixed       |                        0|                      0e+00|        0e+00|        0.0e+00|TRUE   |
-|      2|    40|count       |                        0|                      0e+00|        0e+00|        0.0e+00|TRUE   |
-|      2|    50|fixed       |                        0|                      0e+00|        0e+00|        0.0e+00|TRUE   |
-|      2|    50|count       |                        0|                      0e+00|        0e+00|        0.0e+00|TRUE   |
-|      2|    60|fixed       |                        0|                      0e+00|        0e+00|        1.0e-12|TRUE   |
-|      2|    60|count       |                        0|                      0e+00|        0e+00|        1.0e-12|TRUE   |
-|      2|    70|fixed       |                        0|                      1e-12|        0e+00|        1.0e-12|TRUE   |
-|      2|    70|count       |                        0|                      1e-12|        0e+00|        1.0e-12|TRUE   |
-|      2|    80|fixed       |                        0|                      1e-12|        0e+00|        1.0e-12|TRUE   |
-|      2|    80|count       |                        0|                      1e-12|        0e+00|        1.0e-12|TRUE   |
-|      2|    90|fixed       |                        0|                      1e-12|        0e+00|        0.0e+00|TRUE   |
-|      2|    90|count       |                        0|                      1e-12|        0e+00|        0.0e+00|TRUE   |
-|      2|   100|fixed       |                        0|                      1e-12|        0e+00|        1.0e-12|TRUE   |
-|      2|   100|count       |                        0|                      1e-12|        0e+00|        1.0e-12|TRUE   |
-|      5|     0|fixed       |                        0|                      0e+00|        0e+00|        0.0e+00|TRUE   |
-|      5|     0|count       |                        0|                      0e+00|        0e+00|        0.0e+00|TRUE   |
-|      5|    10|fixed       |                        0|                      0e+00|        0e+00|        0.0e+00|TRUE   |
-|      5|    10|count       |                        0|                      0e+00|        0e+00|        0.0e+00|TRUE   |
-|      5|    20|fixed       |                        0|                      0e+00|        0e+00|        0.0e+00|TRUE   |
-|      5|    20|count       |                        0|                      0e+00|        0e+00|        0.0e+00|TRUE   |
-|      5|    30|fixed       |                        0|                      0e+00|        0e+00|        0.0e+00|TRUE   |
-|      5|    30|count       |                        0|                      0e+00|        0e+00|        0.0e+00|TRUE   |
-|      5|    40|fixed       |                        0|                      0e+00|        0e+00|        2.0e-12|TRUE   |
-|      5|    40|count       |                        0|                      0e+00|        0e+00|        2.0e-12|TRUE   |
-|      5|    50|fixed       |                        0|                      0e+00|        0e+00|        1.0e-12|TRUE   |
-|      5|    50|count       |                        0|                      0e+00|        0e+00|        1.0e-12|TRUE   |
-|      5|    60|fixed       |                        0|                      0e+00|        0e+00|        2.0e-12|TRUE   |
-|      5|    60|count       |                        0|                      0e+00|        0e+00|        2.0e-12|TRUE   |
-|      5|    70|fixed       |                        0|                      0e+00|        0e+00|        7.0e-12|TRUE   |
-|      5|    70|count       |                        0|                      0e+00|        0e+00|        7.0e-12|TRUE   |
-|      5|    80|fixed       |                        0|                      0e+00|        0e+00|        6.0e-12|TRUE   |
-|      5|    80|count       |                        0|                      0e+00|        0e+00|        6.0e-12|TRUE   |
-|      5|    90|fixed       |                        0|                      0e+00|        1e-12|        3.0e-12|TRUE   |
-|      5|    90|count       |                        0|                      0e+00|        1e-12|        3.0e-12|TRUE   |
-|      5|   100|fixed       |                        0|                      0e+00|        0e+00|        6.0e-12|TRUE   |
-|      5|   100|count       |                        0|                      0e+00|        0e+00|        6.0e-12|TRUE   |
-|     10|     0|fixed       |                        0|                      0e+00|        0e+00|        0.0e+00|TRUE   |
-|     10|     0|count       |                        0|                      0e+00|        0e+00|        0.0e+00|TRUE   |
-|     10|    10|fixed       |                        0|                      0e+00|        0e+00|        0.0e+00|TRUE   |
-|     10|    10|count       |                        0|                      0e+00|        0e+00|        0.0e+00|TRUE   |
-|     10|    20|fixed       |                        0|                      0e+00|        0e+00|        0.0e+00|TRUE   |
-|     10|    20|count       |                        0|                      0e+00|        0e+00|        0.0e+00|TRUE   |
-|     10|    30|fixed       |                        0|                      0e+00|        0e+00|        2.0e-12|TRUE   |
-|     10|    30|count       |                        0|                      0e+00|        0e+00|        2.0e-12|TRUE   |
-|     10|    40|fixed       |                        0|                      0e+00|        2e-12|        3.0e-12|TRUE   |
-|     10|    40|count       |                        0|                      0e+00|        2e-12|        3.0e-12|TRUE   |
-|     10|    50|fixed       |                        0|                      0e+00|        3e-12|        2.0e-12|TRUE   |
-|     10|    50|count       |                        0|                      0e+00|        3e-12|        2.0e-12|TRUE   |
-|     10|    60|fixed       |                        0|                      0e+00|        0e+00|        1.1e-11|TRUE   |
-|     10|    60|count       |                        0|                      0e+00|        0e+00|        1.1e-11|TRUE   |
-|     10|    70|fixed       |                        0|                      1e-12|        2e-12|        1.0e-11|TRUE   |
-|     10|    70|count       |                        0|                      1e-12|        2e-12|        1.0e-11|TRUE   |
-|     10|    80|fixed       |                        0|                      2e-12|        2e-12|        1.0e-11|TRUE   |
-|     10|    80|count       |                        0|                      2e-12|        2e-12|        1.0e-11|TRUE   |
-|     10|    90|fixed       |                        0|                      2e-12|        1e-12|        1.0e-12|TRUE   |
-|     10|    90|count       |                        0|                      2e-12|        1e-12|        1.0e-12|TRUE   |
-|     10|   100|fixed       |                        0|                      2e-12|        2e-12|        7.0e-12|TRUE   |
-|     10|   100|count       |                        0|                      2e-12|        2e-12|        7.0e-12|TRUE   |
+| visits| count| p_detect|cutoff_rule | same_cutoff_loglik_error| same_cutoff_gradient_error| loglik_error| gradient_error|agrees |
+|------:|-----:|--------:|:-----------|------------------------:|--------------------------:|------------:|--------------:|:------|
+|      2|     0|      0.5|fixed       |                    0e+00|                    0.0e+00|    0.000e+00|     0.0000e+00|TRUE   |
+|      2|     0|      0.5|count       |                    0e+00|                    0.0e+00|    0.000e+00|     0.0000e+00|TRUE   |
+|      2|    10|      0.5|fixed       |                    0e+00|                    0.0e+00|    0.000e+00|     0.0000e+00|TRUE   |
+|      2|    10|      0.5|count       |                    0e+00|                    0.0e+00|    0.000e+00|     0.0000e+00|TRUE   |
+|      2|    20|      0.5|fixed       |                    0e+00|                    0.0e+00|    0.000e+00|     0.0000e+00|TRUE   |
+|      2|    20|      0.5|count       |                    0e+00|                    0.0e+00|    0.000e+00|     0.0000e+00|TRUE   |
+|      2|    30|      0.5|fixed       |                    0e+00|                    0.0e+00|    0.000e+00|     0.0000e+00|TRUE   |
+|      2|    30|      0.5|count       |                    0e+00|                    0.0e+00|    0.000e+00|     0.0000e+00|TRUE   |
+|      2|    40|      0.5|fixed       |                    0e+00|                    0.0e+00|    0.000e+00|     0.0000e+00|TRUE   |
+|      2|    40|      0.5|count       |                    0e+00|                    0.0e+00|    0.000e+00|     0.0000e+00|TRUE   |
+|      2|    50|      0.5|fixed       |                    0e+00|                    0.0e+00|    0.000e+00|     0.0000e+00|TRUE   |
+|      2|    50|      0.5|count       |                    0e+00|                    0.0e+00|    0.000e+00|     0.0000e+00|TRUE   |
+|      2|    60|      0.5|fixed       |                    0e+00|                    0.0e+00|    0.000e+00|     1.0000e-12|TRUE   |
+|      2|    60|      0.5|count       |                    0e+00|                    0.0e+00|    0.000e+00|     1.0000e-12|TRUE   |
+|      2|    70|      0.5|fixed       |                    0e+00|                    1.0e-12|    0.000e+00|     1.0000e-12|TRUE   |
+|      2|    70|      0.5|count       |                    0e+00|                    1.0e-12|    0.000e+00|     1.0000e-12|TRUE   |
+|      2|    80|      0.5|fixed       |                    0e+00|                    1.0e-12|    0.000e+00|     1.0000e-12|TRUE   |
+|      2|    80|      0.5|count       |                    0e+00|                    1.0e-12|    0.000e+00|     1.0000e-12|TRUE   |
+|      2|    90|      0.5|fixed       |                    0e+00|                    1.0e-12|    0.000e+00|     0.0000e+00|TRUE   |
+|      2|    90|      0.5|count       |                    0e+00|                    1.0e-12|    0.000e+00|     0.0000e+00|TRUE   |
+|      2|   100|      0.5|fixed       |                    0e+00|                    1.0e-12|    0.000e+00|     1.0000e-12|TRUE   |
+|      2|   100|      0.5|count       |                    0e+00|                    1.0e-12|    0.000e+00|     1.0000e-12|TRUE   |
+|      5|     0|      0.5|fixed       |                    0e+00|                    0.0e+00|    0.000e+00|     0.0000e+00|TRUE   |
+|      5|     0|      0.5|count       |                    0e+00|                    0.0e+00|    0.000e+00|     0.0000e+00|TRUE   |
+|      5|    10|      0.5|fixed       |                    0e+00|                    0.0e+00|    0.000e+00|     0.0000e+00|TRUE   |
+|      5|    10|      0.5|count       |                    0e+00|                    0.0e+00|    0.000e+00|     0.0000e+00|TRUE   |
+|      5|    20|      0.5|fixed       |                    0e+00|                    0.0e+00|    0.000e+00|     0.0000e+00|TRUE   |
+|      5|    20|      0.5|count       |                    0e+00|                    0.0e+00|    0.000e+00|     0.0000e+00|TRUE   |
+|      5|    30|      0.5|fixed       |                    0e+00|                    0.0e+00|    0.000e+00|     0.0000e+00|TRUE   |
+|      5|    30|      0.5|count       |                    0e+00|                    0.0e+00|    0.000e+00|     0.0000e+00|TRUE   |
+|      5|    40|      0.5|fixed       |                    0e+00|                    0.0e+00|    0.000e+00|     2.0000e-12|TRUE   |
+|      5|    40|      0.5|count       |                    0e+00|                    0.0e+00|    0.000e+00|     2.0000e-12|TRUE   |
+|      5|    50|      0.5|fixed       |                    0e+00|                    0.0e+00|    0.000e+00|     1.0000e-12|TRUE   |
+|      5|    50|      0.5|count       |                    0e+00|                    0.0e+00|    0.000e+00|     1.0000e-12|TRUE   |
+|      5|    60|      0.5|fixed       |                    0e+00|                    0.0e+00|    0.000e+00|     2.0000e-12|TRUE   |
+|      5|    60|      0.5|count       |                    0e+00|                    0.0e+00|    0.000e+00|     2.0000e-12|TRUE   |
+|      5|    70|      0.5|fixed       |                    0e+00|                    0.0e+00|    0.000e+00|     7.0000e-12|TRUE   |
+|      5|    70|      0.5|count       |                    0e+00|                    0.0e+00|    0.000e+00|     7.0000e-12|TRUE   |
+|      5|    80|      0.5|fixed       |                    0e+00|                    0.0e+00|    0.000e+00|     6.0000e-12|TRUE   |
+|      5|    80|      0.5|count       |                    0e+00|                    0.0e+00|    0.000e+00|     6.0000e-12|TRUE   |
+|      5|    90|      0.5|fixed       |                    0e+00|                    0.0e+00|    1.000e-12|     3.0000e-12|TRUE   |
+|      5|    90|      0.5|count       |                    0e+00|                    0.0e+00|    1.000e-12|     3.0000e-12|TRUE   |
+|      5|   100|      0.5|fixed       |                    0e+00|                    0.0e+00|    0.000e+00|     6.0000e-12|TRUE   |
+|      5|   100|      0.5|count       |                    0e+00|                    0.0e+00|    0.000e+00|     6.0000e-12|TRUE   |
+|     10|     0|      0.5|fixed       |                    0e+00|                    0.0e+00|    0.000e+00|     0.0000e+00|TRUE   |
+|     10|     0|      0.5|count       |                    0e+00|                    0.0e+00|    0.000e+00|     0.0000e+00|TRUE   |
+|     10|    10|      0.5|fixed       |                    0e+00|                    0.0e+00|    0.000e+00|     0.0000e+00|TRUE   |
+|     10|    10|      0.5|count       |                    0e+00|                    0.0e+00|    0.000e+00|     0.0000e+00|TRUE   |
+|     10|    20|      0.5|fixed       |                    0e+00|                    0.0e+00|    0.000e+00|     0.0000e+00|TRUE   |
+|     10|    20|      0.5|count       |                    0e+00|                    0.0e+00|    0.000e+00|     0.0000e+00|TRUE   |
+|     10|    30|      0.5|fixed       |                    0e+00|                    0.0e+00|    0.000e+00|     2.0000e-12|TRUE   |
+|     10|    30|      0.5|count       |                    0e+00|                    0.0e+00|    0.000e+00|     2.0000e-12|TRUE   |
+|     10|    40|      0.5|fixed       |                    0e+00|                    0.0e+00|    2.000e-12|     3.0000e-12|TRUE   |
+|     10|    40|      0.5|count       |                    0e+00|                    0.0e+00|    2.000e-12|     3.0000e-12|TRUE   |
+|     10|    50|      0.5|fixed       |                    0e+00|                    0.0e+00|    3.000e-12|     2.0000e-12|TRUE   |
+|     10|    50|      0.5|count       |                    0e+00|                    0.0e+00|    3.000e-12|     2.0000e-12|TRUE   |
+|     10|    60|      0.5|fixed       |                    0e+00|                    0.0e+00|    0.000e+00|     1.1000e-11|TRUE   |
+|     10|    60|      0.5|count       |                    0e+00|                    0.0e+00|    0.000e+00|     1.1000e-11|TRUE   |
+|     10|    70|      0.5|fixed       |                    0e+00|                    1.0e-12|    2.000e-12|     1.0000e-11|TRUE   |
+|     10|    70|      0.5|count       |                    0e+00|                    1.0e-12|    2.000e-12|     1.0000e-11|TRUE   |
+|     10|    80|      0.5|fixed       |                    0e+00|                    2.0e-12|    2.000e-12|     1.0000e-11|TRUE   |
+|     10|    80|      0.5|count       |                    0e+00|                    2.0e-12|    2.000e-12|     1.0000e-11|TRUE   |
+|     10|    90|      0.5|fixed       |                    0e+00|                    2.0e-12|    1.000e-12|     1.0000e-12|TRUE   |
+|     10|    90|      0.5|count       |                    0e+00|                    2.0e-12|    1.000e-12|     1.0000e-12|TRUE   |
+|     10|   100|      0.5|fixed       |                    0e+00|                    2.0e-12|    2.000e-12|     7.0000e-12|TRUE   |
+|     10|   100|      0.5|count       |                    0e+00|                    2.0e-12|    2.000e-12|     7.0000e-12|TRUE   |
+|      2|     0|      0.1|fixed       |                    0e+00|                    0.0e+00|    0.000e+00|     0.0000e+00|TRUE   |
+|      2|     0|      0.1|count       |                    0e+00|                    0.0e+00|    1.176e-09|     1.2072e-08|TRUE   |
+|      2|    10|      0.1|fixed       |                    0e+00|                    0.0e+00|    0.000e+00|     0.0000e+00|TRUE   |
+|      2|    10|      0.1|count       |                    0e+00|                    0.0e+00|    0.000e+00|     0.0000e+00|TRUE   |
+|      2|    20|      0.1|fixed       |                    0e+00|                    0.0e+00|    0.000e+00|     0.0000e+00|TRUE   |
+|      2|    20|      0.1|count       |                    0e+00|                    0.0e+00|    0.000e+00|     0.0000e+00|TRUE   |
+|      2|    30|      0.1|fixed       |                    0e+00|                    0.0e+00|    0.000e+00|     0.0000e+00|TRUE   |
+|      2|    30|      0.1|count       |                    0e+00|                    0.0e+00|    0.000e+00|     0.0000e+00|TRUE   |
+|      2|    40|      0.1|fixed       |                    0e+00|                    0.0e+00|    0.000e+00|     0.0000e+00|TRUE   |
+|      2|    40|      0.1|count       |                    0e+00|                    0.0e+00|    0.000e+00|     0.0000e+00|TRUE   |
+|      2|    50|      0.1|fixed       |                    0e+00|                    0.0e+00|    0.000e+00|     0.0000e+00|TRUE   |
+|      2|    50|      0.1|count       |                    0e+00|                    0.0e+00|    0.000e+00|     0.0000e+00|TRUE   |
+|      2|    60|      0.1|fixed       |                    0e+00|                    0.0e+00|    0.000e+00|     1.0000e-12|TRUE   |
+|      2|    60|      0.1|count       |                    0e+00|                    0.0e+00|    0.000e+00|     1.0000e-12|TRUE   |
+|      2|    70|      0.1|fixed       |                    0e+00|                    0.0e+00|    0.000e+00|     0.0000e+00|TRUE   |
+|      2|    70|      0.1|count       |                    0e+00|                    0.0e+00|    0.000e+00|     0.0000e+00|TRUE   |
+|      2|    80|      0.1|fixed       |                    0e+00|                    0.0e+00|    0.000e+00|     1.0000e-12|TRUE   |
+|      2|    80|      0.1|count       |                    0e+00|                    0.0e+00|    0.000e+00|     1.0000e-12|TRUE   |
+|      2|    90|      0.1|fixed       |                    0e+00|                    0.0e+00|    0.000e+00|     1.0000e-12|TRUE   |
+|      2|    90|      0.1|count       |                    0e+00|                    0.0e+00|    0.000e+00|     1.0000e-12|TRUE   |
+|      2|   100|      0.1|fixed       |                    0e+00|                    0.0e+00|    0.000e+00|     3.0000e-12|TRUE   |
+|      2|   100|      0.1|count       |                    0e+00|                    0.0e+00|    0.000e+00|     3.0000e-12|TRUE   |
+|      5|     0|      0.1|fixed       |                    0e+00|                    0.0e+00|    0.000e+00|     0.0000e+00|TRUE   |
+|      5|     0|      0.1|count       |                    0e+00|                    0.0e+00|    4.400e-11|     4.6500e-10|TRUE   |
+|      5|    10|      0.1|fixed       |                    0e+00|                    0.0e+00|    0.000e+00|     0.0000e+00|TRUE   |
+|      5|    10|      0.1|count       |                    0e+00|                    0.0e+00|    0.000e+00|     0.0000e+00|TRUE   |
+|      5|    20|      0.1|fixed       |                    0e+00|                    1.0e-12|    0.000e+00|     0.0000e+00|TRUE   |
+|      5|    20|      0.1|count       |                    0e+00|                    1.0e-12|    0.000e+00|     0.0000e+00|TRUE   |
+|      5|    30|      0.1|fixed       |                    0e+00|                    0.0e+00|    0.000e+00|     2.0000e-12|TRUE   |
+|      5|    30|      0.1|count       |                    0e+00|                    0.0e+00|    0.000e+00|     2.0000e-12|TRUE   |
+|      5|    40|      0.1|fixed       |                    0e+00|                    1.0e-12|    0.000e+00|     0.0000e+00|TRUE   |
+|      5|    40|      0.1|count       |                    0e+00|                    1.0e-12|    0.000e+00|     0.0000e+00|TRUE   |
+|      5|    50|      0.1|fixed       |                    0e+00|                    4.0e-12|    0.000e+00|     6.0000e-12|TRUE   |
+|      5|    50|      0.1|count       |                    0e+00|                    4.0e-12|    0.000e+00|     6.0000e-12|TRUE   |
+|      5|    60|      0.1|fixed       |                    0e+00|                    4.0e-12|    0.000e+00|     9.0000e-12|TRUE   |
+|      5|    60|      0.1|count       |                    0e+00|                    4.0e-12|    0.000e+00|     9.0000e-12|TRUE   |
+|      5|    70|      0.1|fixed       |                    0e+00|                    3.0e-12|    0.000e+00|     1.3000e-11|TRUE   |
+|      5|    70|      0.1|count       |                    0e+00|                    3.0e-12|    0.000e+00|     1.3000e-11|TRUE   |
+|      5|    80|      0.1|fixed       |                    0e+00|                    2.0e-12|    0.000e+00|     2.0000e-12|TRUE   |
+|      5|    80|      0.1|count       |                    0e+00|                    2.0e-12|    0.000e+00|     2.0000e-12|TRUE   |
+|      5|    90|      0.1|fixed       |                    0e+00|                    4.0e-12|    0.000e+00|     2.1000e-11|TRUE   |
+|      5|    90|      0.1|count       |                    0e+00|                    4.0e-12|    0.000e+00|     2.1000e-11|TRUE   |
+|      5|   100|      0.1|fixed       |                    0e+00|                    2.0e-12|    0.000e+00|     2.5000e-11|TRUE   |
+|      5|   100|      0.1|count       |                    0e+00|                    2.0e-12|    0.000e+00|     2.5000e-11|TRUE   |
+|     10|     0|      0.1|fixed       |                    0e+00|                    0.0e+00|    0.000e+00|     0.0000e+00|TRUE   |
+|     10|     0|      0.1|count       |                    0e+00|                    0.0e+00|    0.000e+00|     2.0000e-12|TRUE   |
+|     10|    10|      0.1|fixed       |                    0e+00|                    0.0e+00|    0.000e+00|     0.0000e+00|TRUE   |
+|     10|    10|      0.1|count       |                    0e+00|                    0.0e+00|    0.000e+00|     0.0000e+00|TRUE   |
+|     10|    20|      0.1|fixed       |                    0e+00|                    1.0e-12|    0.000e+00|     1.0000e-12|TRUE   |
+|     10|    20|      0.1|count       |                    0e+00|                    1.0e-12|    0.000e+00|     1.0000e-12|TRUE   |
+|     10|    30|      0.1|fixed       |                    0e+00|                    2.0e-12|    1.000e-12|     2.0000e-12|TRUE   |
+|     10|    30|      0.1|count       |                    0e+00|                    2.0e-12|    1.000e-12|     2.0000e-12|TRUE   |
+|     10|    40|      0.1|fixed       |                    0e+00|                    6.0e-12|    1.000e-12|     6.0000e-12|TRUE   |
+|     10|    40|      0.1|count       |                    0e+00|                    6.0e-12|    1.000e-12|     6.0000e-12|TRUE   |
+|     10|    50|      0.1|fixed       |                    0e+00|                    1.2e-11|    1.000e-12|     3.6000e-11|TRUE   |
+|     10|    50|      0.1|count       |                    0e+00|                    1.2e-11|    1.000e-12|     3.6000e-11|TRUE   |
+|     10|    60|      0.1|fixed       |                    0e+00|                    4.0e-12|    3.000e-12|     3.0000e-11|TRUE   |
+|     10|    60|      0.1|count       |                    0e+00|                    4.0e-12|    3.000e-12|     3.0000e-11|TRUE   |
+|     10|    70|      0.1|fixed       |                    0e+00|                    2.3e-11|    2.000e-12|     3.0000e-12|TRUE   |
+|     10|    70|      0.1|count       |                    0e+00|                    2.3e-11|    2.000e-12|     3.0000e-12|TRUE   |
+|     10|    80|      0.1|fixed       |                    0e+00|                    2.8e-11|    2.000e-12|     5.5000e-11|TRUE   |
+|     10|    80|      0.1|count       |                    0e+00|                    2.8e-11|    2.000e-12|     5.5000e-11|TRUE   |
+|     10|    90|      0.1|fixed       |                    1e-12|                    4.3e-11|    4.000e-12|     1.3500e-10|TRUE   |
+|     10|    90|      0.1|count       |                    1e-12|                    4.3e-11|    4.000e-12|     1.3500e-10|TRUE   |
+|     10|   100|      0.1|fixed       |                    0e+00|                    1.1e-11|    4.000e-12|     7.9000e-11|TRUE   |
+|     10|   100|      0.1|count       |                    0e+00|                    1.1e-11|    4.000e-12|     7.9000e-11|TRUE   |
 
 The plot compares the exact method's speedup over all four optimized
 truncation settings. Above one favors exact; below one favors truncation.
@@ -961,18 +1373,21 @@ gradients. Near-one ratios should be treated as ties.
 
 ``` r
 local({
-  old_par <- par(mfrow = c(1, 3), mar = c(4, 4, 3, 1))
-  on.exit(par(old_par))
+  old_layout <- layout(matrix(c(1, 2, 3, 4, 5, 6, 7, 7), nrow = 4,
+    byrow = TRUE), heights = c(1, 1, 1, 0.28))
+  old_par <- par(mar = c(4, 4, 3, 1))
+  on.exit({ layout(1); par(old_par) })
   columns <- c('optimized_speedup', 'recursive_fixed_speedup',
                'count_cutoff_speedup', 'recursive_count_speedup')
   colors <- c('#0072B2', '#0072B2', '#009E73', '#009E73')
   limits <- range(c(1, as.matrix(recursive_comparison[columns])))
-  for (visits in sort(unique(recursive_comparison$visits))) {
-    panel <- recursive_comparison[recursive_comparison$visits == visits, ]
+  for (p in c(0.5, 0.1)) for (visits in sort(unique(recursive_comparison$visits))) {
+    panel <- recursive_comparison[recursive_comparison$visits == visits &
+      recursive_comparison$p_detect == p, ]
     matplot(panel$count, as.matrix(panel[columns]), type = 'o', log = 'y',
       lty = c(1, 2, 1, 2), pch = c(16, 17, 16, 17), col = colors,
       ylim = limits, xlab = 'Count per visit', ylab = 'Truncation time / exact time',
-      main = paste(visits, 'visits'))
+      main = paste('p =', p, '|', visits, 'visits'))
     abline(h = 1, lty = 3, col = 'grey50')
     valid <- list(rep(TRUE, nrow(panel)), panel$agrees.fixed,
                   panel$agrees, panel$agrees.count)
@@ -981,7 +1396,7 @@ local({
       points(panel$count[bad], panel[[columns[i]]][bad], pch = 4,
              col = 'red', cex = 1.6, lwd = 2)
     }
-    if (visits == min(recursive_comparison$visits)) {
+    if (visits == min(recursive_comparison$visits) && p == max(recursive_comparison$p_detect)) {
       legend('topright', c('Sum K=1000', 'Recursion K=1000',
                           'Sum K=10x', 'Recursion K=10x'),
              col = colors, lty = c(1, 2, 1, 2), pch = c(16, 17, 16, 17),
@@ -1037,19 +1452,17 @@ sessionInfo()
 ## [25] RcppParallel_6.2.1   assertthat_0.2.1     lifecycle_1.0.5
 ## [28] compiler_4.5.2       farver_2.1.2         stringr_1.6.0
 ## [31] Brobdingnag_1.2-9    brio_1.1.5           terra_1.8-93
-## [34] codetools_0.2-20     htmltools_0.5.9      bayesplot_1.15.0
-## [37] yaml_2.3.12          pillar_1.11.1        MASS_7.3-65
-## [40] bridgesampling_1.2-1 boot_1.3-32          abind_1.4-8
-## [43] nlme_3.1-168         posterior_1.7.0      tidyselect_1.2.1
-## [46] digest_0.6.39        mvtnorm_1.4-2        stringi_1.8.9
-## [49] dplyr_1.2.1          rprojroot_2.1.1      fastmap_1.2.0
-## [52] grid_4.5.2           cli_3.6.6            magrittr_2.0.5
-## [55] loo_2.10.1           pkgbuild_1.4.8       withr_3.0.3
-## [58] scales_1.4.0         backports_1.5.1      timechange_0.4.0
-## [61] lubridate_1.9.5      rmarkdown_2.30       matrixStats_1.5.0
-## [64] otel_0.2.0           gridExtra_2.3.1      coda_0.19-4.1
-## [67] evaluate_1.0.5       knitr_1.51           V8_8.2.0
-## [70] rstantools_2.7.1     rlang_1.3.0          Rcpp_1.1.2
-## [73] glue_1.8.1           pkgload_1.5.0        jsonlite_2.0.0
-## [76] R6_2.6.1
+## [34] codetools_0.2-20     bayesplot_1.15.0     yaml_2.3.12
+## [37] pillar_1.11.1        MASS_7.3-65          bridgesampling_1.2-1
+## [40] boot_1.3-32          abind_1.4-8          nlme_3.1-168
+## [43] posterior_1.7.0      tidyselect_1.2.1     mvtnorm_1.4-2
+## [46] stringi_1.8.9        dplyr_1.2.1          rprojroot_2.1.1
+## [49] grid_4.5.2           cli_3.6.6            magrittr_2.0.5
+## [52] loo_2.10.1           pkgbuild_1.4.8       withr_3.0.3
+## [55] scales_1.4.0         backports_1.5.1      timechange_0.4.0
+## [58] lubridate_1.9.5      matrixStats_1.5.0    otel_0.2.0
+## [61] gridExtra_2.3.1      coda_0.19-4.1        evaluate_1.0.5
+## [64] knitr_1.51           V8_8.2.0             rstantools_2.7.1
+## [67] rlang_1.3.0          Rcpp_1.1.2           glue_1.8.1
+## [70] pkgload_1.5.0        jsonlite_2.0.0       R6_2.6.1
 ```

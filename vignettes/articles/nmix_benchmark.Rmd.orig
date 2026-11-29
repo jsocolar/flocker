@@ -37,14 +37,16 @@ N-mixture likelihood with two implementations that sum over abundance through
    a vectorized log-sum-exp during evaluation.
 3. Direct truncation, calling the Poisson and binomial log PMFs at every
    possible abundance.
+4. Optimized vectorized truncation to exactly 50 or 100 terms.
 
 Every visit within a unit has the same observed count: 0, 10, ..., 100.
-We consider 2, 5, and 10 visits. Detection probability is 0.5 throughout,
-and expected abundance is `max(1, 2 * count)`. The truncation starts at the
-observed maximum and does not renormalize the Poisson distribution. These
-parameter settings leave negligible probability above the fixed cutoff. A
-separate check below uses `K = max(10, 10 * count)` for optimized truncation
-only, so the zero-count case uses a cutoff of 10.
+We consider 2, 5, and 10 visits, with detection probability 0.5 or 0.1,
+and expected abundance `max(1, 2 * count)`. The truncation starts at the
+observed maximum and does not renormalize the Poisson distribution. For low
+detection and high counts, even `K = 1,000` may omit appreciable likelihood
+mass; all truncation errors are therefore measured against the exact method.
+A separate check below uses `K = max(10, 10 * count)` for optimized
+truncation only, so the zero-count case uses a cutoff of 10.
 
 Timings include likelihood evaluation and reverse-mode differentiation through
 `rstan::grad_log_prob()`. Each call evaluates 20 identical units to amortize
@@ -54,9 +56,9 @@ or more per block. We report the median. Garbage collection occurs outside
 timed blocks. Compilation and initialization are excluded. R coefficient
 precomputation is timed separately; very short times may round to zero.
 
-Before timing each configuration, likelihoods and all parameter gradients
-must agree to absolute tolerance `1e-7`. These are local likelihood-kernel
-measurements, not whole-model fitting speedups. Both the exact polynomial
+Likelihood and gradient errors are recorded for every strategy; timings are
+still collected when a truncated result is inaccurate. These are local
+likelihood-kernel measurements, not whole-model fitting speedups. Both the exact polynomial
 evaluation and the optimized truncated sum use vectorized expressions with
 precomputed data-only coefficients and powers.
 
@@ -207,11 +209,11 @@ batch <- 20L
 timed <- function(f, calls) {
   unname(system.time(for (i in seq_len(calls)) f())[['elapsed']])
 }
-for (T in c(2L,5L,10L)) for (count in seq.int(0L,100L,10L)) {
+for (p_detect in c(0.5, 0.1)) for (T in c(2L,5L,10L)) for (count in seq.int(0L,100L,10L)) {
   y <- rep(count,T)
   # Positive abundance even for all-zero histories; far below the cutoff.
   lambda <- max(1,2*count)
-  eta <- rep(0,T)
+  eta <- rep(qlogis(p_detect),T)
   pars <- c(log(lambda),eta)
   pre_calls <- 20L
   prep_ms <- 1000*timed(function() nmix_binomial_log_coefficients(y),pre_calls)/pre_calls
@@ -229,9 +231,6 @@ for (T in c(2L,5L,10L)) for (count in seq.int(0L,100L,10L)) {
     init=list(list(log_lambda=log(lambda),eta=as.array(eta)))))
   lp <- vapply(fits,function(f) log_prob(f,pars),numeric(1))/batch
   grad <- lapply(fits,function(f) as.numeric(grad_log_prob(f,pars))/batch)
-  stopifnot(max(abs(lp-lp[1]))<1e-7,
-            max(abs(grad[[1]]-grad[[2]]))<1e-7,
-            max(abs(grad[[1]]-grad[[3]]))<1e-7)
   for (f in fits) for (i in 1:5) grad_log_prob(f,pars)
   # Calibrate to >= 0.15 seconds per timing block to avoid clock granularity.
   calls <- vapply(fits,function(f) {
@@ -247,15 +246,19 @@ for (T in c(2L,5L,10L)) for (count in seq.int(0L,100L,10L)) {
   idx <- idx+1L
   # Retain exact values, gradients, and inputs for the separate cutoff check.
   # This avoids rerunning or retiming the exact method in that check.
-  exact_reference[[paste(T, count, sep = '_')]] <- list(
+  exact_reference[[paste(T, count, p_detect, sep = '_')]] <- list(
     data = d, pars = pars, lp = lp[1], gradient = grad[[1]],
-    optimized_lp = lp[2], optimized_gradient = grad[[2]])
-  results[[idx]] <- data.frame(visits=T,count=count,degree=length(lc)-1,
+    optimized_lp = lp[2], optimized_gradient = grad[[2]], p = p_detect)
+  results[[idx]] <- data.frame(visits=T,count=count,p_detect=p_detect,degree=length(lc)-1,
     lambda=lambda,precompute_ms=prep_ms,
     exact_us=median(times[,1]),truncated_precomputed_us=median(times[,2]),
     truncated_direct_us=median(times[,3]),
     optimized_speedup=median(times[,2])/median(times[,1]),
     direct_speedup=median(times[,3])/median(times[,1]),
+    precomputed_loglik_error=abs(lp[2]-lp[1]),
+    precomputed_gradient_error=max(abs(grad[[1]]-grad[[2]])),
+    direct_loglik_error=abs(lp[3]-lp[1]),
+    direct_gradient_error=max(abs(grad[[1]]-grad[[3]])),
     max_loglik_difference=max(abs(lp-lp[1])),
     max_gradient_difference=max(abs(grad[[1]]-grad[[2]]),abs(grad[[1]]-grad[[3]])))
   saveRDS(list(results=results,times=times,calls=calls),file.path(output_dir, 'progress.rds'))
@@ -303,7 +306,7 @@ for (key in names(exact_reference)) {
       calls[i] / d$batch
   }
   exact_recursive_results[[key]] <- data.frame(
-    visits = d$T, count = d$M,
+    visits = d$T, count = d$M, p_detect = reference$p,
     vectorized_exact_us = median(times[, 1]),
     recursive_exact_us = median(times[, 2]),
     recursive_over_vectorized = median(times[, 2]) / median(times[, 1]),
@@ -312,6 +315,7 @@ for (key in names(exact_reference)) {
 }
 exact_recursive_results <- do.call(rbind, exact_recursive_results)
 knitr::kable(exact_recursive_results[c('visits', 'count',
+  'p_detect',
   'vectorized_exact_us', 'recursive_exact_us', 'recursive_over_vectorized',
   'loglik_difference', 'gradient_difference')], digits = 5, row.names = FALSE,
   caption = 'Vectorized exact likelihood versus log-scale Horner recursion')
@@ -332,15 +336,15 @@ unless repeated measurements establish a difference.
 
 ```{r speedups}
 results <- do.call(rbind, results)
-speedups <- reshape(results[c('count', 'visits', 'optimized_speedup')],
-                    idvar = 'count', timevar = 'visits', direction = 'wide')
-names(speedups) <- c('Count per visit', '2 visits', '5 visits', '10 visits')
+speedups <- reshape(results[c('count', 'p_detect', 'visits', 'optimized_speedup')],
+                    idvar = c('count', 'p_detect'), timevar = 'visits', direction = 'wide')
+names(speedups) <- c('Count per visit', 'Detection p', '2 visits', '5 visits', '10 visits')
 knitr::kable(speedups, digits = 2, row.names = FALSE,
              caption = 'Exact speedup relative to optimized truncation')
 ```
 
 ```{r absolute-times}
-knitr::kable(results[c('visits', 'count', 'precompute_ms', 'exact_us',
+knitr::kable(results[c('visits', 'count', 'p_detect', 'precompute_ms', 'exact_us',
                        'truncated_precomputed_us', 'truncated_direct_us')],
              digits = 3, row.names = FALSE,
              caption = 'Precomputation in milliseconds; gradient evaluation in microseconds per unit')
@@ -402,7 +406,7 @@ for (key in names(exact_reference)) {
       calls / d$batch
   }
   count_cutoff_results[[key]] <- data.frame(
-    visits = d$T, count = count, cutoff = d$K,
+    visits = d$T, count = count, p_detect = reference$p, cutoff = d$K,
     count_cutoff_us = median(times),
     loglik_error = lp_error, gradient_error = gradient_error,
     agrees = lp_error < 1e-7 && gradient_error < 1e-7)
@@ -410,60 +414,182 @@ for (key in names(exact_reference)) {
             file.path(output_dir, 'count-cutoff-results.csv'), row.names = FALSE)
 }
 count_cutoff_results <- do.call(rbind, count_cutoff_results)
-comparison <- merge(results, count_cutoff_results, by = c('visits', 'count'))
-comparison <- comparison[order(comparison$visits, comparison$count), ]
+comparison <- merge(results, count_cutoff_results, by = c('visits', 'count', 'p_detect'))
+
+# Fixed term-count strategies use the optimized vectorized sum (method 2).
+# N counts terms beginning at M=max(y), so the abundance endpoint is M+N-1.
+make_fixed_term_data <- function(d, n_terms) {
+  out <- d
+  out$K <- as.integer(d$M + n_terms - 1L)
+  N <- seq.int(d$M, out$K)
+  weights <- -lgamma(N + 1)
+  for (n in d$y) weights <- weights + lchoose(N, n)
+  out$log_weights <- as.array(weights)
+  out$excess <- as.array(as.numeric(N - d$M))
+  out$log_ratio_factors <- nmix_poisson_binomial_recursion_factors(d$y, out$K)
+  out
+}
+fixed_term_results <- list()
+fixed_term_reference <- list()
+for (key in names(exact_reference)) {
+  reference <- exact_reference[[key]]
+  pars <- reference$pars
+  method_fits <- lapply(c(50L, 100L), function(n_terms) {
+    d <- make_fixed_term_data(reference$data, n_terms)
+    fit <- sampling(sm, data = c(d, list(method = 2L)),
+      algorithm = 'Fixed_param', chains = 1, iter = 1, warmup = 0,
+      refresh = 0, seed = 1,
+      init = list(list(log_lambda = pars[1], eta = as.array(pars[-1]))))
+    lp <- log_prob(fit, pars) / d$batch
+    gradient <- as.numeric(grad_log_prob(fit, pars)) / d$batch
+    for (i in 1:5) grad_log_prob(fit, pars)
+    elapsed <- timed(function() grad_log_prob(fit, pars), 10L)
+    calls <- as.integer(max(10, ceiling(10 * 0.15 / max(elapsed, 0.001))))
+    list(data = d, fit = fit, lp = lp, gradient = gradient, calls = calls)
+  })
+  times <- matrix(NA_real_, 5, 2)
+  for (round in 1:5) for (j in if (round %% 2) 1:2 else 2:1) {
+    gc()
+    item <- method_fits[[j]]
+    times[round, j] <- 1e6 * timed(function() grad_log_prob(item$fit, pars), item$calls) /
+      item$calls / item$data$batch
+  }
+  names(method_fits) <- c('N50', 'N100')
+  for (j in 1:2) {
+    item <- method_fits[[j]]
+    n_terms <- c(50L, 100L)[j]
+    fixed_term_reference[[paste(key, n_terms, sep = '_')]] <-
+      list(lp = item$lp, gradient = item$gradient, data = item$data)
+    fixed_term_results[[paste(key, n_terms, sep = '_')]] <- data.frame(
+      visits = item$data$T, count = item$data$M, p_detect = reference$p,
+      n_terms = n_terms, fixed_terms_us = median(times[, j]),
+      loglik_error = abs(item$lp - reference$lp),
+      gradient_error = max(abs(item$gradient - reference$gradient)))
+  }
+  write.csv(do.call(rbind, fixed_term_results),
+            file.path(output_dir, 'fixed-term-results.csv'), row.names = FALSE)
+  cat(sprintf('p=%.1f visits=%d count=%d N50=%.2fus N100=%.2fus\n',
+    reference$p, reference$data$T, reference$data$M,
+    median(times[, 1]), median(times[, 2])))
+  flush.console()
+}
+fixed_term_results <- do.call(rbind, fixed_term_results)
+fixed_term_wide <- reshape(fixed_term_results,
+  idvar = c('visits', 'count', 'p_detect'), timevar = 'n_terms', direction = 'wide')
+names(fixed_term_wide)[names(fixed_term_wide) == 'fixed_terms_us.50'] <- 'N50_us'
+names(fixed_term_wide)[names(fixed_term_wide) == 'fixed_terms_us.100'] <- 'N100_us'
+names(fixed_term_wide)[names(fixed_term_wide) == 'loglik_error.50'] <- 'N50_loglik_error'
+names(fixed_term_wide)[names(fixed_term_wide) == 'loglik_error.100'] <- 'N100_loglik_error'
+names(fixed_term_wide)[names(fixed_term_wide) == 'gradient_error.50'] <- 'N50_gradient_error'
+names(fixed_term_wide)[names(fixed_term_wide) == 'gradient_error.100'] <- 'N100_gradient_error'
+comparison <- merge(comparison, fixed_term_wide,
+                     by = c('visits', 'count', 'p_detect'))
+comparison <- comparison[order(comparison$p_detect, comparison$visits, comparison$count), ]
 comparison$count_cutoff_speedup <- comparison$count_cutoff_us / comparison$exact_us
+comparison$N50_speedup <- comparison$N50_us / comparison$exact_us
+comparison$N100_speedup <- comparison$N100_us / comparison$exact_us
+comparison$exact_loglik_error <- 0
 write.csv(comparison, file.path(output_dir, 'cutoff-comparison.csv'), row.names = FALSE)
 ```
 
 ### Timing and accuracy comparison
 
-The labels "10x" below include the minimum cutoff of 10.
-
-Both speedup columns use truncation time divided by exact time: values above
-one favor the exact method. Rows marked `agrees = FALSE` compare computations
-that are not numerically equivalent at the tested parameter values.
+`K` is the maximum abundance included; `N` is the number of included terms.
+The N-term sums use the optimized vectorized likelihood. Cell shading encodes
+absolute log-likelihood error: yellow begins at `1e-7` and becomes red at
+`1e-4` on a logarithmic scale. A blue outline marks the fastest strategy in
+that row whose log-likelihood error is below `1e-6`.
 
 ```{r cutoff-comparison-table}
-knitr::kable(comparison[c('visits', 'count', 'cutoff', 'exact_us',
-  'truncated_precomputed_us', 'count_cutoff_us', 'optimized_speedup',
-  'count_cutoff_speedup', 'agrees')], digits = 3, row.names = FALSE,
-  col.names = c('Visits', 'Count', '10x cutoff', 'Exact (us)',
-    'Optimized K=1000 (us)', 'Optimized K=10x (us)', 'Exact speedup vs K=1000',
-    'Exact speedup vs K=10x', 'Agrees'),
-  caption = 'Gradient timings per unit and exact-method speedups')
-knitr::kable(comparison[c('visits', 'count', 'loglik_error', 'gradient_error')],
-  digits = 12, row.names = FALSE,
-  caption = 'Absolute errors for the count-dependent cutoff relative to exact evaluation')
+timing_specs <- data.frame(
+  label = c('Exact', 'Optimized K=1000', 'Direct K=1000',
+    'Optimized K=10x', 'N=50', 'N=100'),
+  time = c('exact_us', 'truncated_precomputed_us', 'truncated_direct_us',
+    'count_cutoff_us', 'N50_us', 'N100_us'),
+  error = c('exact_loglik_error', 'precomputed_loglik_error', 'direct_loglik_error',
+    'loglik_error', 'N50_loglik_error', 'N100_loglik_error'),
+  stringsAsFactors = FALSE)
+hex_rgb <- function(x) grDevices::col2rgb(x)[, 1]
+blend_hex <- function(a, b, weight) {
+  values <- round((1 - weight) * hex_rgb(a) + weight * hex_rgb(b))
+  rgb(values[1], values[2], values[3], maxColorValue = 255)
+}
+error_fill <- function(error) {
+  if (is.na(error) || error < 1e-7) return('')
+  weight <- min(1, max(0, (log10(error) - log10(1e-7)) / (log10(1e-4) - log10(1e-7))))
+  paste0('background-color:', blend_hex('#FFF2B2', '#F2A3A3', weight), ';')
+}
+render_timing_table <- function(x, specs) {
+  headers <- c('Visits', 'Count', 'Detection p', 'Exact (us)',
+    'Optimized K=1000 (us)', 'Direct K=1000 (us)', 'Optimized K=10x (us)',
+    'N=50 (us)', 'N=100 (us)')
+  html <- c('<table class="table table-striped table-sm"><thead><tr>',
+    paste0('<th>', headers, '</th>', collapse = ''), '</tr></thead><tbody>')
+  for (i in seq_len(nrow(x))) {
+    errors <- vapply(specs$error, function(nm) x[[nm]][i], numeric(1))
+    times <- vapply(specs$time, function(nm) x[[nm]][i], numeric(1))
+    eligible <- which(errors < 1e-6)
+    fastest <- if (length(eligible)) eligible[which.min(times[eligible])] else integer()
+    cells <- c(as.character(x$visits[i]), as.character(x$count[i]),
+      formatC(x$p_detect[i], format = 'f', digits = 1))
+    html <- c(html, '<tr>', paste0('<td>', cells, '</td>'))
+    for (j in seq_len(nrow(specs))) {
+      err <- errors[j]
+      style <- error_fill(err)
+      if (j %in% fastest) style <- paste0(style,
+        'outline:2px solid #0072B2;outline-offset:-2px;')
+      title <- sprintf('Absolute log-likelihood error: %.4g', err)
+      value <- formatC(times[j], format = 'f', digits = 3)
+      html <- c(html, sprintf('<td style="%s" title="%s">%s</td>',
+        style, title, value))
+    }
+    html <- c(html, '</tr>')
+  }
+  html <- c(html, '</tbody></table>')
+  knitr::asis_output(paste(html, collapse = ''))
+}
+render_timing_table(comparison, timing_specs)
+knitr::asis_output(paste0('<p><span style="background:#FFF2B2;padding:2px 8px">1e-7</span> to '
+  , '<span style="background:#F2A3A3;padding:2px 8px">1e-4 and above</span>: '
+  , 'logarithmic error shading. <span style="outline:2px solid #0072B2;padding:2px 8px">Blue outline</span>: '
+  , 'fastest result with error &lt; 1e-6.</p>'))
+knitr::kable(comparison[c('visits', 'count', 'p_detect',
+  'precomputed_loglik_error', 'precomputed_gradient_error',
+  'direct_loglik_error', 'direct_gradient_error', 'loglik_error',
+  'gradient_error', 'N50_loglik_error', 'N50_gradient_error',
+  'N100_loglik_error', 'N100_gradient_error')], digits = 10,
+  row.names = FALSE, caption = 'Log-likelihood and maximum gradient errors by strategy')
 ```
 
-The plot includes the original direct truncation for context. Times use a
-logarithmic scale; red crosses flag count-dependent timings whose likelihood
-or gradient failed the agreement tolerance.
+Times use a logarithmic scale. Red crosses mark strategies whose absolute
+log-likelihood error is at least `1e-6`.
 
-```{r cutoff-comparison-plot, fig.width=11, fig.height=4.5}
+```{r cutoff-comparison-plot, fig.width=11, fig.height=9.5}
 local({
-  old_par <- par(mfrow = c(1, 3), mar = c(4, 4, 3, 1))
-  on.exit(par(old_par))
-  colors <- c('#222222', '#0072B2', '#009E73', '#CC79A7')
-  columns <- c('exact_us', 'truncated_precomputed_us',
-               'count_cutoff_us', 'truncated_direct_us')
+  old_layout <- layout(matrix(c(1, 2, 3, 4, 5, 6, 7, 7), nrow = 4,
+    byrow = TRUE), heights = c(1, 1, 1, 0.28))
+  old_par <- par(mar = c(4, 4, 3, 1))
+  on.exit({ layout(1); par(old_par) })
+  columns <- timing_specs$time
+  colors <- c('#222222', '#0072B2', '#009E73', '#CC79A7', '#D55E00', '#56B4E9')
+  ltys <- c(1, 2, 3, 4, 5, 6)
+  pchs <- c(16, 17, 15, 18, 8, 3)
   limits <- range(as.matrix(comparison[columns]))
-  for (visits in sort(unique(comparison$visits))) {
-    panel <- comparison[comparison$visits == visits, ]
+  for (p in c(0.5, 0.1)) for (visits in sort(unique(comparison$visits))) {
+    panel <- comparison[comparison$visits == visits & comparison$p_detect == p, ]
     matplot(panel$count, as.matrix(panel[columns]), type = 'o', log = 'y',
-      lty = c(1, 2, 3, 4), pch = c(16, 17, 15, 18), col = colors,
+      lty = ltys, pch = pchs, col = colors,
       ylim = limits, xlab = 'Count per visit', ylab = 'Microseconds per unit',
-      main = paste(visits, 'visits'))
-    bad <- !panel$agrees
-    points(panel$count[bad], panel$count_cutoff_us[bad], pch = 4,
-           col = 'red', cex = 1.6, lwd = 2)
-    if (visits == min(comparison$visits)) {
-      legend('topleft', c('Exact', 'Optimized K=1000', 'Optimized K=10x',
-                         'Direct K=1000'), col = colors,
-             lty = 1:4, pch = c(16, 17, 15, 18), cex = 0.65, bty = 'n')
+      main = paste('p =', p, '|', visits, 'visits'))
+    for (j in seq_along(columns)) {
+      bad <- panel[[timing_specs$error[j]]] >= 1e-6
+      points(panel$count[bad], panel[[columns[j]]][bad], pch = 4,
+        col = 'red', cex = 1.4, lwd = 1.5)
     }
   }
+  plot.new()
+  legend('center', timing_specs$label, col = colors, lty = ltys,
+    pch = pchs, cex = 0.8, bty = 'n', ncol = 3)
 })
 ```
 
@@ -548,7 +674,8 @@ for (key in names(exact_reference)) {
     d <- configurations[[i]]$data
     errors <- checks[[i]]
     recursive_results[[paste(key, names(configurations)[i], sep = '_')]] <- data.frame(
-      visits = d$T, count = d$M, cutoff_rule = names(configurations)[i], cutoff = d$K,
+      visits = d$T, count = d$M, p_detect = reference$p,
+      cutoff_rule = names(configurations)[i], cutoff = d$K,
       recursive_us = median(times[, i]),
       loglik_error = errors[['loglik_error']],
       gradient_error = errors[['gradient_error']],
@@ -561,11 +688,11 @@ for (key in names(exact_reference)) {
 }
 recursive_results <- do.call(rbind, recursive_results)
 recursive_comparison <- merge(comparison, reshape(
-  recursive_results[c('visits', 'count', 'cutoff_rule', 'recursive_us', 'agrees')],
-  idvar = c('visits', 'count'), timevar = 'cutoff_rule', direction = 'wide'),
-  by = c('visits', 'count'))
+  recursive_results[c('visits', 'count', 'p_detect', 'cutoff_rule', 'recursive_us', 'agrees')],
+  idvar = c('visits', 'count', 'p_detect'), timevar = 'cutoff_rule', direction = 'wide'),
+  by = c('visits', 'count', 'p_detect'))
 recursive_comparison <- recursive_comparison[
-  order(recursive_comparison$visits, recursive_comparison$count), ]
+  order(recursive_comparison$p_detect, recursive_comparison$visits, recursive_comparison$count), ]
 recursive_comparison$recursive_fixed_speedup <-
   recursive_comparison$recursive_us.fixed / recursive_comparison$exact_us
 recursive_comparison$recursive_count_speedup <-
@@ -576,14 +703,15 @@ write.csv(recursive_comparison, file.path(output_dir, 'recursive-comparison.csv'
 ### All methods side by side
 
 ```{r recursive-comparison-table}
-knitr::kable(recursive_comparison[c('visits', 'count', 'exact_us',
-  'truncated_direct_us', 'truncated_precomputed_us', 'recursive_us.fixed',
+knitr::kable(recursive_comparison[c('visits', 'count', 'p_detect', 'exact_us',
+  'truncated_direct_us', 'truncated_precomputed_us', 'N50_us',
+  'N100_us', 'recursive_us.fixed',
   'count_cutoff_us', 'recursive_us.count')], digits = 3, row.names = FALSE,
-  col.names = c('Visits', 'Count', 'Exact', 'Direct K=1000',
-                'Optimized K=1000', 'Recursive K=1000', 'Optimized K=10x',
-                'Recursive K=10x'),
+  col.names = c('Visits', 'Count', 'p', 'Exact', 'Direct K=1000',
+                'Optimized K=1000', 'N=50', 'N=100', 'Recursive K=1000',
+                'Optimized K=10x', 'Recursive K=10x'),
   caption = 'Gradient evaluation in microseconds per unit (10x has a minimum of 10)')
-knitr::kable(recursive_results[c('visits', 'count', 'cutoff_rule',
+knitr::kable(recursive_results[c('visits', 'count', 'p_detect', 'cutoff_rule',
   'same_cutoff_loglik_error', 'same_cutoff_gradient_error',
   'loglik_error', 'gradient_error', 'agrees')], digits = 12, row.names = FALSE,
   caption = 'Recursion agreement with the optimized sum and error relative to exact evaluation')
@@ -597,18 +725,19 @@ gradients. Near-one ratios should be treated as ties.
 
 ```{r recursive-comparison-plot, fig.width=11, fig.height=4.5}
 local({
-  old_par <- par(mfrow = c(1, 3), mar = c(4, 4, 3, 1))
+  old_par <- par(mfrow = c(3, 2), mar = c(4, 4, 3, 1))
   on.exit(par(old_par))
   columns <- c('optimized_speedup', 'recursive_fixed_speedup',
                'count_cutoff_speedup', 'recursive_count_speedup')
   colors <- c('#0072B2', '#0072B2', '#009E73', '#009E73')
   limits <- range(c(1, as.matrix(recursive_comparison[columns])))
-  for (visits in sort(unique(recursive_comparison$visits))) {
-    panel <- recursive_comparison[recursive_comparison$visits == visits, ]
+  for (p in c(0.5, 0.1)) for (visits in sort(unique(recursive_comparison$visits))) {
+    panel <- recursive_comparison[recursive_comparison$visits == visits &
+      recursive_comparison$p_detect == p, ]
     matplot(panel$count, as.matrix(panel[columns]), type = 'o', log = 'y',
       lty = c(1, 2, 1, 2), pch = c(16, 17, 16, 17), col = colors,
       ylim = limits, xlab = 'Count per visit', ylab = 'Truncation time / exact time',
-      main = paste(visits, 'visits'))
+      main = paste('p =', p, '|', visits, 'visits'))
     abline(h = 1, lty = 3, col = 'grey50')
     valid <- list(rep(TRUE, nrow(panel)), panel$agrees.fixed,
                   panel$agrees, panel$agrees.count)
@@ -617,7 +746,7 @@ local({
       points(panel$count[bad], panel[[columns[i]]][bad], pch = 4,
              col = 'red', cex = 1.6, lwd = 2)
     }
-    if (visits == min(recursive_comparison$visits)) {
+    if (visits == min(recursive_comparison$visits) && p == max(recursive_comparison$p_detect)) {
       legend('topright', c('Sum K=1000', 'Recursion K=1000',
                           'Sum K=10x', 'Recursion K=10x'),
              col = colors, lty = c(1, 2, 1, 2), pch = c(16, 17, 16, 17),
