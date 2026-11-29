@@ -42,6 +42,8 @@ Format single-season N-mixture count data
 Observed visits remain separate even without event covariates.
   Unit covariates repeat at their actual values on every retained visit;
   centering and spline construction therefore use visit-expanded data.
+  N-mixture packed data also include \code{ff_global_max_count}, the global
+  maximum observed count repeated at every retained visit row.
   The auxiliary list holds count-only coefficients and indexing for exact
   marginalization with binomial detection, plus summaries used by the
   adaptive beta-binomial likelihood.

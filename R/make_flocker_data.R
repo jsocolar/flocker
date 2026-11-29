@@ -121,6 +121,8 @@ make_flocker_data <- function(obs, unit_covs = NULL, event_covs = NULL,
 #' @details Observed visits remain separate even without event covariates.
 #'   Unit covariates repeat at their actual values on every retained visit;
 #'   centering and spline construction therefore use visit-expanded data.
+#'   N-mixture packed data also include \code{ff_global_max_count}, the global
+#'   maximum observed count repeated at every retained visit row.
 #'   The auxiliary list holds count-only coefficients and indexing for exact
 #'   marginalization with binomial detection, plus summaries used by the
 #'   adaptive beta-binomial likelihood.
@@ -215,6 +217,10 @@ make_flocker_data_static_ <- function(obs, unit_covs, event_covs,
   } else {
     obs <- as.matrix(obs)
     packed <- pack_unit_block(obs, unit_covs, lapply(event_covs, as.matrix))
+    if (model == "nmix") {
+      packed$data$ff_global_max_count <- rep.int(
+        as.integer(max(obs, na.rm = TRUE)), nrow(packed$data))
+    }
     out <- list(
       data = packed$data,
       metadata = list(
