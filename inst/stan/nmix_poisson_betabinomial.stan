@@ -225,7 +225,7 @@ real nmix_poisson_betabinomial_unit_lpmf(
 }
 
 real nmix_poisson_betabinomial_lpmf(
-    array[] int y, vector mu, vector phi, vector log_abund,
+    array[] int y, vector mu, vector phi, vector lp_abund,
     array[] int unit_offsets, array[] int max_count,
     array[] int sum_count, vector log_factorial, int max_terms) {
   real total_lp = 0;
@@ -235,7 +235,7 @@ real nmix_poisson_betabinomial_lpmf(
     int unit_end = unit_offsets[u + 1] - 1;
     total_lp += nmix_poisson_betabinomial_unit_lpmf(
       y[unit_start:unit_end] | mu[unit_start:unit_end],
-      phi[unit_start:unit_end], log_abund[unit_start], max_count[u],
+      phi[unit_start:unit_end], lp_abund[unit_start], max_count[u],
       sum_count[u], log_factorial[u], nunit, max_terms);
   }
   return total_lp;
