@@ -6,7 +6,8 @@
 #
 # Names: augmented_models, flocker_tutorial, nonlinear_models, sbc, sbc_multi,
 #        sbc_aug, sbc_twolevel, sbc_nmix, nmix_benchmark,
-#        nmix_betabinomial_benchmark, nmix_betabinomial_checkpoint_benchmark.
+#        nmix_betabinomial_benchmark, nmix_betabinomial_checkpoint_benchmark,
+#        nmix_betabinomial_fixed_terms_benchmark.
 # HTML is rendered from the newly cached Rmd, not from the executable source.
 # Returns cached Rmd paths and, when requested, rendered HTML paths invisibly.
 cache_vignettes <- function(vignettes = NULL, render_html = FALSE, pkg_root = getwd()) {
@@ -21,7 +22,8 @@ cache_vignettes <- function(vignettes = NULL, render_html = FALSE, pkg_root = ge
     sbc_nmix = "vignettes/articles/sbc_nmix.Rmd.orig",
     nmix_benchmark = "vignettes/articles/nmix_benchmark.Rmd.orig",
     nmix_betabinomial_benchmark = "vignettes/articles/nmix_betabinomial_benchmark.Rmd.orig",
-    nmix_betabinomial_checkpoint_benchmark = "vignettes/articles/nmix_betabinomial_checkpoint_benchmark.Rmd.orig"
+    nmix_betabinomial_checkpoint_benchmark = "vignettes/articles/nmix_betabinomial_checkpoint_benchmark.Rmd.orig",
+    nmix_betabinomial_fixed_terms_benchmark = "vignettes/articles/nmix_betabinomial_fixed_terms_benchmark.Rmd.orig"
   )
   if (is.null(vignettes)) vignettes <- names(sources)
   if (!is.character(vignettes) || anyNA(vignettes) ||
