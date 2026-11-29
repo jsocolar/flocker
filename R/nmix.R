@@ -55,12 +55,16 @@
 #' \dontrun{
 #' nmix(~ 1, ~ 1, nd, chains = 4)
 #' }
+nmix_family_error <- function() {
+  stop("nmix() supports the families 'poisson_binomial' and 'poisson_betabinomial'.")
+}
+
 nmix <- function(f_abund, f_det, data, data2 = NULL, prior = NULL,
                  threads = NULL, ..., family = c("poisson_binomial",
                                                    "poisson_betabinomial"),
                  f_precision = ~1, max_terms = NULL) {
   if (!is.character(family)) {
-    stop("nmix() supplies the brms family internally; choose 'poisson_binomial' or 'poisson_betabinomial'.")
+    nmix_family_error()
   }
   family <- match.arg(family)
   nmix_("model", f_abund, f_det, data, data2, prior, threads,
@@ -74,7 +78,7 @@ nmix_stancode <- function(f_abund, f_det, data, data2 = NULL, prior = NULL,
                                                              "poisson_betabinomial"),
                            f_precision = ~1, max_terms = NULL) {
   if (!is.character(family)) {
-    stop("nmix() supplies the brms family internally; choose 'poisson_binomial' or 'poisson_betabinomial'.")
+    nmix_family_error()
   }
   family <- match.arg(family)
   nmix_("code", f_abund, f_det, data, data2, prior, threads,
@@ -88,7 +92,7 @@ nmix_standata <- function(f_abund, f_det, data, data2 = NULL, prior = NULL,
                                                              "poisson_betabinomial"),
                            f_precision = ~1, max_terms = NULL) {
   if (!is.character(family)) {
-    stop("nmix() supplies the brms family internally; choose 'poisson_binomial' or 'poisson_betabinomial'.")
+    nmix_family_error()
   }
   family <- match.arg(family)
   nmix_("data", f_abund, f_det, data, data2, prior, threads,
@@ -102,7 +106,7 @@ get_nmix_prior <- function(f_abund, f_det, data, data2 = NULL, prior = NULL,
                                                               "poisson_betabinomial"),
                             f_precision = ~1, max_terms = NULL) {
   if (!is.character(family)) {
-    stop("nmix() supplies the brms family internally; choose 'poisson_binomial' or 'poisson_betabinomial'.")
+    nmix_family_error()
   }
   family <- match.arg(family)
   nmix_("prior", f_abund, f_det, data, data2, prior, threads,
@@ -114,7 +118,7 @@ nmix_ <- function(output, f_abund, f_det, data, data2, prior, threads,
   dots <- list(...)
   if (!is.character(family) || length(family) != 1L ||
       !family %in% c("poisson_binomial", "poisson_betabinomial")) {
-    stop("nmix() supplies the brms family internally; choose 'poisson_binomial' or 'poisson_betabinomial'.")
+    nmix_family_error()
   }
   beta_binomial <- identical(family, "poisson_betabinomial")
   if (!is.null(max_terms) && (length(max_terms) != 1L || is.na(max_terms) ||
@@ -135,10 +139,12 @@ nmix_ <- function(output, f_abund, f_det, data, data2, prior, threads,
       stop(name, " must be a one-sided formula beginning with ~.")
     }
   }
-  if (!inherits(f_precision, "formula") || length(f_precision) != 2L) {
+  if (beta_binomial &&
+      (!inherits(f_precision, "formula") || length(f_precision) != 2L)) {
     stop("f_precision must be a one-sided formula beginning with ~.")
   }
-  if (!beta_binomial && length(all.vars(f_precision)) > 0L) {
+  if (!beta_binomial && !is.null(f_precision) &&
+      inherits(f_precision, "formula") && length(all.vars(f_precision)) > 0L) {
     stop("f_precision is only used with family = 'poisson_betabinomial'.")
   }
   if (!is_nmix_data(data)) {

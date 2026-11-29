@@ -103,6 +103,8 @@ real nmix_poisson_betabinomial_unit_lpmf(
     int max_count, int sum_count, real log_factorial, int nunit,
     int max_terms) {
   real log_total_tolerance = log(1e-6);
+  // Bound the temporary autodiff vector size. This is a sub-block limit only:
+  // the tail criterion is checked after the full planned endpoint is reached.
   int max_block_len = 4096;
   int n_visit = num_elements(y);
   vector[n_visit] alpha = rep_vector(0, n_visit);
@@ -223,7 +225,7 @@ real nmix_poisson_betabinomial_unit_lpmf(
 }
 
 real nmix_poisson_betabinomial_lpmf(
-    array[] int y, vector mu, vector phi, vector abund,
+    array[] int y, vector mu, vector phi, vector log_abund,
     array[] int unit_offsets, array[] int max_count,
     array[] int sum_count, vector log_factorial, int max_terms) {
   real total_lp = 0;
@@ -233,7 +235,7 @@ real nmix_poisson_betabinomial_lpmf(
     int unit_end = unit_offsets[u + 1] - 1;
     total_lp += nmix_poisson_betabinomial_unit_lpmf(
       y[unit_start:unit_end] | mu[unit_start:unit_end],
-      phi[unit_start:unit_end], abund[unit_start], max_count[u],
+      phi[unit_start:unit_end], log_abund[unit_start], max_count[u],
       sum_count[u], log_factorial[u], nunit, max_terms);
   }
   return total_lp;
