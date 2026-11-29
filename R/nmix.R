@@ -24,7 +24,8 @@
 #'   \code{beta = (1 - p) * phi}, where \code{p = plogis(f_det)}.
 #' @param max_terms Maximum number of abundance values summed per unit for the
 #'   beta-binomial family. If the requested error bound is not met before this
-#'   limit, the likelihood rejects the parameter state. Defaults to 100000.
+#'   limit, the likelihood rejects the parameter state. By default this is
+#'   100 times the largest observed count in the data, with a minimum of 100.
 #' @details Autoregressive terms are not supported.
 #'
 #'   Detection and beta-binomial precision intercepts and group/spline standard
@@ -57,7 +58,7 @@
 nmix <- function(f_abund, f_det, data, data2 = NULL, prior = NULL,
                  threads = NULL, ..., family = c("poisson_binomial",
                                                    "poisson_betabinomial"),
-                 f_precision = ~1, max_terms = 100000L) {
+                 f_precision = ~1, max_terms = NULL) {
   if (!is.character(family)) {
     stop("nmix() supplies the brms family internally; choose 'poisson_binomial' or 'poisson_betabinomial'.")
   }
@@ -71,7 +72,7 @@ nmix <- function(f_abund, f_det, data, data2 = NULL, prior = NULL,
 nmix_stancode <- function(f_abund, f_det, data, data2 = NULL, prior = NULL,
                            threads = NULL, ..., family = c("poisson_binomial",
                                                              "poisson_betabinomial"),
-                           f_precision = ~1, max_terms = 100000L) {
+                           f_precision = ~1, max_terms = NULL) {
   if (!is.character(family)) {
     stop("nmix() supplies the brms family internally; choose 'poisson_binomial' or 'poisson_betabinomial'.")
   }
@@ -85,7 +86,7 @@ nmix_stancode <- function(f_abund, f_det, data, data2 = NULL, prior = NULL,
 nmix_standata <- function(f_abund, f_det, data, data2 = NULL, prior = NULL,
                            threads = NULL, ..., family = c("poisson_binomial",
                                                              "poisson_betabinomial"),
-                           f_precision = ~1, max_terms = 100000L) {
+                           f_precision = ~1, max_terms = NULL) {
   if (!is.character(family)) {
     stop("nmix() supplies the brms family internally; choose 'poisson_binomial' or 'poisson_betabinomial'.")
   }
@@ -99,7 +100,7 @@ nmix_standata <- function(f_abund, f_det, data, data2 = NULL, prior = NULL,
 get_nmix_prior <- function(f_abund, f_det, data, data2 = NULL, prior = NULL,
                             threads = NULL, ..., family = c("poisson_binomial",
                                                               "poisson_betabinomial"),
-                            f_precision = ~1, max_terms = 100000L) {
+                            f_precision = ~1, max_terms = NULL) {
   if (!is.character(family)) {
     stop("nmix() supplies the brms family internally; choose 'poisson_binomial' or 'poisson_betabinomial'.")
   }
@@ -116,12 +117,12 @@ nmix_ <- function(output, f_abund, f_det, data, data2, prior, threads,
     stop("nmix() supplies the brms family internally; choose 'poisson_binomial' or 'poisson_betabinomial'.")
   }
   beta_binomial <- identical(family, "poisson_betabinomial")
-  if (length(max_terms) != 1L || is.na(max_terms) ||
+  if (!is.null(max_terms) && (length(max_terms) != 1L || is.na(max_terms) ||
       !is.finite(max_terms) || max_terms < 1 || max_terms != floor(max_terms) ||
-      max_terms > .Machine$integer.max) {
-    stop("max_terms must be a positive integer no larger than .Machine$integer.max.")
+      max_terms > .Machine$integer.max)) {
+    stop("max_terms must be NULL or a positive integer no larger than .Machine$integer.max.")
   }
-  if (!beta_binomial && max_terms != 100000L) {
+  if (!beta_binomial && !is.null(max_terms)) {
     stop("max_terms is only used with family = 'poisson_betabinomial'.")
   }
   validate_no_time_series_terms(list(f_abund, f_det, f_precision, dots$autocor))
@@ -183,6 +184,11 @@ nmix_ <- function(output, f_abund, f_det, data, data2, prior, threads,
   expected_offsets <- c(metadata$unit_start, nrow(data$data) + 1L)
   if (!identical(auxiliary$ff_unit_offsets, expected_offsets)) {
     stop("N-mixture unit offsets do not match the packed rows.")
+  }
+  if (beta_binomial && is.null(max_terms)) {
+    max_count <- max(auxiliary$ff_max_count)
+    max_terms <- min(100 * max(1, max_count),
+                     .Machine$integer.max - max_count + 1)
   }
   if (beta_binomial && max_terms - 1L >
       .Machine$integer.max - max(auxiliary$ff_max_count)) {

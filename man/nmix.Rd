@@ -17,7 +17,7 @@ nmix(
   ...,
   family = c("poisson_binomial", "poisson_betabinomial"),
   f_precision = ~1,
-  max_terms = 100000L
+  max_terms = NULL
 )
 
 nmix_stancode(
@@ -30,7 +30,7 @@ nmix_stancode(
   ...,
   family = c("poisson_binomial", "poisson_betabinomial"),
   f_precision = ~1,
-  max_terms = 100000L
+  max_terms = NULL
 )
 
 nmix_standata(
@@ -43,7 +43,7 @@ nmix_standata(
   ...,
   family = c("poisson_binomial", "poisson_betabinomial"),
   f_precision = ~1,
-  max_terms = 100000L
+  max_terms = NULL
 )
 
 get_nmix_prior(
@@ -56,7 +56,7 @@ get_nmix_prior(
   ...,
   family = c("poisson_binomial", "poisson_betabinomial"),
   f_precision = ~1,
-  max_terms = 100000L
+  max_terms = NULL
 )
 }
 \arguments{
@@ -92,7 +92,8 @@ to an intercept-only model. Precision is parameterized as
 
 \item{max_terms}{Maximum number of abundance values summed per unit for the
 beta-binomial family. If the requested error bound is not met before this
-limit, the likelihood rejects the parameter state. Defaults to 100000.}
+limit, the likelihood rejects the parameter state. By default this is
+100 times the largest observed count in the data, with a minimum of 100.}
 }
 \value{
 \code{nmix()} returns a \code{brmsfit} with additional class
