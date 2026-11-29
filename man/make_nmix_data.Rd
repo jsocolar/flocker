@@ -43,7 +43,8 @@ Observed visits remain separate even without event covariates.
   Unit covariates repeat at their actual values on every retained visit;
   centering and spline construction therefore use visit-expanded data.
   The auxiliary list holds count-only coefficients and indexing for exact
-  marginalization with binomial detection, separately from predictor rows.
+  marginalization with binomial detection, plus summaries used by the
+  adaptive beta-binomial likelihood.
   Only single-season, one-level data are supported. This function prepares
   N-mixture data; \code{flock()} continues to accept occupancy data only.
 }

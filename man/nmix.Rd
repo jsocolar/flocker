@@ -7,7 +7,17 @@
 \alias{get_nmix_prior}
 \title{Fit a single-season N-mixture model}
 \usage{
-nmix(f_abund, f_det, data, data2 = NULL, prior = NULL, threads = NULL, ...)
+nmix(
+  f_abund,
+  f_det,
+  data,
+  data2 = NULL,
+  prior = NULL,
+  threads = NULL,
+  ...,
+  family = c("poisson_binomial", "poisson_betabinomial"),
+  f_precision = ~1
+)
 
 nmix_stancode(
   f_abund,
@@ -16,7 +26,9 @@ nmix_stancode(
   data2 = NULL,
   prior = NULL,
   threads = NULL,
-  ...
+  ...,
+  family = c("poisson_binomial", "poisson_betabinomial"),
+  f_precision = ~1
 )
 
 nmix_standata(
@@ -26,7 +38,9 @@ nmix_standata(
   data2 = NULL,
   prior = NULL,
   threads = NULL,
-  ...
+  ...,
+  family = c("poisson_binomial", "poisson_betabinomial"),
+  f_precision = ~1
 )
 
 get_nmix_prior(
@@ -36,7 +50,9 @@ get_nmix_prior(
   data2 = NULL,
   prior = NULL,
   threads = NULL,
-  ...
+  ...,
+  family = c("poisson_binomial", "poisson_betabinomial"),
+  f_precision = ~1
 )
 }
 \arguments{
@@ -47,17 +63,28 @@ must be unit-level covariates supplied to \code{make_nmix_data()}.}
 and event covariates may be used. Combined \code{brmsformula} objects are
 not currently supported.}
 
-\item{data}{A model-data object returned by \code{make_nmix_data()}.}
+\item{data}{A data object returned by \code{make_nmix_data()}.}
 
 \item{data2}{Additional data passed to brms, such as covariance matrices.}
 
 \item{prior}{A \code{brmsprior} object. Detection uses the main brms
-parameter (omit \code{dpar}); abundance uses \code{dpar = "abund"}.}
+parameter (omit \code{dpar}); abundance uses \code{dpar = "abund"};
+beta-binomial precision uses \code{dpar = "phi"}.}
 
 \item{threads}{Must be NULL; threading is not currently supported.}
 
 \item{...}{Additional arguments passed to \code{brms::brm()}, or the
 corresponding brms function for code, data, or prior inspection.}
+
+\item{family}{The likelihood family: \code{"poisson_binomial"} (the
+default) or \code{"poisson_betabinomial"}. The latter uses independent
+beta-binomial detection at each visit.}
+
+\item{f_precision}{A one-sided formula for log beta-binomial precision.
+It is used only with \code{family = "poisson_betabinomial"} and defaults
+to an intercept-only model. Precision is parameterized as
+\code{phi = exp(eta)} with detection shapes \code{alpha = p * phi} and
+\code{beta = (1 - p) * phi}, where \code{p = plogis(f_det)}.}
 }
 \value{
 \code{nmix()} returns a \code{brmsfit} with additional class
@@ -65,29 +92,27 @@ corresponding brms function for code, data, or prior inspection.}
   The inspection helpers return Stan code, Stan data, or a prior table.
 }
 \description{
-Fit Poisson abundance with binomial detection, marginalizing abundance
-exactly without a truncation bound.
+Fit Poisson abundance with either binomial or beta-binomial detection.
 }
 \details{
-Abundance covariates are repeated across visits for brms
-  preprocessing, but the likelihood reads abundance only at each unit's
-  first visit. Autoregressive terms are not supported.
-  As in brms, custom transformations used by either formula must be visible
-  from the detection formula's environment.
+Autoregressive terms are not supported.
 
-  Detection intercepts and group/spline standard deviations default to
-  \code{student_t(3, 0, 2.5)}, independently of observed counts, matching
-  brms's ordinary binomial-scale defaults. Standard deviations are positive.
+  Detection and beta-binomial precision intercepts and group/spline standard
+  deviations default to \code{student_t(3, 0, 2.5)}, independently of
+  observed counts. Standard deviations are positive.
   Other defaults come from brms; in particular, the abundance intercept has
   a flat prior. Supply \code{prior} to override these defaults and inspect
   them with \code{get_nmix_prior()}.
 
-  The custom family uses identity links internally: its predictors already
-  represent logit detection and log abundance. Native brms linear-predictor
-  output therefore remains on those scales. Use \code{fitted_nmix()} for
+  The custom families use identity links internally: predictors represent
+  logit detection, log precision, and log abundance. Native brms
+  linear-predictor output therefore remains on those scales. Use
+  \code{fitted_nmix()} for
   fitted parameters, \code{get_N()} for latent abundance, and
   \code{predict_nmix()} for replicated visit counts. Use \code{log_lik_nmix()}
-  and \code{loo_nmix()} for marginal unit likelihoods and cross-validation.
+  and \code{loo_nmix()} for marginal unit likelihoods and cross-validation
+  with the binomial family. Post-processing for the beta-binomial family is
+  not implemented yet.
 }
 \examples{
 counts <- rbind(c(2, 3, 0), c(0, 1, NA))

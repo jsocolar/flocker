@@ -31,6 +31,10 @@ fitted_nmix <- function(nmix_fit, components = c("abund", "det"),
   if (!is_nmix_fit(nmix_fit)) {
     stop("nmix_fit must be a fitted model returned by nmix().")
   }
+  if (identical(attr(nmix_fit, "flocker_nmix_family"),
+                "poisson_betabinomial")) {
+    stop("Post-processing for family = 'poisson_betabinomial' is not implemented yet.")
+  }
   components <- match.arg(components, c("abund", "det"), several.ok = TRUE)
   draw_ids <- validate_fitted_params(
     nmix_fit, new_data, response, summarise, CI, draw_ids

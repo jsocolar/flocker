@@ -1,5 +1,9 @@
 # flocker 2.0 (development)
 
+* Added adaptively truncated Poisson beta-binomial N-mixture fitting via
+  `nmix(..., family = "poisson_betabinomial")`, with a log-precision formula.
+  Post-processing for this family is not implemented yet.
+
 * Added `simulate_nmix_data()` and an explicitly cached N-mixture SBC article
   source (`sbc_nmix`) with visit-varying detection and ragged visit histories.
 
