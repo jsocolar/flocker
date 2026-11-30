@@ -11,7 +11,8 @@ test_that("N-mixture formulas and auxiliary data reach the likelihood", {
   expect_equal(as.vector(sd$Y), d$data$ff_y)
   expect_equal(unname(sd$X[, "w"]), d$data$w)
   expect_equal(unname(sd$X_abund[, "x"]), d$data$x)
-  for (name in names(d$auxiliary)) {
+  # The count totals are only declared for the beta-binomial family.
+  for (name in setdiff(names(d$auxiliary), "ff_sum_count")) {
     expect_equal(as.vector(sd[[name]]), d$auxiliary[[name]])
   }
   priors <- c(brms::set_prior("normal(0, 1)", class = "Intercept"),
@@ -57,7 +58,8 @@ test_that("N-mixture fitting rejects incompatible data and formulas", {
   expect_error(nmix(~ ar(time = x), ~ 1, d), "Autoregressive")
   expect_error(nmix(~ 1, ~ arma(time = x), d), "Autoregressive")
   expect_error(nmix(~ 1, ~ 1, d, autocor = ~ ar(time = x)), "Autoregressive")
-  expect_error(nmix(~ 1, ~ 1, d, family = poisson()), "internally")
+  expect_error(nmix(~ 1, ~ 1, d, family = poisson()),
+               "supports the families 'poisson_binomial' and 'poisson_betabinomial'")
   expect_error(nmix(~ 1, ~ 1, d, prior = "normal(0, 1)"), "brmsprior")
   expect_error(suppressWarnings(nmix_standata(~ 1, ~ log(x), d)),
                "packed visits|infinite|NA|finite")

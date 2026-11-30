@@ -17,22 +17,29 @@ test_that("N-mixture formatting retains visits and round-trips counts and covari
   expect_equal(unname(get_positions(fd, unit_level = TRUE)), c(1L, 4L, 6L))
   expect_identical(make_nmix_data(as.data.frame(obs), unit, list(w = as.data.frame(w)),
                                 quiet = TRUE), fd)
+  expect_identical(fd$data$ff_global_max_count, rep.int(5L, nrow(fd$data)))
   # The same formatter branch produces the same row order and real covariates.
   occupancy <- make_flocker_data(1L * (obs > 0), unit, list(w = w), quiet = TRUE)
-  expect_identical(fd$data[names(fd$data) != "ff_y"],
-                   occupancy$data[names(occupancy$data) != "ff_y"])
+  shared_data <- intersect(setdiff(names(fd$data), "ff_y"),
+                           setdiff(names(occupancy$data), "ff_y"))
+  expect_identical(fd$data[shared_data], occupancy$data[shared_data])
   expect_identical(get_positions(fd), get_positions(occupancy))
   expect_identical(fd$auxiliary,
     nmix_binomial_auxiliary_data(list(c(2L, 3L, 0L), c(0L, 1L), 5L)))
   expect_identical(fd$auxiliary$ff_unit_offsets, c(1L, 4L, 6L, 7L))
   expect_identical(fd$auxiliary$ff_coef_offsets, c(1L, 4L, 5L, 6L))
+  expect_identical(fd$auxiliary$ff_sum_count, c(5L, 1L, 5L))
   expect_false(any(grepl("coef", names(fd$data))))
 
   # Formatter output connects directly to the existing Stan-data declarations.
   sd <- brms::make_standata(brms::bf(ff_y ~ 1, abund ~ 1), data = fd$data,
     family = nmix_poisson_binomial(),
     stanvars = nmix_poisson_binomial_stanvars(fd$auxiliary))
-  for (name in names(fd$auxiliary)) expect_equal(as.vector(sd[[name]]), fd$auxiliary[[name]])
+  # Count totals are consumed by the beta-binomial family, not the binomial
+  # family used for this standata check.
+  for (name in setdiff(names(fd$auxiliary), "ff_sum_count")) {
+    expect_equal(as.vector(sd[[name]]), fd$auxiliary[[name]])
+  }
   expect_equal(as.vector(sd$Y), fd$data$ff_y)
 })
 

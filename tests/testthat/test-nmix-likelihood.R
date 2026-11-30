@@ -50,7 +50,11 @@ test_that("auxiliary data reach a fixed Stan likelihood independently of visit r
   expect_true(rstan::stanc(model_code = a$code)$status)
   expect_identical(a$auxiliary$ff_unit_offsets, c(1L, 3L, 4L, 7L))
   expect_identical(a$auxiliary$ff_coef_offsets, c(1L, 4L, 5L, 7L))
-  for (name in names(a$auxiliary)) expect_equal(as.vector(a$data[[name]]), a$auxiliary[[name]])
+  # The binomial family does not declare ff_sum_count; it is passed only to
+  # the beta-binomial family.
+  for (name in setdiff(names(a$auxiliary), "ff_sum_count")) {
+    expect_equal(as.vector(a$data[[name]]), a$auxiliary[[name]])
+  }
   expect_equal(a$auxiliary$ff_coef_power, c(0, 1, 2, 0, 0, 1))
   expect_identical(dim(b$data$ff_coef_power), 1L)
   expect_equal(as.vector(b$data$ff_coef_power), 0)
