@@ -2,16 +2,16 @@
 % Please edit documentation in R/simulate_nmix_data.R
 \name{simulate_nmix_data}
 \alias{simulate_nmix_data}
-\title{Simulate single-season Poisson-binomial N-mixture data}
+\title{Simulate single-season Poisson N-mixture data}
 \usage{
 simulate_nmix_data(
   n_pt = 200,
   n_rep = 3,
-  params = c(abund_intercept = log(5), abund_slope_unit = 0.3, det_intercept = 0,
-    det_slope_unit = 0.3, det_slope_visit = 0.3),
+  params = NULL,
   covariates = NULL,
   ragged_rep = FALSE,
-  seed = 1
+  seed = 1,
+  family = c("poisson_binomial", "poisson_betabinomial")
 )
 }
 \arguments{
@@ -21,8 +21,15 @@ simulate_nmix_data(
 
 \item{params}{Named numeric vector with coefficients \code{abund_intercept},
 \code{abund_slope_unit}, \code{det_intercept}, \code{det_slope_unit}, and
-\code{det_slope_visit}. Abundance uses a log link and detection a logit link.
-Defaults are fixed coefficients, not draws from the fitting priors.}
+\code{det_slope_visit}. For \code{family = "poisson_betabinomial"}, also
+supply \code{kappa_intercept}, \code{kappa_slope_unit}, and
+\code{kappa_slope_visit}. Abundance uses a log link; detection mean uses a
+logit link; and beta-binomial concentration uses a log link. Defaults are
+fixed coefficients, not draws from the fitting priors. If omitted, the
+abundance intercept defaults to \code{log(5)}, abundance slope to 0.3,
+detection intercept to 0, and detection slopes to 0.3. Beta-binomial
+concentration defaults to \code{log(10)} for the intercept and 0 for
+both slopes.}
 
 \item{covariates}{Optional list containing \code{uc1}, a numeric vector of
 length \code{n_pt}, and/or \code{ec1}, a numeric matrix with \code{n_pt} rows
@@ -33,17 +40,27 @@ and \code{n_rep} columns. Omitted covariates are independent standard normals.}
 
 \item{seed}{Random seed; NULL uses and updates the current RNG state. A supplied
 seed leaves the caller's RNG state unchanged.}
+
+\item{family}{Either \code{"poisson_binomial"} (the default) or
+\code{"poisson_betabinomial"}. For the latter, each visit's detection
+probability is independently drawn from a beta distribution with mean given
+by the detection formula and concentration \code{kappa}.}
 }
 \value{
 A list with \code{obs}, \code{unit_covs}, and \code{event_covs} ready
   for \code{make_nmix_data()}, plus realized \code{abundance}, expected
   abundance \code{lambda}, visit detection probabilities \code{detection},
-  coefficients \code{params}, and complete generated \code{covariates}.
+  detection means \code{detection_mean}, beta-binomial concentrations
+  \code{kappa} (NULL for binomial simulation), coefficients \code{params},
+  and complete generated \code{covariates}. For beta-binomial simulation,
+  \code{detection} contains the realized visit-specific beta draws;
+  \code{detection_mean} contains their formula-based means.
 }
 \description{
-Simulate independent closure units with Poisson abundance and binomial visit
-counts. One unit covariate affects abundance and detection; one visit
-covariate affects detection. Group effects are not included.
+Simulate independent closure units with Poisson abundance and either binomial
+or beta-binomial visit counts. One unit covariate affects abundance and
+detection; one visit covariate affects detection and, for beta-binomial
+simulation, concentration. Group effects are not included.
 }
 \examples{
 sim <- simulate_nmix_data(n_pt = 20, ragged_rep = TRUE)
