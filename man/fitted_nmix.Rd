@@ -21,7 +21,7 @@ fitted_nmix(
 \item{nmix_fit}{A fitted model returned by \code{nmix()}.}
 
 \item{components}{Components to return: \code{"abund"} and/or
-\code{"det"}; beta-binomial fits also support \code{"phi"}.}
+\code{"det"}; beta-binomial fits also support \code{"kappa"}.}
 
 \item{new_data}{Optional formatted data from \code{make_nmix_data()}.
 Both model data and data made with \code{newdata_checks = TRUE} are accepted.
@@ -47,7 +47,7 @@ to \code{brms::prepare_predictions()}.}
 }
 \value{
 A named list. \code{abund} is a unit-by-draw matrix; \code{det}
-  and, for beta-binomial fits, \code{phi} are unit-by-visit-by-draw arrays,
+  and, for beta-binomial fits, \code{kappa} are unit-by-visit-by-draw arrays,
   with NA at unsampled visits. With
   \code{summarise = TRUE}, the final dimension instead contains \code{mean} and
   the requested quantiles. Original unit and visit names are preserved, and

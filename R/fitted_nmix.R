@@ -4,7 +4,7 @@
 #' parameters from a fitted Poisson N-mixture model.
 #' @param nmix_fit A fitted model returned by \code{nmix()}.
 #' @param components Components to return: \code{"abund"} and/or
-#'   \code{"det"}; beta-binomial fits also support \code{"phi"}.
+#'   \code{"det"}; beta-binomial fits also support \code{"kappa"}.
 #' @param new_data Optional formatted data from \code{make_nmix_data()}.
 #'   Both model data and data made with \code{newdata_checks = TRUE} are accepted.
 #'   If NULL, use the fitted data.
@@ -20,7 +20,7 @@
 #' @param sample_new_levels How to sample effects for new group levels; passed
 #'   to \code{brms::prepare_predictions()}.
 #' @return A named list. \code{abund} is a unit-by-draw matrix; \code{det}
-#'   and, for beta-binomial fits, \code{phi} are unit-by-visit-by-draw arrays,
+#'   and, for beta-binomial fits, \code{kappa} are unit-by-visit-by-draw arrays,
 #'   with NA at unsampled visits. With
 #'   \code{summarise = TRUE}, the final dimension instead contains \code{mean} and
 #'   the requested quantiles. Original unit and visit names are preserved, and
@@ -37,7 +37,7 @@ fitted_nmix <- function(nmix_fit, components = c("abund", "det"),
   }
   beta_binomial <- identical(attr(nmix_fit, "flocker_nmix_family"),
                              "poisson_betabinomial")
-  available_components <- c("abund", "det", if (beta_binomial) "phi")
+  available_components <- c("abund", "det", if (beta_binomial) "kappa")
   if (missing(components) && beta_binomial) components <- available_components
   components <- match.arg(components, available_components, several.ok = TRUE)
   draw_ids <- validate_fitted_params(
@@ -57,7 +57,7 @@ fitted_nmix <- function(nmix_fit, components = c("abund", "det"),
     sample_new_levels = sample_new_levels, check_response = FALSE
   )
   out <- lapply(components, function(component) {
-    dpar <- switch(component, abund = "abund", det = "mu", phi = "phi")
+    dpar <- switch(component, abund = "abund", det = "mu", kappa = "kappa")
     lp <- t(brms::posterior_epred(prep, dpar = dpar, nlpar = NULL,
                                   sort = FALSE, scale = "linear", summary = FALSE))
     format_nmix_fitted(lp, component, metadata, response, summarise, CI, draw_ids)
@@ -70,7 +70,7 @@ format_nmix_fitted <- function(lp, component, metadata, response, summarise, CI,
                                 draw_ids) {
   if (response) {
     lp <- switch(component, abund = exp(lp), det = stats::plogis(lp),
-                 phi = exp(lp))
+                 kappa = exp(lp))
   }
   values <- if (summarise) as.matrix(summarise_fun(lp, CI)) else lp
   unit_names <- metadata$original_dimnames[[1L]]

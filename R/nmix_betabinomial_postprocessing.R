@@ -1,10 +1,10 @@
-nmix_betabinomial_shapes <- function(det_lp, log_precision) {
-  if (!is.numeric(det_lp) || !is.numeric(log_precision) ||
-      length(det_lp) != length(log_precision) || !length(det_lp)) {
+nmix_betabinomial_shapes <- function(det_lp, log_kappa) {
+  if (!is.numeric(det_lp) || !is.numeric(log_kappa) ||
+      length(det_lp) != length(log_kappa) || !length(det_lp)) {
     stop("Detection and log precision predictors must have the same positive length.")
   }
-  alpha <- exp(log_inv_logit(det_lp) + log_precision)
-  beta <- exp(log1m_inv_logit(det_lp) + log_precision)
+  alpha <- exp(log_inv_logit(det_lp) + log_kappa)
+  beta <- exp(log1m_inv_logit(det_lp) + log_kappa)
   if (any(!is.finite(alpha) | alpha <= 0) ||
       any(!is.finite(beta) | beta <= 0)) {
     stop("Invalid beta-binomial shapes in post-processing.")
@@ -17,7 +17,7 @@ nmix_betabinomial_shapes <- function(det_lp, log_precision) {
 # also require the bound on the omitted first moment to be small relative to
 # the accumulated first moment.
 nmix_poisson_betabinomial_series <- function(
-    y, log_abundance, det_lp, log_precision,
+    y, log_abundance, det_lp, log_kappa,
     max_terms, nunit = 1L, log_tolerance = log(1e-6),
     control_moment = FALSE) {
   if (!is.numeric(y) || !length(y) || anyNA(y) || any(!is.finite(y)) ||
@@ -28,7 +28,7 @@ nmix_poisson_betabinomial_series <- function(
       is.na(log_abundance) || log_abundance == Inf) {
     stop("log_abundance must be a finite number or -Inf.")
   }
-  if (length(det_lp) != length(y) || length(log_precision) != length(y)) {
+  if (length(det_lp) != length(y) || length(log_kappa) != length(y)) {
     stop("Detection and precision predictors must match the observed visits.")
   }
   if (length(max_terms) != 1L || is.na(max_terms) || !is.finite(max_terms) ||
@@ -43,7 +43,7 @@ nmix_poisson_betabinomial_series <- function(
     stop("log_tolerance must be finite.")
   }
 
-  shapes <- nmix_betabinomial_shapes(det_lp, log_precision)
+  shapes <- nmix_betabinomial_shapes(det_lp, log_kappa)
   alpha <- shapes$alpha
   beta <- shapes$beta
   m <- max(y)
@@ -129,10 +129,10 @@ nmix_poisson_betabinomial_series <- function(
 }
 
 nmix_poisson_betabinomial_abundance <- function(
-    y, log_abundance, det_lp, log_precision, max_terms, nunit = 1L,
+    y, log_abundance, det_lp, log_kappa, max_terms, nunit = 1L,
     sample = FALSE) {
-  if (length(dim(det_lp)) != 2L || length(dim(log_precision)) != 2L ||
-      !identical(dim(det_lp), dim(log_precision)) ||
+  if (length(dim(det_lp)) != 2L || length(dim(log_kappa)) != 2L ||
+      !identical(dim(det_lp), dim(log_kappa)) ||
       nrow(det_lp) != length(y) || ncol(det_lp) != length(log_abundance)) {
     stop("Detection and precision predictors must be visit-by-draw matrices.")
   }
@@ -143,7 +143,7 @@ nmix_poisson_betabinomial_abundance <- function(
   }
   vapply(seq_along(log_abundance), function(d) {
     series <- nmix_poisson_betabinomial_series(
-      y, log_abundance[d], det_lp[, d], log_precision[, d], max_terms,
+      y, log_abundance[d], det_lp[, d], log_kappa[, d], max_terms,
       nunit = nunit, log_tolerance = log(1e-6),
       control_moment = !sample
     )
@@ -157,15 +157,15 @@ nmix_poisson_betabinomial_abundance <- function(
 }
 
 nmix_poisson_betabinomial_log_lik <- function(
-    y, log_abundance, det_lp, log_precision, max_terms, nunit = 1L) {
-  if (length(dim(det_lp)) != 2L || length(dim(log_precision)) != 2L ||
-      !identical(dim(det_lp), dim(log_precision)) ||
+    y, log_abundance, det_lp, log_kappa, max_terms, nunit = 1L) {
+  if (length(dim(det_lp)) != 2L || length(dim(log_kappa)) != 2L ||
+      !identical(dim(det_lp), dim(log_kappa)) ||
       nrow(det_lp) != length(y) || ncol(det_lp) != length(log_abundance)) {
     stop("Detection and precision predictors must be visit-by-draw matrices.")
   }
   vapply(seq_along(log_abundance), function(d) {
     nmix_poisson_betabinomial_series(
-      y, log_abundance[d], det_lp[, d], log_precision[, d], max_terms,
+      y, log_abundance[d], det_lp[, d], log_kappa[, d], max_terms,
       nunit = nunit, log_tolerance = log(1e-6), control_moment = FALSE
     )$log_sum
   }, numeric(1))

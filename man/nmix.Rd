@@ -16,7 +16,7 @@ nmix(
   threads = NULL,
   ...,
   family = c("poisson_binomial", "poisson_betabinomial"),
-  f_precision = ~1,
+  f_kappa = ~1,
   max_terms = NULL
 )
 
@@ -29,7 +29,7 @@ nmix_stancode(
   threads = NULL,
   ...,
   family = c("poisson_binomial", "poisson_betabinomial"),
-  f_precision = ~1,
+  f_kappa = ~1,
   max_terms = NULL
 )
 
@@ -42,7 +42,7 @@ nmix_standata(
   threads = NULL,
   ...,
   family = c("poisson_binomial", "poisson_betabinomial"),
-  f_precision = ~1,
+  f_kappa = ~1,
   max_terms = NULL
 )
 
@@ -55,7 +55,7 @@ get_nmix_prior(
   threads = NULL,
   ...,
   family = c("poisson_binomial", "poisson_betabinomial"),
-  f_precision = ~1,
+  f_kappa = ~1,
   max_terms = NULL
 )
 }
@@ -73,7 +73,7 @@ not currently supported.}
 
 \item{prior}{A \code{brmsprior} object. Detection uses the main brms
 parameter (omit \code{dpar}); abundance uses \code{dpar = "abund"};
-beta-binomial precision uses \code{dpar = "phi"}.}
+beta-binomial precision uses \code{dpar = "kappa"}.}
 
 \item{threads}{Must be NULL; threading is not currently supported.}
 
@@ -84,11 +84,11 @@ corresponding brms function for code, data, or prior inspection.}
 default) or \code{"poisson_betabinomial"}. The latter uses independent
 beta-binomial detection at each visit.}
 
-\item{f_precision}{A one-sided formula for log beta-binomial precision.
+\item{f_kappa}{A one-sided formula for log beta-binomial precision.
 It is used only with \code{family = "poisson_betabinomial"} and defaults
 to an intercept-only model. Precision is parameterized as
-\code{phi = exp(eta)} with detection shapes \code{alpha = p * phi} and
-\code{beta = (1 - p) * phi}, where \code{p = plogis(f_det)}.}
+\code{kappa = exp(eta)} with detection shapes \code{alpha = p * kappa} and
+\code{beta = (1 - p) * kappa}, where \code{p = plogis(f_det)}.}
 
 \item{max_terms}{Maximum number of abundance values summed per unit for the
 beta-binomial family. If the requested error bound is not met before this
@@ -114,7 +114,7 @@ Autoregressive terms are not supported.
   them with \code{get_nmix_prior()}.
 
   The custom families use identity links internally: predictors represent
-  logit detection, log precision, and log abundance. Native brms
+  logit detection, log kappa, and log abundance. Native brms
   linear-predictor output therefore remains on those scales. Use
   \code{fitted_nmix()} for
   fitted parameters, \code{get_N()} for latent abundance, and

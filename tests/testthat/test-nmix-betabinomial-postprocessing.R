@@ -1,7 +1,7 @@
-nmix_betabinomial_reference <- function(y, lambda, det_lp, log_precision,
+nmix_betabinomial_reference <- function(y, lambda, det_lp, log_kappa,
                                        upper = 1000L) {
   n <- seq.int(max(y), upper)
-  shapes <- nmix_betabinomial_shapes(det_lp, log_precision)
+  shapes <- nmix_betabinomial_shapes(det_lp, log_kappa)
   terms <- stats::dpois(n, lambda, log = TRUE)
   for (j in seq_along(y)) {
     terms <- terms + lchoose(n, y[j]) +
@@ -14,18 +14,21 @@ nmix_betabinomial_reference <- function(y, lambda, det_lp, log_precision,
        mean = sum(n * probability))
 }
 
-test_that("beta-binomial N-mixture standata and Stan source use precision and cap", {
+test_that("beta-binomial N-mixture standata and Stan source use kappa and cap", {
   data <- make_nmix_data(rbind(c(2, 1), c(0, 3)), quiet = TRUE)
   code <- nmix_stancode(~ 1, ~ 1, data,
-    family = "poisson_betabinomial", f_precision = ~1)
+    family = "poisson_betabinomial", f_kappa = ~1)
   expect_match(code,
-    "nmix_poisson_betabinomial_lpmf(Y | mu, phi, abund, ff_unit_offsets, ff_max_count, ff_sum_count, ff_log_factorial, ff_max_terms)",
+    "nmix_poisson_betabinomial_lpmf(Y | mu, kappa, abund, ff_unit_offsets, ff_max_count, ff_sum_count, ff_log_factorial, ff_max_terms)",
     fixed = TRUE)
   expect_true(rstan::stanc(model_code = code)$status)
   stan_data <- nmix_standata(~ 1, ~ 1, data,
-    family = "poisson_betabinomial", f_precision = ~1)
+    family = "poisson_betabinomial", f_kappa = ~1)
   expect_equal(as.vector(stan_data$ff_sum_count), data$auxiliary$ff_sum_count)
   expect_identical(stan_data$ff_max_terms, 300L)
+  prior <- get_nmix_prior(~ 1, ~ 1, data,
+    family = "poisson_betabinomial", f_kappa = ~1)
+  expect_true(any(prior$dpar == "kappa" & prior$class == "Intercept"))
 })
 
 test_that("beta-binomial likelihood reconstruction agrees with finite sums", {
@@ -34,15 +37,15 @@ test_that("beta-binomial likelihood reconstruction agrees with finite sums", {
   det_lp <- matrix(qlogis(c(.25, .7, .45)), nrow = 3L, ncol = 3L)
   det_lp[, 2] <- qlogis(c(.35, .6, .8))
   det_lp[, 3] <- qlogis(c(.6, .2, .4))
-  log_precision <- matrix(log(c(2, 5, 10)), nrow = 3L, ncol = 3L)
-  log_precision[, 2] <- log(c(5, 10, 2))
-  log_precision[, 3] <- log(c(20, 3, 50))
+  log_kappa <- matrix(log(c(2, 5, 10)), nrow = 3L, ncol = 3L)
+  log_kappa[, 2] <- log(c(5, 10, 2))
+  log_kappa[, 3] <- log(c(20, 3, 50))
   actual <- nmix_poisson_betabinomial_log_lik(
-    y, log(lambda), det_lp, log_precision, max_terms = 3000L, nunit = 4L
+    y, log(lambda), det_lp, log_kappa, max_terms = 3000L, nunit = 4L
   )
   expected <- vapply(seq_along(lambda), function(d) {
     nmix_betabinomial_reference(y, lambda[d], det_lp[, d],
-                                log_precision[, d])$log_sum
+                                log_kappa[, d])$log_sum
   }, numeric(1))
   expect_equal(actual, expected, tolerance = 2e-6)
 })
@@ -50,16 +53,16 @@ test_that("beta-binomial likelihood reconstruction agrees with finite sums", {
 test_that("beta-binomial conditional abundance means and draws use the tail bound", {
   y <- c(2, 1)
   det_values <- qlogis(c(.3, .65))
-  precision_values <- log(c(3, 7))
+  kappa_values <- log(c(3, 7))
   log_lambda <- c(log(5), log(8))
   det_lp <- matrix(rep(det_values, 2L), nrow = 2L)
-  log_precision <- matrix(rep(precision_values, 2L), nrow = 2L)
+  log_kappa <- matrix(rep(kappa_values, 2L), nrow = 2L)
   expected <- vapply(seq_along(log_lambda), function(d) {
     nmix_betabinomial_reference(y, exp(log_lambda[d]), det_values,
-                                precision_values)$mean
+                                kappa_values)$mean
   }, numeric(1))
   actual <- nmix_poisson_betabinomial_abundance(
-    y, log_lambda, det_lp, log_precision, max_terms = 3000L, nunit = 2L
+    y, log_lambda, det_lp, log_kappa, max_terms = 3000L, nunit = 2L
   )
   expect_equal(actual, expected, tolerance = 2e-5)
   expect_true(all(actual >= max(y)))
@@ -69,15 +72,15 @@ test_that("beta-binomial conditional abundance means and draws use the tail boun
   sampled <- nmix_poisson_betabinomial_abundance(
     y, rep(log(8), n_draw),
     matrix(rep(det_values, n_draw), nrow = 2L),
-    matrix(rep(precision_values, n_draw), nrow = 2L),
+    matrix(rep(kappa_values, n_draw), nrow = 2L),
     max_terms = 3000L, nunit = 1L, sample = TRUE
   )
   reference <- nmix_betabinomial_reference(y, 8, det_values,
-                                            precision_values)
+                                            kappa_values)
   expect_true(all(sampled >= max(y) & sampled == floor(sampled)))
   expect_equal(mean(sampled), reference$mean, tolerance = .12)
   expect_error(nmix_poisson_betabinomial_abundance(
-    y, log(8), det_lp[, 1, drop = FALSE], log_precision[, 1, drop = FALSE],
+    y, log(8), det_lp[, 1, drop = FALSE], log_kappa[, 1, drop = FALSE],
     max_terms = 1L), "exceeded max_terms")
 })
 
@@ -91,19 +94,19 @@ test_that("beta-binomial get_N and log_lik_nmix use packed visit histories", {
   abund <- matrix(log(c(5, 8, 5, 8)), nrow = 2L,
                   dimnames = list(c("oak", "ash"), c("draw_4", "draw_2")))
   det <- array(qlogis(c(.3, .6, .65, .4)), c(2, 2, 2))
-  phi <- array(log(c(3, 5, 7, 4)), c(2, 2, 2))
+  kappa <- array(log(c(3, 5, 7, 4)), c(2, 2, 2))
   det[2, 2, ] <- NA
-  phi[2, 2, ] <- NA
-  lps <- list(abund = abund, det = det, phi = phi)
+  kappa[2, 2, ] <- NA
+  lps <- list(abund = abund, det = det, kappa = kappa)
 
   actual_n <- nmix_abundance_from_predictors(
     fit, lps, history_condition = TRUE, sample = FALSE, new_data = data
   )
   expected_n <- rbind(
     vapply(1:2, function(d) nmix_betabinomial_reference(
-      c(2, 1), exp(abund[1, d]), det[1, , d], phi[1, , d])$mean, numeric(1)),
+      c(2, 1), exp(abund[1, d]), det[1, , d], kappa[1, , d])$mean, numeric(1)),
     vapply(1:2, function(d) nmix_betabinomial_reference(
-      0, exp(abund[2, d]), det[2, 1, d], phi[2, 1, d])$mean, numeric(1))
+      0, exp(abund[2, d]), det[2, 1, d], kappa[2, 1, d])$mean, numeric(1))
   )
   expect_equal(unname(actual_n), expected_n, tolerance = 2e-5)
   expect_identical(rownames(actual_n), c("oak", "ash"))
@@ -112,9 +115,9 @@ test_that("beta-binomial get_N and log_lik_nmix use packed visit histories", {
   actual_ll <- log_lik_nmix(fit, new_data = data)
   expected_ll <- rbind(
     vapply(1:2, function(d) nmix_betabinomial_reference(
-      c(2, 1), exp(abund[1, d]), det[1, , d], phi[1, , d])$log_sum, numeric(1)),
+      c(2, 1), exp(abund[1, d]), det[1, , d], kappa[1, , d])$log_sum, numeric(1)),
     vapply(1:2, function(d) nmix_betabinomial_reference(
-      0, exp(abund[2, d]), det[2, 1, d], phi[2, 1, d])$log_sum, numeric(1))
+      0, exp(abund[2, d]), det[2, 1, d], kappa[2, 1, d])$log_sum, numeric(1))
   )
   expect_identical(dim(actual_ll), c(2L, 2L))
   expect_equal(unname(actual_ll), t(expected_ll), tolerance = 2e-6)
@@ -124,20 +127,20 @@ test_that("beta-binomial get_N and log_lik_nmix use packed visit histories", {
 test_that("beta-binomial replicated counts draw visit detection probabilities", {
   n_draw <- 20000L
   mu <- .4
-  precision <- 4
+  kappa <- 4
   fit <- structure(list(), class = c("brmsfit", "nmix_fit"),
                    flocker_nmix_family = "poisson_betabinomial")
   lps <- list(abund = matrix(log(20), 1L, n_draw),
               det = array(qlogis(mu), c(1, 1, n_draw)),
-              phi = array(log(precision), c(1, 1, n_draw)))
+              kappa = array(log(kappa), c(1, 1, n_draw)))
   local_mocked_bindings(
     fitted_nmix = function(...) lps,
     nmix_abundance_from_predictors = function(...) matrix(20, 1L, n_draw)
   )
   set.seed(973)
   predicted <- predict_nmix(fit, history_condition = FALSE)
-  expected_variance <- 20 * mu * (1 - mu) * (20 + precision) /
-    (1 + precision)
+  expected_variance <- 20 * mu * (1 - mu) * (20 + kappa) /
+    (1 + kappa)
   expect_true(all(predicted >= 0 & predicted <= 20 &
                   predicted == floor(predicted)))
   expect_lt(abs(mean(predicted) - 20 * mu), .15)

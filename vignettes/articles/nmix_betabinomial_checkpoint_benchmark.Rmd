@@ -27,7 +27,7 @@ or partial batch. Likelihood values and gradients are compared with a
 vectorized `K=1000` sum, used as a numerical reference for this grid.
 
 The grid uses 2, 5, or 10 visits; equal counts from 0 to 100 by 20; detection
-mean 0.5; abundance mean `max(1, 2 * count)`; and beta-binomial precision 2,
+mean 0.5; abundance mean `max(1, 2 * count)`; and beta-binomial kappa 2,
 10, or 50. Twenty identical units are evaluated per gradient call, so the
 adaptive methods allocate the total `1e-6` value tolerance across 20 units.
 These are likelihood-kernel timings, not whole-model sampling results.
@@ -133,7 +133,7 @@ int nmix_bb_next_jump(real log_last, real log_sum, int endpoint,
   return endpoint + jump;
 }
 tuple(real, int) nmix_bb_recursive_every_term(array[] int y, vector mu,
-    vector lp_phi, real lp_lambda, int sum_y, real log_factorial,
+    vector lp_kappa, real lp_lambda, int sum_y, real log_factorial,
     int nunit, int max_terms) {
   int T = num_elements(y);
   int m = max(y);
@@ -148,8 +148,8 @@ tuple(real, int) nmix_bb_recursive_every_term(array[] int y, vector mu,
   real log_sum = negative_infinity();
   real log_last = negative_infinity();
   for (t in 1:T) {
-    alpha[t] = exp(log_inv_logit(mu[t]) + lp_phi[t]);
-    beta[t] = exp(log1m_inv_logit(mu[t]) + lp_phi[t]);
+    alpha[t] = exp(log_inv_logit(mu[t]) + lp_kappa[t]);
+    beta[t] = exp(log1m_inv_logit(mu[t]) + lp_kappa[t]);
   }
   while (1) {
     while (endpoint < planned_end) {
@@ -174,7 +174,7 @@ tuple(real, int) nmix_bb_recursive_every_term(array[] int y, vector mu,
   }
 }
 tuple(real, int) nmix_bb_vectorized_batch10(array[] int y, vector mu,
-    vector lp_phi, real lp_lambda, int sum_y, real log_factorial,
+    vector lp_kappa, real lp_lambda, int sum_y, real log_factorial,
     int nunit, int max_terms) {
   int T = num_elements(y);
   int m = max(y);
@@ -189,8 +189,8 @@ tuple(real, int) nmix_bb_vectorized_batch10(array[] int y, vector mu,
   real log_sum = negative_infinity();
   real log_last = negative_infinity();
   for (t in 1:T) {
-    alpha[t] = exp(log_inv_logit(mu[t]) + lp_phi[t]);
-    beta[t] = exp(log1m_inv_logit(mu[t]) + lp_phi[t]);
+    alpha[t] = exp(log_inv_logit(mu[t]) + lp_kappa[t]);
+    beta[t] = exp(log1m_inv_logit(mu[t]) + lp_kappa[t]);
   }
   while (1) {
     while (endpoint < planned_end) {
@@ -214,15 +214,15 @@ tuple(real, int) nmix_bb_vectorized_batch10(array[] int y, vector mu,
       lp_lambda, y, log_tolerance, max_endpoint);
   }
 }
-real nmix_bb_fixed_lpmf(array[] int y, vector mu, vector lp_phi,
+real nmix_bb_fixed_lpmf(array[] int y, vector mu, vector lp_kappa,
     real lp_lambda, int K, real log_factorial) {
   int m = max(y);
   int T = num_elements(y);
   vector[T] alpha;
   vector[T] beta;
   for (t in 1:T) {
-    alpha[t] = exp(log_inv_logit(mu[t]) + lp_phi[t]);
-    beta[t] = exp(log1m_inv_logit(mu[t]) + lp_phi[t]);
+    alpha[t] = exp(log_inv_logit(mu[t]) + lp_kappa[t]);
+    beta[t] = exp(log1m_inv_logit(mu[t]) + lp_kappa[t]);
   }
   return log_sum_exp(nmix_betabinomial_log_terms_block(m, K - m + 1,
     y, alpha, beta, lp_lambda, exp(lp_lambda), log_factorial));
@@ -233,29 +233,29 @@ data {
   int T; array[T] int y; int M; int sum_y; real log_factorial;
   int max_terms; int batch; int method;
 }
-parameters { real lp_lambda; vector[T] mu; vector[T] lp_phi; }
+parameters { real lp_lambda; vector[T] mu; vector[T] lp_kappa; }
 model {
   for (i in 1:batch) {
     if (method == 1) {
-      tuple(real, int) z = nmix_bb_recursive_every_term(y, mu, lp_phi,
+      tuple(real, int) z = nmix_bb_recursive_every_term(y, mu, lp_kappa,
         lp_lambda, sum_y, log_factorial, batch, max_terms);
       target += z.1;
     } else if (method == 2) {
-      tuple(real, int) z = nmix_bb_vectorized_batch10(y, mu, lp_phi,
+      tuple(real, int) z = nmix_bb_vectorized_batch10(y, mu, lp_kappa,
         lp_lambda, sum_y, log_factorial, batch, max_terms);
       target += z.1;
-    } else target += nmix_bb_fixed_lpmf(y | mu, lp_phi, lp_lambda,
+    } else target += nmix_bb_fixed_lpmf(y | mu, lp_kappa, lp_lambda,
       1000, log_factorial);
   }
 }
 generated quantities {
   int terms_used;
   if (method == 1) {
-    tuple(real, int) z = nmix_bb_recursive_every_term(y, mu, lp_phi,
+    tuple(real, int) z = nmix_bb_recursive_every_term(y, mu, lp_kappa,
       lp_lambda, sum_y, log_factorial, batch, max_terms);
     terms_used = z.2;
   } else if (method == 2) {
-    tuple(real, int) z = nmix_bb_vectorized_batch10(y, mu, lp_phi,
+    tuple(real, int) z = nmix_bb_vectorized_batch10(y, mu, lp_kappa,
       lp_lambda, sum_y, log_factorial, batch, max_terms);
     terms_used = z.2;
   } else terms_used = 1000 - M + 1;
@@ -274,14 +274,14 @@ number of evaluated terms, which can be normalized by `max(1, count)` or by
 ``` r
 timed <- function(f, calls) unname(system.time(for (i in seq_len(calls)) f())[['elapsed']])
 settings <- expand.grid(T = c(2L, 5L, 10L), count = seq.int(0L, 100L, 20L),
-                        precision = c(2, 10, 50))
+                        kappa = c(2, 10, 50))
 batch <- 20L
 method_names <- c('recursive_every_term', 'vectorized_batch10', 'reference_K1000')
 results <- vector('list', nrow(settings))
 for (case in seq_len(nrow(settings))) {
   T <- settings$T[case]
   count <- settings$count[case]
-  precision <- settings$precision[case]
+  kappa <- settings$kappa[case]
   y <- rep(count, T)
   lambda <- max(1, 2 * count)
   max_terms <- as.integer(100 * max(1L, count))
@@ -289,11 +289,11 @@ for (case in seq_len(nrow(settings))) {
     sum_y = as.integer(sum(y)), log_factorial = sum(lgamma(y + 1)),
     max_terms = max_terms, batch = batch)
   init <- list(list(lp_lambda = log(lambda), mu = as.array(rep(0, T)),
-                    lp_phi = as.array(rep(log(precision), T))))
+                    lp_kappa = as.array(rep(log(kappa), T))))
   fits <- lapply(seq_along(method_names), function(method) sampling(sm,
     data = c(d, list(method = as.integer(method))), algorithm = 'Fixed_param',
     chains = 1, iter = 1, warmup = 0, refresh = 0, seed = 1, init = init))
-  pars <- c(log(lambda), rep(0, T), rep(log(precision), T))
+  pars <- c(log(lambda), rep(0, T), rep(log(kappa), T))
   lp <- vapply(fits, function(fit) log_prob(fit, pars), numeric(1)) / batch
   gradient <- lapply(fits, function(fit) as.numeric(grad_log_prob(fit, pars)) / batch)
   gq <- lapply(fits[1:2], function(fit) rstan::extract(fit,
@@ -311,7 +311,7 @@ for (case in seq_len(nrow(settings))) {
     times[round, method] <- 1e6 * timed(function() grad_log_prob(fits[[method]], pars),
       calls[method]) / calls[method] / batch
   }
-  results[[case]] <- data.frame(T = T, count = count, precision = precision,
+  results[[case]] <- data.frame(T = T, count = count, kappa = kappa,
     lambda = lambda, max_terms = max_terms,
     terms_recursive = as.integer(gq[[1]]), terms_batch10 = as.integer(gq[[2]]),
     recursive_per_ymax = as.integer(gq[[1]]) / max(1L, count),
@@ -321,8 +321,8 @@ for (case in seq_len(nrow(settings))) {
     recursive_gradient_error = gradient_error[1], batch10_gradient_error = gradient_error[2])
   write.csv(do.call(rbind, results[seq_len(case)]),
             file.path(output_dir, 'progress.csv'), row.names = FALSE)
-  cat(sprintf('T=%d count=%d phi=%g terms recursive=%d batch10=%d\n',
-    T, count, precision, as.integer(gq[[1]]), as.integer(gq[[2]])))
+  cat(sprintf('T=%d count=%d kappa=%g terms recursive=%d batch10=%d\n',
+    T, count, kappa, as.integer(gq[[1]]), as.integer(gq[[2]])))
   flush.console()
   rm(fits)
   gc()
@@ -330,60 +330,60 @@ for (case in seq_len(nrow(settings))) {
 ```
 
 ```
-## T=2 count=0 phi=2 terms recursive=9 batch10=10
-## T=5 count=0 phi=2 terms recursive=7 batch10=10
-## T=10 count=0 phi=2 terms recursive=5 batch10=10
-## T=2 count=20 phi=2 terms recursive=60 batch10=60
-## T=5 count=20 phi=2 terms recursive=90 batch10=90
-## T=10 count=20 phi=2 terms recursive=137 batch10=140
-## T=2 count=40 phi=2 terms recursive=110 batch10=110
-## T=5 count=40 phi=2 terms recursive=180 batch10=180
-## T=10 count=40 phi=2 terms recursive=274 batch10=280
-## T=2 count=60 phi=2 terms recursive=164 batch10=170
-## T=5 count=60 phi=2 terms recursive=269 batch10=270
-## T=10 count=60 phi=2 terms recursive=411 batch10=420
-## T=2 count=80 phi=2 terms recursive=219 batch10=220
-## T=5 count=80 phi=2 terms recursive=359 batch10=360
-## T=10 count=80 phi=2 terms recursive=547 batch10=550
-## T=2 count=100 phi=2 terms recursive=274 batch10=280
-## T=5 count=100 phi=2 terms recursive=448 batch10=450
-## T=10 count=100 phi=2 terms recursive=684 batch10=690
-## T=2 count=0 phi=10 terms recursive=8 batch10=10
-## T=5 count=0 phi=10 terms recursive=6 batch10=10
-## T=10 count=0 phi=10 terms recursive=4 batch10=10
-## T=2 count=20 phi=10 terms recursive=58 batch10=60
-## T=5 count=20 phi=10 terms recursive=90 batch10=90
-## T=10 count=20 phi=10 terms recursive=137 batch10=140
-## T=2 count=40 phi=10 terms recursive=110 batch10=110
-## T=5 count=40 phi=10 terms recursive=180 batch10=180
-## T=10 count=40 phi=10 terms recursive=274 batch10=280
-## T=2 count=60 phi=10 terms recursive=164 batch10=170
-## T=5 count=60 phi=10 terms recursive=269 batch10=270
-## T=10 count=60 phi=10 terms recursive=411 batch10=420
-## T=2 count=80 phi=10 terms recursive=219 batch10=220
-## T=5 count=80 phi=10 terms recursive=359 batch10=360
-## T=10 count=80 phi=10 terms recursive=547 batch10=550
-## T=2 count=100 phi=10 terms recursive=274 batch10=280
-## T=5 count=100 phi=10 terms recursive=448 batch10=450
-## T=10 count=100 phi=10 terms recursive=684 batch10=690
-## T=2 count=0 phi=50 terms recursive=8 batch10=10
-## T=5 count=0 phi=50 terms recursive=5 batch10=10
-## T=10 count=0 phi=50 terms recursive=4 batch10=10
-## T=2 count=20 phi=50 terms recursive=55 batch10=60
-## T=5 count=20 phi=50 terms recursive=90 batch10=90
-## T=10 count=20 phi=50 terms recursive=137 batch10=140
-## T=2 count=40 phi=50 terms recursive=110 batch10=110
-## T=5 count=40 phi=50 terms recursive=180 batch10=180
-## T=10 count=40 phi=50 terms recursive=274 batch10=280
-## T=2 count=60 phi=50 terms recursive=164 batch10=170
-## T=5 count=60 phi=50 terms recursive=269 batch10=270
-## T=10 count=60 phi=50 terms recursive=411 batch10=420
-## T=2 count=80 phi=50 terms recursive=219 batch10=220
-## T=5 count=80 phi=50 terms recursive=359 batch10=360
-## T=10 count=80 phi=50 terms recursive=547 batch10=550
-## T=2 count=100 phi=50 terms recursive=274 batch10=280
-## T=5 count=100 phi=50 terms recursive=448 batch10=450
-## T=10 count=100 phi=50 terms recursive=684 batch10=690
+## T=2 count=0 kappa=2 terms recursive=9 batch10=10
+## T=5 count=0 kappa=2 terms recursive=7 batch10=10
+## T=10 count=0 kappa=2 terms recursive=5 batch10=10
+## T=2 count=20 kappa=2 terms recursive=60 batch10=60
+## T=5 count=20 kappa=2 terms recursive=90 batch10=90
+## T=10 count=20 kappa=2 terms recursive=137 batch10=140
+## T=2 count=40 kappa=2 terms recursive=110 batch10=110
+## T=5 count=40 kappa=2 terms recursive=180 batch10=180
+## T=10 count=40 kappa=2 terms recursive=274 batch10=280
+## T=2 count=60 kappa=2 terms recursive=164 batch10=170
+## T=5 count=60 kappa=2 terms recursive=269 batch10=270
+## T=10 count=60 kappa=2 terms recursive=411 batch10=420
+## T=2 count=80 kappa=2 terms recursive=219 batch10=220
+## T=5 count=80 kappa=2 terms recursive=359 batch10=360
+## T=10 count=80 kappa=2 terms recursive=547 batch10=550
+## T=2 count=100 kappa=2 terms recursive=274 batch10=280
+## T=5 count=100 kappa=2 terms recursive=448 batch10=450
+## T=10 count=100 kappa=2 terms recursive=684 batch10=690
+## T=2 count=0 kappa=10 terms recursive=8 batch10=10
+## T=5 count=0 kappa=10 terms recursive=6 batch10=10
+## T=10 count=0 kappa=10 terms recursive=4 batch10=10
+## T=2 count=20 kappa=10 terms recursive=58 batch10=60
+## T=5 count=20 kappa=10 terms recursive=90 batch10=90
+## T=10 count=20 kappa=10 terms recursive=137 batch10=140
+## T=2 count=40 kappa=10 terms recursive=110 batch10=110
+## T=5 count=40 kappa=10 terms recursive=180 batch10=180
+## T=10 count=40 kappa=10 terms recursive=274 batch10=280
+## T=2 count=60 kappa=10 terms recursive=164 batch10=170
+## T=5 count=60 kappa=10 terms recursive=269 batch10=270
+## T=10 count=60 kappa=10 terms recursive=411 batch10=420
+## T=2 count=80 kappa=10 terms recursive=219 batch10=220
+## T=5 count=80 kappa=10 terms recursive=359 batch10=360
+## T=10 count=80 kappa=10 terms recursive=547 batch10=550
+## T=2 count=100 kappa=10 terms recursive=274 batch10=280
+## T=5 count=100 kappa=10 terms recursive=448 batch10=450
+## T=10 count=100 kappa=10 terms recursive=684 batch10=690
+## T=2 count=0 kappa=50 terms recursive=8 batch10=10
+## T=5 count=0 kappa=50 terms recursive=5 batch10=10
+## T=10 count=0 kappa=50 terms recursive=4 batch10=10
+## T=2 count=20 kappa=50 terms recursive=55 batch10=60
+## T=5 count=20 kappa=50 terms recursive=90 batch10=90
+## T=10 count=20 kappa=50 terms recursive=137 batch10=140
+## T=2 count=40 kappa=50 terms recursive=110 batch10=110
+## T=5 count=40 kappa=50 terms recursive=180 batch10=180
+## T=10 count=40 kappa=50 terms recursive=274 batch10=280
+## T=2 count=60 kappa=50 terms recursive=164 batch10=170
+## T=5 count=60 kappa=50 terms recursive=269 batch10=270
+## T=10 count=60 kappa=50 terms recursive=411 batch10=420
+## T=2 count=80 kappa=50 terms recursive=219 batch10=220
+## T=5 count=80 kappa=50 terms recursive=359 batch10=360
+## T=10 count=80 kappa=50 terms recursive=547 batch10=550
+## T=2 count=100 kappa=50 terms recursive=274 batch10=280
+## T=5 count=100 kappa=50 terms recursive=448 batch10=450
+## T=10 count=100 kappa=50 terms recursive=684 batch10=690
 ```
 
 ``` r
@@ -400,7 +400,7 @@ reference; likelihood value error is the primary truncation diagnostic.
 
 
 ``` r
-knitr::kable(results[c('T', 'count', 'precision', 'lambda', 'max_terms',
+knitr::kable(results[c('T', 'count', 'kappa', 'lambda', 'max_terms',
   'terms_recursive', 'terms_batch10', 'recursive_per_ymax', 'batch10_per_ymax',
   'recursive_us', 'batch10_us')], digits = 3, row.names = FALSE,
   caption = 'Evaluated terms per unit and gradient time')
@@ -410,7 +410,7 @@ knitr::kable(results[c('T', 'count', 'precision', 'lambda', 'max_terms',
 
 Table: Evaluated terms per unit and gradient time
 
-|  T| count| precision| lambda| max_terms| terms_recursive| terms_batch10| recursive_per_ymax| batch10_per_ymax| recursive_us| batch10_us|
+|  T| count| kappa| lambda| max_terms| terms_recursive| terms_batch10| recursive_per_ymax| batch10_per_ymax| recursive_us| batch10_us|
 |--:|-----:|---------:|------:|---------:|---------------:|-------------:|------------------:|----------------:|------------:|----------:|
 |  2|     0|         2|      1|       100|               9|            10|              9.000|           10.000|        3.062|      3.812|
 |  5|     0|         2|      1|       100|               7|            10|              7.000|           10.000|        4.125|      6.625|
@@ -468,7 +468,7 @@ Table: Evaluated terms per unit and gradient time
 | 10|   100|        50|    200|     10000|             684|           690|              6.840|            6.900|      510.000|    820.000|
 
 ``` r
-knitr::kable(results[c('T', 'count', 'precision', 'recursive_loglik_error',
+knitr::kable(results[c('T', 'count', 'kappa', 'recursive_loglik_error',
   'batch10_loglik_error', 'recursive_gradient_error', 'batch10_gradient_error')],
   digits = 10, row.names = FALSE,
   caption = 'Absolute value and gradient differences from the K=1000 sum')
@@ -478,7 +478,7 @@ knitr::kable(results[c('T', 'count', 'precision', 'recursive_loglik_error',
 
 Table: Absolute value and gradient differences from the K=1000 sum
 
-|  T| count| precision| recursive_loglik_error| batch10_loglik_error| recursive_gradient_error| batch10_gradient_error|
+|  T| count| kappa| recursive_loglik_error| batch10_loglik_error| recursive_gradient_error| batch10_gradient_error|
 |--:|-----:|---------:|----------------------:|--------------------:|------------------------:|----------------------:|
 |  2|     0|         2|               2.28e-08|              1.9e-09|                2.001e-07|              1.830e-08|
 |  5|     0|         2|               6.30e-09|              0.0e+00|                4.430e-08|              0.000e+00|

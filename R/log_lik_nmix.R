@@ -29,10 +29,10 @@ log_lik_nmix <- function(nmix_fit, new_data = NULL, draw_ids = NULL,
     y <- object$data$ff_y[positions[visited]]
     det <- matrix(lps$det[u, visited, , drop = FALSE], nrow = length(y))
     if (beta_binomial) {
-      precision <- matrix(lps$phi[u, visited, , drop = FALSE],
+      kappa <- matrix(lps$kappa[u, visited, , drop = FALSE],
                           nrow = length(y))
       out[, u] <- nmix_poisson_betabinomial_log_lik(
-        y, lps$abund[u, ], det, precision,
+        y, lps$abund[u, ], det, kappa,
         max_terms = fit_auxiliary$ff_max_terms,
         nunit = ncol(out)
       )

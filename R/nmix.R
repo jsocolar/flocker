@@ -14,18 +14,18 @@ nmix_family_error <- function() {
 #' @param data2 Additional data passed to brms, such as covariance matrices.
 #' @param prior A \code{brmsprior} object. Detection uses the main brms
 #'   parameter (omit \code{dpar}); abundance uses \code{dpar = "abund"};
-#'   beta-binomial precision uses \code{dpar = "phi"}.
+#'   beta-binomial precision uses \code{dpar = "kappa"}.
 #' @param threads Must be NULL; threading is not currently supported.
 #' @param ... Additional arguments passed to \code{brms::brm()}, or the
 #'   corresponding brms function for code, data, or prior inspection.
 #' @param family The likelihood family: \code{"poisson_binomial"} (the
 #'   default) or \code{"poisson_betabinomial"}. The latter uses independent
 #'   beta-binomial detection at each visit.
-#' @param f_precision A one-sided formula for log beta-binomial precision.
+#' @param f_kappa A one-sided formula for log beta-binomial precision.
 #'   It is used only with \code{family = "poisson_betabinomial"} and defaults
 #'   to an intercept-only model. Precision is parameterized as
-#'   \code{phi = exp(eta)} with detection shapes \code{alpha = p * phi} and
-#'   \code{beta = (1 - p) * phi}, where \code{p = plogis(f_det)}.
+#'   \code{kappa = exp(eta)} with detection shapes \code{alpha = p * kappa} and
+#'   \code{beta = (1 - p) * kappa}, where \code{p = plogis(f_det)}.
 #' @param max_terms Maximum number of abundance values summed per unit for the
 #'   beta-binomial family. If the requested error bound is not met before this
 #'   limit, the likelihood rejects the parameter state. By default this is
@@ -40,7 +40,7 @@ nmix_family_error <- function() {
 #'   them with \code{get_nmix_prior()}.
 #'
 #'   The custom families use identity links internally: predictors represent
-#'   logit detection, log precision, and log abundance. Native brms
+#'   logit detection, log kappa, and log abundance. Native brms
 #'   linear-predictor output therefore remains on those scales. Use
 #'   \code{fitted_nmix()} for
 #'   fitted parameters, \code{get_N()} for latent abundance, and
@@ -62,13 +62,13 @@ nmix_family_error <- function() {
 nmix <- function(f_abund, f_det, data, data2 = NULL, prior = NULL,
                  threads = NULL, ..., family = c("poisson_binomial",
                                                    "poisson_betabinomial"),
-                 f_precision = ~1, max_terms = NULL) {
+                 f_kappa = ~1, max_terms = NULL) {
   if (!is.character(family)) {
     nmix_family_error()
   }
   family <- match.arg(family)
   nmix_("model", f_abund, f_det, data, data2, prior, threads,
-        family, f_precision, max_terms, ...)
+        family, f_kappa, max_terms, ...)
 }
 
 #' @rdname nmix
@@ -76,13 +76,13 @@ nmix <- function(f_abund, f_det, data, data2 = NULL, prior = NULL,
 nmix_stancode <- function(f_abund, f_det, data, data2 = NULL, prior = NULL,
                            threads = NULL, ..., family = c("poisson_binomial",
                                                              "poisson_betabinomial"),
-                           f_precision = ~1, max_terms = NULL) {
+                           f_kappa = ~1, max_terms = NULL) {
   if (!is.character(family)) {
     nmix_family_error()
   }
   family <- match.arg(family)
   nmix_("code", f_abund, f_det, data, data2, prior, threads,
-        family, f_precision, max_terms, ...)
+        family, f_kappa, max_terms, ...)
 }
 
 #' @rdname nmix
@@ -90,13 +90,13 @@ nmix_stancode <- function(f_abund, f_det, data, data2 = NULL, prior = NULL,
 nmix_standata <- function(f_abund, f_det, data, data2 = NULL, prior = NULL,
                            threads = NULL, ..., family = c("poisson_binomial",
                                                              "poisson_betabinomial"),
-                           f_precision = ~1, max_terms = NULL) {
+                           f_kappa = ~1, max_terms = NULL) {
   if (!is.character(family)) {
     nmix_family_error()
   }
   family <- match.arg(family)
   nmix_("data", f_abund, f_det, data, data2, prior, threads,
-        family, f_precision, max_terms, ...)
+        family, f_kappa, max_terms, ...)
 }
 
 #' @rdname nmix
@@ -104,17 +104,17 @@ nmix_standata <- function(f_abund, f_det, data, data2 = NULL, prior = NULL,
 get_nmix_prior <- function(f_abund, f_det, data, data2 = NULL, prior = NULL,
                             threads = NULL, ..., family = c("poisson_binomial",
                                                               "poisson_betabinomial"),
-                            f_precision = ~1, max_terms = NULL) {
+                            f_kappa = ~1, max_terms = NULL) {
   if (!is.character(family)) {
     nmix_family_error()
   }
   family <- match.arg(family)
   nmix_("prior", f_abund, f_det, data, data2, prior, threads,
-        family, f_precision, max_terms, ...)
+        family, f_kappa, max_terms, ...)
 }
 
 nmix_ <- function(output, f_abund, f_det, data, data2, prior, threads,
-                  family, f_precision, max_terms, ...) {
+                  family, f_kappa, max_terms, ...) {
   dots <- list(...)
   if (!is.character(family) || length(family) != 1L ||
       !family %in% c("poisson_binomial", "poisson_betabinomial")) {
@@ -129,7 +129,7 @@ nmix_ <- function(output, f_abund, f_det, data, data2, prior, threads,
   if (!beta_binomial && !is.null(max_terms)) {
     stop("max_terms is only used with family = 'poisson_betabinomial'.")
   }
-  validate_no_time_series_terms(list(f_abund, f_det, f_precision, dots$autocor))
+  validate_no_time_series_terms(list(f_abund, f_det, f_kappa, dots$autocor))
   if (!is.null(threads)) {
     stop("Threading is not currently supported for N-mixture models.")
   }
@@ -140,12 +140,12 @@ nmix_ <- function(output, f_abund, f_det, data, data2, prior, threads,
     }
   }
   if (beta_binomial &&
-      (!inherits(f_precision, "formula") || length(f_precision) != 2L)) {
-    stop("f_precision must be a one-sided formula beginning with ~.")
+      (!inherits(f_kappa, "formula") || length(f_kappa) != 2L)) {
+    stop("f_kappa must be a one-sided formula beginning with ~.")
   }
-  if (!beta_binomial && !is.null(f_precision) &&
-      inherits(f_precision, "formula") && length(all.vars(f_precision)) > 0L) {
-    stop("f_precision is only used with family = 'poisson_betabinomial'.")
+  if (!beta_binomial && !is.null(f_kappa) &&
+      inherits(f_kappa, "formula") && length(all.vars(f_kappa)) > 0L) {
+    stop("f_kappa is only used with family = 'poisson_betabinomial'.")
   }
   if (!is_nmix_data(data)) {
     stop("nmix() requires N-mixture data from make_nmix_data().")
@@ -164,10 +164,10 @@ nmix_ <- function(output, f_abund, f_det, data, data2, prior, threads,
   if ("." %in% all.vars(f_det)) {
     stop("List detection covariates explicitly; ~ . would include auxiliary columns.")
   }
-  if (beta_binomial && any(grepl("^ff_", all.vars(f_precision)))) {
-    stop("f_precision cannot use reserved ff_ columns as predictors.")
+  if (beta_binomial && any(grepl("^ff_", all.vars(f_kappa)))) {
+    stop("f_kappa cannot use reserved ff_ columns as predictors.")
   }
-  if (beta_binomial && "." %in% all.vars(f_precision)) {
+  if (beta_binomial && "." %in% all.vars(f_kappa)) {
     stop("List precision covariates explicitly; ~ . would include auxiliary columns.")
   }
   if (any(c("formula", "family", "stanvars") %in% names(dots))) {
@@ -205,8 +205,8 @@ nmix_ <- function(output, f_abund, f_det, data, data2, prior, threads,
   det <- set_formula_response(f_det, quote(ff_y))
   abund <- set_formula_response(f_abund, quote(abund))
   if (beta_binomial) {
-    precision <- set_formula_response(f_precision, quote(phi))
-    formula <- brms::bf(det, precision, abund)
+    kappa <- set_formula_response(f_kappa, quote(kappa))
+    formula <- brms::bf(det, kappa, abund)
     brms_family <- nmix_poisson_betabinomial()
     stanvars <- nmix_poisson_betabinomial_stanvars(auxiliary, max_terms)
   } else {
@@ -227,13 +227,13 @@ nmix_ <- function(output, f_abund, f_det, data, data2, prior, threads,
     defaults <- if (is.null(defaults)) p else c(defaults, p)
   }
   if (beta_binomial) {
-    precision_priors <- available[available$dpar == "phi" &
+    kappa_priors <- available[available$dpar == "kappa" &
       available$nlpar == "" & available$coef == "" &
       available$group == "" &
       available$class %in% c("Intercept", "sd", "sds"), ]
-    for (class in precision_priors$class) {
+    for (class in kappa_priors$class) {
       p <- brms::set_prior("student_t(3, 0, 2.5)", class = class,
-                           dpar = "phi")
+                           dpar = "kappa")
       defaults <- if (is.null(defaults)) p else c(defaults, p)
     }
   }
