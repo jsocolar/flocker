@@ -118,10 +118,10 @@ Autoregressive terms are not supported.
   linear-predictor output therefore remains on those scales. Use
   \code{fitted_nmix()} for
   fitted parameters, \code{get_N()} for latent abundance, and
-  \code{predict_nmix()} for replicated visit counts. Use \code{log_lik_nmix()}
-  and \code{loo_nmix()} for marginal unit likelihoods and cross-validation
-  with the binomial family. Post-processing for the beta-binomial family is
-  not implemented yet.
+  \code{predict_nmix()} for replicated visit counts. Use
+  \code{log_lik_nmix()} and \code{loo_nmix()} for marginal unit likelihoods
+  and cross-validation with either family. The beta-binomial likelihood and
+  its post-processing use adaptive truncation controlled by \code{max_terms}.
 }
 \examples{
 counts <- rbind(c(2, 3, 0), c(0, 1, NA))

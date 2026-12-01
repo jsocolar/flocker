@@ -1,3 +1,7 @@
+nmix_family_error <- function() {
+  stop("nmix() supports the families 'poisson_binomial' and 'poisson_betabinomial'.")
+}
+
 #' Fit a single-season N-mixture model
 #'
 #' Fit Poisson abundance with either binomial or beta-binomial detection.
@@ -40,10 +44,10 @@
 #'   linear-predictor output therefore remains on those scales. Use
 #'   \code{fitted_nmix()} for
 #'   fitted parameters, \code{get_N()} for latent abundance, and
-#'   \code{predict_nmix()} for replicated visit counts. Use \code{log_lik_nmix()}
-#'   and \code{loo_nmix()} for marginal unit likelihoods and cross-validation
-#'   with the binomial family. Post-processing for the beta-binomial family is
-#'   not implemented yet.
+#'   \code{predict_nmix()} for replicated visit counts. Use
+#'   \code{log_lik_nmix()} and \code{loo_nmix()} for marginal unit likelihoods
+#'   and cross-validation with either family. The beta-binomial likelihood and
+#'   its post-processing use adaptive truncation controlled by \code{max_terms}.
 #' @return \code{nmix()} returns a \code{brmsfit} with additional class
 #'   \code{nmix_fit} and flocker metadata.
 #'   The inspection helpers return Stan code, Stan data, or a prior table.
@@ -55,10 +59,6 @@
 #' \dontrun{
 #' nmix(~ 1, ~ 1, nd, chains = 4)
 #' }
-nmix_family_error <- function() {
-  stop("nmix() supports the families 'poisson_binomial' and 'poisson_betabinomial'.")
-}
-
 nmix <- function(f_abund, f_det, data, data2 = NULL, prior = NULL,
                  threads = NULL, ..., family = c("poisson_binomial",
                                                    "poisson_betabinomial"),

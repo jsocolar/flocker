@@ -1,14 +1,15 @@
 #' Fitted abundance and detection parameters
 #'
-#' Extract expected abundance and detection probabilities from a fitted
-#' Poisson-binomial N-mixture model.
+#' Extract abundance, detection, and (for beta-binomial fits) precision
+#' parameters from a fitted Poisson N-mixture model.
 #' @param nmix_fit A fitted model returned by \code{nmix()}.
-#' @param components Components to return: \code{"abund"} and/or \code{"det"}.
+#' @param components Components to return: \code{"abund"} and/or
+#'   \code{"det"}; beta-binomial fits also support \code{"phi"}.
 #' @param new_data Optional formatted data from \code{make_nmix_data()}.
 #'   Both model data and data made with \code{newdata_checks = TRUE} are accepted.
 #'   If NULL, use the fitted data.
-#' @param response Return expected abundance and detection probabilities
-#'   (TRUE), or log abundance and logit detection (FALSE).
+#' @param response Return abundance, detection probability, and precision on
+#'   their natural scales (TRUE), or their linear predictors (FALSE).
 #' @param summarise Return posterior means and credible interval bounds instead
 #'   of individual draws.
 #' @param CI Two probabilities defining the credible interval.
@@ -18,10 +19,13 @@
 #' @param allow_new_levels Allow new group levels in \code{new_data}.
 #' @param sample_new_levels How to sample effects for new group levels; passed
 #'   to \code{brms::prepare_predictions()}.
-#' @return A named list. \code{abund} is a unit-by-draw matrix; \code{det} is a
-#'   unit-by-visit-by-draw array, with NA at unsampled visits. With 
-#'   \code{summarise = TRUE}, the final dimension instead contains \code{mean} and 
-#'   the requested quantiles.
+#' @return A named list. \code{abund} is a unit-by-draw matrix; \code{det}
+#'   and, for beta-binomial fits, \code{phi} are unit-by-visit-by-draw arrays,
+#'   with NA at unsampled visits. With
+#'   \code{summarise = TRUE}, the final dimension instead contains \code{mean} and
+#'   the requested quantiles. Original unit and visit names are preserved, and
+#'   singleton dimensions are retained. These are fitted parameters, not draws
+#'   of latent abundance or predicted counts.
 #' @export
 fitted_nmix <- function(nmix_fit, components = c("abund", "det"),
                          new_data = NULL, response = TRUE, summarise = FALSE,
@@ -31,11 +35,11 @@ fitted_nmix <- function(nmix_fit, components = c("abund", "det"),
   if (!is_nmix_fit(nmix_fit)) {
     stop("nmix_fit must be a fitted model returned by nmix().")
   }
-  if (identical(attr(nmix_fit, "flocker_nmix_family"),
-                "poisson_betabinomial")) {
-    stop("Post-processing for family = 'poisson_betabinomial' is not implemented yet.")
-  }
-  components <- match.arg(components, c("abund", "det"), several.ok = TRUE)
+  beta_binomial <- identical(attr(nmix_fit, "flocker_nmix_family"),
+                             "poisson_betabinomial")
+  available_components <- c("abund", "det", if (beta_binomial) "phi")
+  if (missing(components) && beta_binomial) components <- available_components
+  components <- match.arg(components, available_components, several.ok = TRUE)
   draw_ids <- validate_fitted_params(
     nmix_fit, new_data, response, summarise, CI, draw_ids
   )
@@ -53,7 +57,7 @@ fitted_nmix <- function(nmix_fit, components = c("abund", "det"),
     sample_new_levels = sample_new_levels, check_response = FALSE
   )
   out <- lapply(components, function(component) {
-    dpar <- if (component == "abund") "abund" else "mu"
+    dpar <- switch(component, abund = "abund", det = "mu", phi = "phi")
     lp <- t(brms::posterior_epred(prep, dpar = dpar, nlpar = NULL,
                                   sort = FALSE, scale = "linear", summary = FALSE))
     format_nmix_fitted(lp, component, metadata, response, summarise, CI, draw_ids)
@@ -64,7 +68,10 @@ fitted_nmix <- function(nmix_fit, components = c("abund", "det"),
 # Reconstruct each component at its intrinsic ecological level.
 format_nmix_fitted <- function(lp, component, metadata, response, summarise, CI,
                                 draw_ids) {
-  if (response) lp <- if (component == "abund") exp(lp) else stats::plogis(lp)
+  if (response) {
+    lp <- switch(component, abund = exp(lp), det = stats::plogis(lp),
+                 phi = exp(lp))
+  }
   values <- if (summarise) as.matrix(summarise_fun(lp, CI)) else lp
   unit_names <- metadata$original_dimnames[[1L]]
   if (is.null(unit_names)) unit_names <- paste0("site_", seq_len(metadata$original_dim[1L]))

@@ -41,20 +41,17 @@ and NA excludes them.}
 to \code{brms::prepare_predictions()}.}
 }
 \value{
-A unit-by-draw matrix, retaining unit names and singleton dimensions.
-  With \code{sample = FALSE}, variation across columns reflects parameter
-  uncertainty only; intervals over those means are not intervals for latent
-  abundance. Use \code{sample = TRUE} to include latent abundance uncertainty.
+A unit-by-draw matrix, retaining unit names and singleton
+  dimensions. With \code{sample = FALSE}, variation across columns reflects
+  parameter uncertainty only; use \code{sample = TRUE} to include latent
+  abundance uncertainty.
 }
 \description{
-Reconstruct latent abundance for a fitted Poisson-binomial N-mixture model,
+Reconstruct latent abundance for a fitted Poisson N-mixture model,
 optionally conditioning on each unit's observed visit counts.
 }
 \details{
-With history conditioning, abundance is sampled exactly as a finite
-  mixture of shifted Poisson distributions, using the same falling-factorial
-  expansion as the likelihood. No abundance truncation is required. Missing
-  visits are omitted. For \code{new_data}, counts supplied to
-  \code{make_nmix_data()} are treated as observed histories when
-  \code{history_condition = TRUE}; with FALSE their values are ignored.
+Missing visits are omitted. For beta-binomial fits, conditioning
+  uses an adaptively truncated abundance sum with the fitted \code{max_terms}
+  cap and the same per-unit error tolerance as the likelihood.
 }
