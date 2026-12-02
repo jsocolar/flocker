@@ -1,6 +1,6 @@
 #' Get posterior latent abundance
 #'
-#' Reconstruct latent abundance for a fitted Poisson-binomial N-mixture model,
+#' Reconstruct latent abundance for a fitted Poisson N-mixture model,
 #' optionally conditioning on each unit's observed visit counts.
 #' @inheritParams fitted_nmix
 #' @param history_condition Condition on the observed visit history (TRUE), or
@@ -9,7 +9,13 @@
 #'   posterior, including when this argument is FALSE.
 #' @param sample Return integer abundance draws (TRUE), or the conditional mean
 #'   abundance for each parameter draw (FALSE).
-#' @return A unit-by-draw matrix.
+#' @return A unit-by-draw matrix, retaining unit names and singleton
+#'   dimensions. With \code{sample = FALSE}, variation across columns reflects
+#'   parameter uncertainty only; use \code{sample = TRUE} to include latent
+#'   abundance uncertainty.
+#' @details Missing visits are omitted. For beta-binomial fits, conditioning
+#'   uses an adaptively truncated abundance sum with the fitted \code{max_terms}
+#'   cap and the same per-unit error tolerance as the likelihood.
 #' @export
 get_N <- function(nmix_fit, draw_ids = NULL, history_condition = TRUE,
                   sample = FALSE, new_data = NULL, re_formula = NULL,
@@ -19,8 +25,17 @@ get_N <- function(nmix_fit, draw_ids = NULL, history_condition = TRUE,
     stop("history_condition must be TRUE or FALSE.")
   }
   if (!is_one_logical(sample)) stop("sample must be TRUE or FALSE.")
+  beta_binomial <- identical(attr(nmix_fit, "flocker_nmix_family"),
+                             "poisson_betabinomial")
+  components <- if (!history_condition) {
+    "abund"
+  } else if (beta_binomial) {
+    c("abund", "det", "kappa")
+  } else {
+    c("abund", "det")
+  }
   lps <- fitted_nmix(
-    nmix_fit, components = if (history_condition) c("abund", "det") else "abund",
+    nmix_fit, components = components,
     new_data = new_data, response = FALSE, draw_ids = draw_ids,
     re_formula = re_formula, allow_new_levels = allow_new_levels,
     sample_new_levels = sample_new_levels
@@ -37,20 +52,29 @@ nmix_abundance_from_predictors <- function(nmix_fit, lps, history_condition,
     out[] <- if (sample) stats::rpois(length(out), exp(out)) else exp(out)
     return(out)
   }
+  beta_binomial <- identical(attr(nmix_fit, "flocker_nmix_family"),
+                             "poisson_betabinomial")
   object <- if (is.null(new_data)) nmix_fit else new_data
   metadata <- get_flocker_metadata(object)
   # brms retains the data supplied by stanvars; new data carry their own
   # coefficients. Reuse these rather than repeating the quadratic precomputation.
-  auxiliary <- if (is.null(new_data)) {
-    lapply(nmix_fit$stanvars, function(x) x$sdata)
-  } else {
-    new_data$auxiliary
-  }
+  fit_auxiliary <- lapply(nmix_fit$stanvars, function(x) x$sdata)
+  auxiliary <- if (is.null(new_data)) fit_auxiliary else new_data$auxiliary
   for (u in seq_len(nrow(out))) {
     positions <- metadata$original_to_packed[u, ]
     visited <- !is.na(positions)
     y <- object$data$ff_y[positions[visited]]
     det <- matrix(lps$det[u, visited, , drop = FALSE], nrow = length(y))
+    if (beta_binomial) {
+      kappa <- matrix(lps$kappa[u, visited, , drop = FALSE],
+                          nrow = length(y))
+      out[u, ] <- nmix_poisson_betabinomial_abundance(
+        y, lps$abund[u, ], det, kappa,
+        max_terms = fit_auxiliary$ff_max_terms,
+        nunit = nrow(out), sample = sample
+      )
+      next
+    }
     coef_rows <- seq.int(auxiliary$ff_coef_offsets[u],
                          auxiliary$ff_coef_offsets[u + 1L] - 1L)
     out[u, ] <- nmix_poisson_binomial_abundance(

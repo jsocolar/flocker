@@ -5,7 +5,9 @@
 # cache_vignettes() # all registered vignettes, including long-running SBC
 #
 # Names: augmented_models, flocker_tutorial, nonlinear_models, sbc, sbc_multi,
-#        sbc_aug, sbc_twolevel, sbc_nmix, nmix_benchmark.
+#        sbc_aug, sbc_twolevel, sbc_nmix, nmix_benchmark,
+#        nmix_betabinomial_benchmark, nmix_betabinomial_checkpoint_benchmark,
+#        nmix_betabinomial_fixed_terms_benchmark.
 # HTML is rendered from the newly cached Rmd, not from the executable source.
 # Returns cached Rmd paths and, when requested, rendered HTML paths invisibly.
 cache_vignettes <- function(vignettes = NULL, render_html = FALSE, pkg_root = getwd()) {
@@ -18,7 +20,10 @@ cache_vignettes <- function(vignettes = NULL, render_html = FALSE, pkg_root = ge
     sbc_aug = "vignettes/articles/sbc_aug.Rmd.orig",
     sbc_twolevel = "vignettes/articles/sbc_twolevel.Rmd.orig",
     sbc_nmix = "vignettes/articles/sbc_nmix.Rmd.orig",
-    nmix_benchmark = "vignettes/articles/nmix_benchmark.Rmd.orig"
+    nmix_benchmark = "vignettes/articles/nmix_benchmark.Rmd.orig",
+    nmix_betabinomial_benchmark = "vignettes/articles/nmix_betabinomial_benchmark.Rmd.orig",
+    nmix_betabinomial_checkpoint_benchmark = "vignettes/articles/nmix_betabinomial_checkpoint_benchmark.Rmd.orig",
+    nmix_betabinomial_fixed_terms_benchmark = "vignettes/articles/nmix_betabinomial_fixed_terms_benchmark.Rmd.orig"
   )
   if (is.null(vignettes)) vignettes <- names(sources)
   if (!is.character(vignettes) || anyNA(vignettes) ||
@@ -57,7 +62,9 @@ cache_vignettes <- function(vignettes = NULL, render_html = FALSE, pkg_root = ge
     on.exit(knitr::opts_knit$restore(old_knit), add = TRUE)
     on.exit(knitr::opts_chunk$restore(old_chunk), add = TRUE)
     is_sbc <- startsWith(name, "sbc")
-    root <- if (name == "nmix_benchmark") dirname(infile) else pkg_root
+    root <- if (startsWith(name, "nmix_") && grepl("benchmark$", name)) {
+      dirname(infile)
+    } else pkg_root
     knitr::opts_knit$set(root.dir = root)
     if (is_sbc) {
       dir.create(file.path(pkg_root, "man/figures/sbc_vignette"),

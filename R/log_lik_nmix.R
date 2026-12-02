@@ -2,7 +2,8 @@
 #' @inheritParams fitted_nmix
 #' @return A draw-by-unit matrix, retaining draw and unit names and singleton
 #'   dimensions. Each column is the joint likelihood of all observed visits
-#'   within that unit, with abundance marginalized exactly.
+#'   within that unit, with abundance marginalized. Beta-binomial likelihoods
+#'   use the same adaptive truncation tolerance and term cap as the fitted model.
 #' @details These are marginal likelihoods, not probabilities conditional on
 #'   reconstructed abundance. Missing visits are omitted. For new data, the
 #'   supplied counts are evaluated under the fitted parameter posterior.
@@ -15,15 +16,28 @@ log_lik_nmix <- function(nmix_fit, new_data = NULL, draw_ids = NULL,
     allow_new_levels = allow_new_levels, sample_new_levels = sample_new_levels)
   object <- if (is.null(new_data)) nmix_fit else new_data
   metadata <- get_flocker_metadata(object)
+  fit_auxiliary <- lapply(nmix_fit$stanvars, function(x) x$sdata)
   auxiliary <- if (is.null(new_data)) {
-    lapply(nmix_fit$stanvars, function(x) x$sdata)
+    fit_auxiliary
   } else new_data$auxiliary
+  beta_binomial <- identical(attr(nmix_fit, "flocker_nmix_family"),
+                             "poisson_betabinomial")
   out <- t(lps$abund)
   for (u in seq_len(ncol(out))) {
     positions <- metadata$original_to_packed[u, ]
     visited <- !is.na(positions)
     y <- object$data$ff_y[positions[visited]]
     det <- matrix(lps$det[u, visited, , drop = FALSE], nrow = length(y))
+    if (beta_binomial) {
+      kappa <- matrix(lps$kappa[u, visited, , drop = FALSE],
+                          nrow = length(y))
+      out[, u] <- nmix_poisson_betabinomial_log_lik(
+        y, lps$abund[u, ], det, kappa,
+        max_terms = fit_auxiliary$ff_max_terms,
+        nunit = ncol(out)
+      )
+      next
+    }
     rows <- seq.int(auxiliary$ff_coef_offsets[u], auxiliary$ff_coef_offsets[u + 1L] - 1L)
     out[, u] <- nmix_poisson_binomial_log_lik(
       y, lps$abund[u, ], det, auxiliary$ff_log_coef[rows])

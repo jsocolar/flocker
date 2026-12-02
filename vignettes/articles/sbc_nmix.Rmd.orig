@@ -1,10 +1,10 @@
 ---
-title: "SBC for Poisson-binomial N-mixture models"
+title: "SBC for Poisson N-mixture models"
 author: "Jacob Socolar"
 date: "`r Sys.Date()`"
 output: rmarkdown::html_vignette
 vignette: >
-  %\VignetteIndexEntry{SBC for Poisson-binomial N-mixture models}
+  %\VignetteIndexEntry{SBC for Poisson N-mixture models}
   %\VignetteEngine{knitr::rmarkdown}
   %\VignetteEncoding{UTF-8}
 params:
@@ -20,17 +20,20 @@ library(flocker)
 library(brms)
 library(SBC)
 set.seed(1)
+cores_per_fit <- min(4L, future::availableCores())
 ```
 
 ## Scope
 
-This exercise checks the Poisson-binomial model's simulation, visit packing,
-coefficient precomputation, and exact marginalized Stan likelihood. It includes
-unit covariates for abundance and detection, a visit covariate for detection,
-and variable numbers of visits. It does not validate every post-processing
+This exercise checks simulation, visit packing, coefficient precomputation,
+and the marginalized Stan likelihoods for Poisson-binomial and Poisson
+beta-binomial N-mixture models. It includes unit covariates for abundance and
+detection, a visit covariate for detection and beta-binomial concentration, and
+variable numbers of visits. It does not validate every post-processing
 function or hierarchical model structure.
 
-The five coefficients are independent normal draws. Abundance has a
+For the Poisson-binomial model, the five coefficients are independent normal
+draws. Abundance has a
 `normal(log(5), 0.5)` intercept and a `normal(0, 0.5)` slope on the log scale;
 all detection coefficients have `normal(0, 0.5)` priors on the logit scale.
 These explicit priors keep the exercise computationally tractable and match
@@ -79,7 +82,8 @@ generator <- SBC_generator_function(nmix_generator,
 datasets <- generate_datasets(generator, params$n_sims)
 backend <- SBC_backend_cmdstan_sample(cmdstanr::cmdstan_model(model_name))
 # Cache plots and diagnostics, not thousands of posterior draws.
-results <- compute_SBC(datasets, backend, keep_fits = FALSE)
+results <- compute_SBC(datasets, backend, cores_per_fit = cores_per_fit,
+                       keep_fits = FALSE)
 plot_ecdf(results)
 plot_rank_hist(results)
 plot_ecdf_diff(results)
@@ -87,6 +91,87 @@ plot_ecdf_diff(results)
 
 Inspect sampling diagnostics alongside the rank plots. A small smoke run checks
 execution only; it cannot establish calibration.
+
+## Poisson beta-binomial
+
+The beta-binomial model adds a visit-specific detection probability drawn from
+a beta distribution. Its mean follows the detection formula, while its
+concentration is `kappa = alpha + beta`; the simulator draws each visit's
+probability before drawing its count. The concentration predictor includes the
+same unit and visit covariates as detection, giving this SBC exercise coverage
+of the additional parameter and its predictor terms.
+
+The coefficients are drawn from the same detection and abundance priors as in
+the Poisson-binomial exercise. The `kappa` coefficients have normal priors on
+the log-concentration scale, with the intercept centered at `log(10)`.
+
+```{r nmix-betabinomial-specification}
+kappa_priors <- c(
+  set_prior("normal(0, 0.5)", class = "b", dpar = "kappa"),
+  set_prior(sprintf("normal(%.17g, 0.5)", log(10)), class = "b",
+            coef = "Intercept", dpar = "kappa")
+)
+betabinomial_priors <- c(priors, kappa_priors)
+f_kappa <- ~ 0 + Intercept + uc1 + ec1
+
+nmix_betabinomial_generator <- function(n_sites, n_rep) {
+  coefficients <- c(abund_intercept = rnorm(1, log(5), .5),
+                    abund_slope_unit = rnorm(1, 0, .5),
+                    det_intercept = rnorm(1, 0, .5),
+                    det_slope_unit = rnorm(1, 0, .5),
+                    det_slope_visit = rnorm(1, 0, .5),
+                    kappa_intercept = rnorm(1, log(10), .5),
+                    kappa_slope_unit = rnorm(1, 0, .5),
+                    kappa_slope_visit = rnorm(1, 0, .5))
+  sim <- simulate_nmix_data(n_pt = n_sites, n_rep = n_rep,
+    params = coefficients, ragged_rep = TRUE, seed = NULL,
+    family = "poisson_betabinomial")
+  data <- make_nmix_data(sim$obs, sim$unit_covs, sim$event_covs, quiet = TRUE)
+  list(variables = list(
+    `b[1]` = coefficients[["det_intercept"]],
+    `b[2]` = coefficients[["det_slope_unit"]],
+    `b[3]` = coefficients[["det_slope_visit"]],
+    `b_abund[1]` = coefficients[["abund_intercept"]],
+    `b_abund[2]` = coefficients[["abund_slope_unit"]],
+    `b_kappa[1]` = coefficients[["kappa_intercept"]],
+    `b_kappa[2]` = coefficients[["kappa_slope_unit"]],
+    `b_kappa[3]` = coefficients[["kappa_slope_visit"]]),
+    generated = nmix_standata(f_abund, f_det, data,
+      family = "poisson_betabinomial", f_kappa = f_kappa,
+      prior = betabinomial_priors))
+}
+
+betabinomial_example <- simulate_nmix_data(n_pt = params$n_sites,
+  n_rep = params$n_rep, family = "poisson_betabinomial")
+betabinomial_example_data <- make_nmix_data(
+  betabinomial_example$obs, betabinomial_example$unit_covs,
+  betabinomial_example$event_covs, quiet = TRUE)
+betabinomial_model_name <- file.path(tempdir(),
+  "sbc_nmix_poisson_betabinomial.stan")
+writeLines(nmix_stancode(f_abund, f_det, betabinomial_example_data,
+  family = "poisson_betabinomial", f_kappa = f_kappa,
+  prior = betabinomial_priors, backend = "cmdstanr"),
+  betabinomial_model_name)
+```
+
+```{r nmix-betabinomial-calibration}
+betabinomial_generator <- SBC_generator_function(nmix_betabinomial_generator,
+  n_sites = params$n_sites, n_rep = params$n_rep)
+betabinomial_datasets <- generate_datasets(betabinomial_generator,
+  params$n_sims)
+betabinomial_backend <- SBC_backend_cmdstan_sample(
+  cmdstanr::cmdstan_model(betabinomial_model_name))
+# Cache plots and diagnostics, not thousands of posterior draws.
+betabinomial_results <- compute_SBC(betabinomial_datasets,
+  betabinomial_backend, cores_per_fit = cores_per_fit, keep_fits = FALSE)
+plot_ecdf(betabinomial_results)
+plot_rank_hist(betabinomial_results)
+plot_ecdf_diff(betabinomial_results)
+```
+
+Inspect sampling diagnostics alongside these rank plots as well. In particular,
+confirm that adaptive truncation is not causing excessive rejections or
+divergences over the prior-predictive parameter draws.
 
 The full article is refreshed from package root, after installing this checkout:
 

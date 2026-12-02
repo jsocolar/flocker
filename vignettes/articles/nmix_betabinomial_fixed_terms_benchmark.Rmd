@@ -1,0 +1,464 @@
+---
+title: "Computing 100 beta-binomial N-mixture terms"
+output:
+  html_document:
+    toc: true
+params:
+  output_dir: null
+---
+
+## Purpose
+
+This benchmark isolates term computation from adaptive truncation. Each method
+evaluates exactly 100 consecutive abundance terms, beginning at the maximum
+observed count, and never evaluates a tail bound:
+
+1. Scalar recursion, updating one term at a time from the previous term.
+2. Vectorized blocks of 10 terms, accumulating 10 block sums.
+3. One vectorized block of all 100 terms.
+
+The likelihood values and gradients should agree up to floating-point
+accumulation differences. All three methods are timed. The grid matches the
+checkpoint benchmark: 2, 5, or 10 visits; equal counts from 0 to 100 by 20;
+detection mean 0.5; abundance mean `max(1, 2 * count)`; and beta-binomial
+kappa 2, 10, or 50. Twenty identical units are evaluated per gradient
+call. These are likelihood-kernel timings, not whole-model sampling results.
+
+## Setup
+
+Knit from a flocker source checkout with `pkgload`, `rstan`, and a working Stan
+C++ toolchain. The cached output and result CSV are written to a temporary
+directory by default. Set `params = list(output_dir = "/path/to/results")` to
+retain them.
+
+
+``` r
+knitr::opts_chunk$set(fig.path = 'figures/nmix_betabinomial_fixed_terms_benchmark/',
+                      fig.retina = 2)
+package_root <- normalizePath(getwd())
+while (!file.exists(file.path(package_root, 'DESCRIPTION'))) {
+  parent <- dirname(package_root)
+  if (identical(parent, package_root)) stop('Render from within the flocker checkout.')
+  package_root <- parent
+}
+stopifnot(read.dcf(file.path(package_root, 'DESCRIPTION'))[1, 'Package'] == 'flocker')
+pkgload::load_all(package_root, helpers = FALSE, quiet = TRUE)
+library(rstan)
+output_dir <- params$output_dir
+if (is.null(output_dir)) output_dir <- tempfile('flocker-nmix-bb-fixed-terms-')
+dir.create(output_dir, recursive = TRUE, showWarnings = FALSE)
+output_dir <- normalizePath(output_dir, mustWork = TRUE)
+```
+
+## Stan implementations
+
+All methods compute the starting term directly, then use the same adjacent
+term ratio. They differ only in how they generate and sum the remaining terms.
+
+
+``` r
+source_code <- paste(readLines(system.file('stan', 'nmix_poisson_betabinomial.stan',
+  package = 'flocker', mustWork = TRUE)), collapse='\n')
+extra_functions <- '
+real nmix_bb_fixed_log_ratio(int n, array[] int y, vector alpha,
+    vector beta, real lp_lambda) {
+  real out = nmix_betabinomial_log_rho(n, lp_lambda, y);
+  for (t in 1:num_elements(y))
+    out += log(n - y[t] + beta[t]) - log(n + alpha[t] + beta[t]);
+  return out;
+}
+real nmix_bb_sum100_recursive(array[] int y, vector mu, vector lp_kappa,
+    real lp_lambda, real log_factorial) {
+  int T = num_elements(y);
+  int m = max(y);
+  vector[T] alpha;
+  vector[T] beta;
+  real lambda = exp(lp_lambda);
+  real log_last;
+  real log_sum;
+  for (t in 1:T) {
+    alpha[t] = exp(log_inv_logit(mu[t]) + lp_kappa[t]);
+    beta[t] = exp(log1m_inv_logit(mu[t]) + lp_kappa[t]);
+  }
+  log_last = nmix_betabinomial_log_term(m, y, alpha, beta,
+    lp_lambda, lambda, log_factorial);
+  log_sum = log_last;
+  for (i in 2:100) {
+    int n = m + i - 2;
+    log_last += nmix_bb_fixed_log_ratio(n, y, alpha, beta, lp_lambda);
+    log_sum = log_sum_exp(log_sum, log_last);
+  }
+  return log_sum;
+}
+real nmix_bb_sum100_batch10(array[] int y, vector mu, vector lp_kappa,
+    real lp_lambda, real log_factorial) {
+  int T = num_elements(y);
+  int m = max(y);
+  vector[T] alpha;
+  vector[T] beta;
+  real lambda = exp(lp_lambda);
+  real log_sum = negative_infinity();
+  for (t in 1:T) {
+    alpha[t] = exp(log_inv_logit(mu[t]) + lp_kappa[t]);
+    beta[t] = exp(log1m_inv_logit(mu[t]) + lp_kappa[t]);
+  }
+  for (b in 0:9) {
+    vector[10] log_terms = nmix_betabinomial_log_terms_block(
+      m + 10 * b, 10, y, alpha, beta, lp_lambda, lambda, log_factorial);
+    log_sum = log_sum_exp(log_sum, log_sum_exp(log_terms));
+  }
+  return log_sum;
+}
+real nmix_bb_sum100_batch100(array[] int y, vector mu, vector lp_kappa,
+    real lp_lambda, real log_factorial) {
+  int T = num_elements(y);
+  int m = max(y);
+  vector[T] alpha;
+  vector[T] beta;
+  real lambda = exp(lp_lambda);
+  for (t in 1:T) {
+    alpha[t] = exp(log_inv_logit(mu[t]) + lp_kappa[t]);
+    beta[t] = exp(log1m_inv_logit(mu[t]) + lp_kappa[t]);
+  }
+  return log_sum_exp(nmix_betabinomial_log_terms_block(m, 100, y,
+    alpha, beta, lp_lambda, lambda, log_factorial));
+}
+'
+code <- paste0('functions {\n', source_code, '\n', extra_functions, '\n}
+data {
+  int T; array[T] int y; real log_factorial; int batch; int method;
+}
+parameters { real lp_lambda; vector[T] mu; vector[T] lp_kappa; }
+model {
+  for (i in 1:batch) {
+    if (method == 1)
+      target += nmix_bb_sum100_recursive(y, mu, lp_kappa, lp_lambda, log_factorial);
+    else if (method == 2)
+      target += nmix_bb_sum100_batch10(y, mu, lp_kappa, lp_lambda, log_factorial);
+    else target += nmix_bb_sum100_batch100(y, mu, lp_kappa, lp_lambda, log_factorial);
+  }
+}')
+sm <- stan_model(model_code = code)
+```
+
+## Run the benchmark
+
+Each method is warmed up before timing. We rotate the order over three timing
+rounds to reduce order effects. Timing is for `grad_log_prob()` and is reported
+in microseconds per closure unit. The other two methods are compared against
+the full batch-100 result for value and gradient agreement.
+
+
+``` r
+timed <- function(f, calls) unname(system.time(for (i in seq_len(calls)) f())[['elapsed']])
+settings <- expand.grid(T = c(2L, 5L, 10L), count = seq.int(0L, 100L, 20L),
+                        kappa = c(2, 10, 50))
+batch <- 20L
+method_names <- c('recursive', 'batch10', 'batch100')
+results <- vector('list', nrow(settings))
+for (case in seq_len(nrow(settings))) {
+  T <- settings$T[case]
+  count <- settings$count[case]
+  kappa <- settings$kappa[case]
+  y <- rep(count, T)
+  lambda <- max(1, 2 * count)
+  d <- list(T = T, y = as.array(as.integer(y)),
+    log_factorial = sum(lgamma(y + 1)), batch = batch)
+  init <- list(list(lp_lambda = log(lambda), mu = as.array(rep(0, T)),
+                    lp_kappa = as.array(rep(log(kappa), T))))
+  fits <- lapply(seq_along(method_names), function(method) sampling(sm,
+    data = c(d, list(method = as.integer(method))), algorithm = 'Fixed_param',
+    chains = 1, iter = 1, warmup = 0, refresh = 0, seed = 1, init = init))
+  pars <- c(log(lambda), rep(0, T), rep(log(kappa), T))
+  lp <- vapply(fits, function(fit) log_prob(fit, pars), numeric(1)) / batch
+  gradient <- lapply(fits, function(fit) as.numeric(grad_log_prob(fit, pars)) / batch)
+  loglik_error <- abs(lp[1:2] - lp[3])
+  gradient_error <- vapply(gradient[1:2], function(g) max(abs(g - gradient[[3]])), numeric(1))
+  for (fit in fits) for (i in 1:3) grad_log_prob(fit, pars)
+  calls <- vapply(fits, function(fit) {
+    elapsed <- timed(function() grad_log_prob(fit, pars), 10L)
+    as.integer(max(10, ceiling(10 * 0.08 / max(elapsed, 0.001))))
+  }, integer(1))
+  times <- matrix(NA_real_, 3, 3)
+  for (round in 1:3) for (method in if (round == 1) 1:3 else if (round == 2) 3:1 else c(2, 3, 1)) {
+    gc()
+    times[round, method] <- 1e6 * timed(function() grad_log_prob(fits[[method]], pars),
+      calls[method]) / calls[method] / batch
+  }
+  results[[case]] <- data.frame(T = T, count = count, kappa = kappa,
+    lambda = lambda, terms_each = 100L,
+    recursive_us = median(times[, 1]), batch10_us = median(times[, 2]),
+    batch100_us = median(times[, 3]),
+    recursive_loglik_error = loglik_error[1], batch10_loglik_error = loglik_error[2],
+    recursive_gradient_error = gradient_error[1], batch10_gradient_error = gradient_error[2])
+  write.csv(do.call(rbind, results[seq_len(case)]),
+            file.path(output_dir, 'progress.csv'), row.names = FALSE)
+  cat(sprintf('T=%d count=%d kappa=%g us/unit: recursive=%.2f batch10=%.2f batch100=%.2f\n',
+    T, count, kappa, median(times[, 1]), median(times[, 2]), median(times[, 3])))
+  flush.console()
+  rm(fits)
+  gc()
+}
+```
+
+```
+## T=2 count=0 kappa=2 us/unit: recursive=16.67 batch10=30.22 batch100=14.98
+## T=5 count=0 kappa=2 us/unit: recursive=33.04 batch10=58.96 batch100=30.43
+## T=10 count=0 kappa=2 us/unit: recursive=58.87 batch10=106.76 batch100=58.90
+## T=2 count=20 kappa=2 us/unit: recursive=18.00 batch10=31.74 batch100=15.92
+## T=5 count=20 kappa=2 us/unit: recursive=37.39 batch10=59.68 batch100=32.61
+## T=10 count=20 kappa=2 us/unit: recursive=66.94 batch10=121.43 batch100=64.18
+## T=2 count=40 kappa=2 us/unit: recursive=18.41 batch10=31.30 batch100=16.10
+## T=5 count=40 kappa=2 us/unit: recursive=37.62 batch10=59.70 batch100=33.48
+## T=10 count=40 kappa=2 us/unit: recursive=66.38 batch10=115.15 batch100=64.52
+## T=2 count=60 kappa=2 us/unit: recursive=18.66 batch10=30.60 batch100=16.10
+## T=5 count=60 kappa=2 us/unit: recursive=38.50 batch10=61.21 batch100=33.48
+## T=10 count=60 kappa=2 us/unit: recursive=67.24 batch10=117.65 batch100=62.90
+## T=2 count=80 kappa=2 us/unit: recursive=18.41 batch10=31.72 batch100=16.25
+## T=5 count=80 kappa=2 us/unit: recursive=38.12 batch10=58.06 batch100=32.61
+## T=10 count=80 kappa=2 us/unit: recursive=67.24 batch10=112.86 batch100=61.19
+## T=2 count=100 kappa=2 us/unit: recursive=18.41 batch10=30.87 batch100=16.10
+## T=5 count=100 kappa=2 us/unit: recursive=37.50 batch10=60.48 batch100=32.67
+## T=10 count=100 kappa=2 us/unit: recursive=66.13 batch10=111.43 batch100=62.69
+## T=2 count=0 kappa=10 us/unit: recursive=16.67 batch10=30.22 batch100=15.17
+## T=5 count=0 kappa=10 us/unit: recursive=33.91 batch10=58.96 batch100=31.34
+## T=10 count=0 kappa=10 us/unit: recursive=59.70 batch10=108.11 batch100=57.26
+## T=2 count=20 kappa=10 us/unit: recursive=18.75 batch10=31.34 batch100=16.10
+## T=5 count=20 kappa=10 us/unit: recursive=37.62 batch10=62.10 batch100=33.04
+## T=10 count=20 kappa=10 us/unit: recursive=66.13 batch10=111.43 batch100=63.43
+## T=2 count=40 kappa=10 us/unit: recursive=18.66 batch10=31.30 batch100=16.10
+## T=5 count=40 kappa=10 us/unit: recursive=38.61 batch10=61.19 batch100=32.61
+## T=10 count=40 kappa=10 us/unit: recursive=67.24 batch10=112.86 batch100=61.29
+## T=2 count=60 kappa=10 us/unit: recursive=18.91 batch10=31.34 batch100=16.10
+## T=5 count=60 kappa=10 us/unit: recursive=38.00 batch10=60.45 batch100=32.84
+## T=10 count=60 kappa=10 us/unit: recursive=68.10 batch10=114.29 batch100=61.19
+## T=2 count=80 kappa=10 us/unit: recursive=18.66 batch10=31.34 batch100=16.29
+## T=5 count=80 kappa=10 us/unit: recursive=38.50 batch10=60.48 batch100=32.84
+## T=10 count=80 kappa=10 us/unit: recursive=67.24 batch10=116.67 batch100=61.21
+## T=2 count=100 kappa=10 us/unit: recursive=18.66 batch10=30.00 batch100=16.17
+## T=5 count=100 kappa=10 us/unit: recursive=38.50 batch10=61.29 batch100=33.48
+## T=10 count=100 kappa=10 us/unit: recursive=66.38 batch10=112.16 batch100=62.69
+## T=2 count=0 kappa=50 us/unit: recursive=16.67 batch10=30.00 batch100=15.43
+## T=5 count=0 kappa=50 us/unit: recursive=33.48 batch10=58.90 batch100=30.97
+## T=10 count=0 kappa=50 us/unit: recursive=59.70 batch10=109.46 batch100=57.46
+## T=2 count=20 kappa=50 us/unit: recursive=18.00 batch10=31.74 batch100=15.92
+## T=5 count=20 kappa=50 us/unit: recursive=37.00 batch10=58.87 batch100=33.58
+## T=10 count=20 kappa=50 us/unit: recursive=65.74 batch10=112.12 batch100=63.71
+## T=2 count=40 kappa=50 us/unit: recursive=18.50 batch10=30.60 batch100=15.92
+## T=5 count=40 kappa=50 us/unit: recursive=38.12 batch10=60.48 batch100=32.61
+## T=10 count=40 kappa=50 us/unit: recursive=66.13 batch10=116.67 batch100=62.10
+## T=2 count=60 kappa=50 us/unit: recursive=18.54 batch10=30.60 batch100=16.25
+## T=5 count=60 kappa=50 us/unit: recursive=38.26 batch10=61.29 batch100=33.66
+## T=10 count=60 kappa=50 us/unit: recursive=68.55 batch10=112.86 batch100=61.19
+## T=2 count=80 kappa=50 us/unit: recursive=18.50 batch10=30.60 batch100=15.92
+## T=5 count=80 kappa=50 us/unit: recursive=38.61 batch10=59.70 batch100=32.61
+## T=10 count=80 kappa=50 us/unit: recursive=66.94 batch10=111.43 batch100=62.10
+## T=2 count=100 kappa=50 us/unit: recursive=18.66 batch10=30.00 batch100=16.10
+## T=5 count=100 kappa=50 us/unit: recursive=37.83 batch10=61.21 batch100=33.04
+## T=10 count=100 kappa=50 us/unit: recursive=66.38 batch10=113.24 batch100=61.29
+```
+
+``` r
+results <- do.call(rbind, results)
+write.csv(results, file.path(output_dir, 'results.csv'), row.names = FALSE)
+```
+
+## Results
+
+
+``` r
+knitr::kable(results[c('T', 'count', 'kappa', 'terms_each',
+  'recursive_us', 'batch10_us', 'batch100_us')], digits = 3,
+  row.names = FALSE, caption = 'Gradient time per unit for exactly 100 terms')
+```
+
+
+
+Table: Gradient time per unit for exactly 100 terms
+
+|  T| count| kappa| terms_each| recursive_us| batch10_us| batch100_us|
+|--:|-----:|---------:|----------:|------------:|----------:|-----------:|
+|  2|     0|         2|        100|       16.667|     30.224|      14.981|
+|  5|     0|         2|        100|       33.043|     58.955|      30.435|
+| 10|     0|         2|        100|       58.871|    106.757|      58.904|
+|  2|    20|         2|        100|       18.000|     31.739|      15.918|
+|  5|    20|         2|        100|       37.391|     59.677|      32.609|
+| 10|    20|         2|        100|       66.935|    121.429|      64.179|
+|  2|    40|         2|        100|       18.408|     31.304|      16.105|
+|  5|    40|         2|        100|       37.624|     59.701|      33.478|
+| 10|    40|         2|        100|       66.379|    115.152|      64.516|
+|  2|    60|         2|        100|       18.657|     30.597|      16.105|
+|  5|    60|         2|        100|       38.500|     61.207|      33.478|
+| 10|    60|         2|        100|       67.241|    117.647|      62.903|
+|  2|    80|         2|        100|       18.408|     31.716|      16.250|
+|  5|    80|         2|        100|       38.119|     58.065|      32.609|
+| 10|    80|         2|        100|       67.241|    112.857|      61.194|
+|  2|   100|         2|        100|       18.408|     30.870|      16.105|
+|  5|   100|         2|        100|       37.500|     60.484|      32.673|
+| 10|   100|         2|        100|       66.129|    111.429|      62.687|
+|  2|     0|        10|        100|       16.667|     30.224|      15.169|
+|  5|     0|        10|        100|       33.913|     58.955|      31.343|
+| 10|     0|        10|        100|       59.701|    108.108|      57.258|
+|  2|    20|        10|        100|       18.750|     31.343|      16.105|
+|  5|    20|        10|        100|       37.624|     62.097|      33.043|
+| 10|    20|        10|        100|       66.129|    111.429|      63.433|
+|  2|    40|        10|        100|       18.657|     31.304|      16.105|
+|  5|    40|        10|        100|       38.614|     61.194|      32.609|
+| 10|    40|        10|        100|       67.241|    112.857|      61.290|
+|  2|    60|        10|        100|       18.905|     31.343|      16.105|
+|  5|    60|        10|        100|       38.000|     60.448|      32.836|
+| 10|    60|        10|        100|       68.103|    114.286|      61.194|
+|  2|    80|        10|        100|       18.657|     31.343|      16.292|
+|  5|    80|        10|        100|       38.500|     60.484|      32.836|
+| 10|    80|        10|        100|       67.241|    116.667|      61.207|
+|  2|   100|        10|        100|       18.657|     30.000|      16.169|
+|  5|   100|        10|        100|       38.500|     61.290|      33.478|
+| 10|   100|        10|        100|       66.379|    112.162|      62.687|
+|  2|     0|        50|        100|       16.667|     30.000|      15.432|
+|  5|     0|        50|        100|       33.478|     58.904|      30.970|
+| 10|     0|        50|        100|       59.701|    109.459|      57.463|
+|  2|    20|        50|        100|       18.000|     31.739|      15.918|
+|  5|    20|        50|        100|       37.000|     58.871|      33.582|
+| 10|    20|        50|        100|       65.741|    112.121|      63.710|
+|  2|    40|        50|        100|       18.500|     30.597|      15.920|
+|  5|    40|        50|        100|       38.119|     60.484|      32.609|
+| 10|    40|        50|        100|       66.129|    116.667|      62.097|
+|  2|    60|        50|        100|       18.539|     30.597|      16.250|
+|  5|    60|        50|        100|       38.261|     61.290|      33.663|
+| 10|    60|        50|        100|       68.548|    112.857|      61.194|
+|  2|    80|        50|        100|       18.500|     30.597|      15.918|
+|  5|    80|        50|        100|       38.614|     59.701|      32.609|
+| 10|    80|        50|        100|       66.935|    111.429|      62.097|
+|  2|   100|        50|        100|       18.657|     30.000|      16.105|
+|  5|   100|        50|        100|       37.826|     61.207|      33.043|
+| 10|   100|        50|        100|       66.379|    113.235|      61.290|
+
+``` r
+knitr::kable(results[c('T', 'count', 'kappa', 'recursive_loglik_error',
+  'batch10_loglik_error', 'recursive_gradient_error', 'batch10_gradient_error')],
+  digits = 10, row.names = FALSE,
+  caption = 'Absolute differences from the full batch-100 result')
+```
+
+
+
+Table: Absolute differences from the full batch-100 result
+
+|  T| count| kappa| recursive_loglik_error| batch10_loglik_error| recursive_gradient_error| batch10_gradient_error|
+|--:|-----:|---------:|----------------------:|--------------------:|------------------------:|----------------------:|
+|  2|     0|         2|                      0|                    0|                        0|                      0|
+|  5|     0|         2|                      0|                    0|                        0|                      0|
+| 10|     0|         2|                      0|                    0|                        0|                      0|
+|  2|    20|         2|                      0|                    0|                        0|                      0|
+|  5|    20|         2|                      0|                    0|                        0|                      0|
+| 10|    20|         2|                      0|                    0|                        0|                      0|
+|  2|    40|         2|                      0|                    0|                        0|                      0|
+|  5|    40|         2|                      0|                    0|                        0|                      0|
+| 10|    40|         2|                      0|                    0|                        0|                      0|
+|  2|    60|         2|                      0|                    0|                        0|                      0|
+|  5|    60|         2|                      0|                    0|                        0|                      0|
+| 10|    60|         2|                      0|                    0|                        0|                      0|
+|  2|    80|         2|                      0|                    0|                        0|                      0|
+|  5|    80|         2|                      0|                    0|                        0|                      0|
+| 10|    80|         2|                      0|                    0|                        0|                      0|
+|  2|   100|         2|                      0|                    0|                        0|                      0|
+|  5|   100|         2|                      0|                    0|                        0|                      0|
+| 10|   100|         2|                      0|                    0|                        0|                      0|
+|  2|     0|        10|                      0|                    0|                        0|                      0|
+|  5|     0|        10|                      0|                    0|                        0|                      0|
+| 10|     0|        10|                      0|                    0|                        0|                      0|
+|  2|    20|        10|                      0|                    0|                        0|                      0|
+|  5|    20|        10|                      0|                    0|                        0|                      0|
+| 10|    20|        10|                      0|                    0|                        0|                      0|
+|  2|    40|        10|                      0|                    0|                        0|                      0|
+|  5|    40|        10|                      0|                    0|                        0|                      0|
+| 10|    40|        10|                      0|                    0|                        0|                      0|
+|  2|    60|        10|                      0|                    0|                        0|                      0|
+|  5|    60|        10|                      0|                    0|                        0|                      0|
+| 10|    60|        10|                      0|                    0|                        0|                      0|
+|  2|    80|        10|                      0|                    0|                        0|                      0|
+|  5|    80|        10|                      0|                    0|                        0|                      0|
+| 10|    80|        10|                      0|                    0|                        0|                      0|
+|  2|   100|        10|                      0|                    0|                        0|                      0|
+|  5|   100|        10|                      0|                    0|                        0|                      0|
+| 10|   100|        10|                      0|                    0|                        0|                      0|
+|  2|     0|        50|                      0|                    0|                        0|                      0|
+|  5|     0|        50|                      0|                    0|                        0|                      0|
+| 10|     0|        50|                      0|                    0|                        0|                      0|
+|  2|    20|        50|                      0|                    0|                        0|                      0|
+|  5|    20|        50|                      0|                    0|                        0|                      0|
+| 10|    20|        50|                      0|                    0|                        0|                      0|
+|  2|    40|        50|                      0|                    0|                        0|                      0|
+|  5|    40|        50|                      0|                    0|                        0|                      0|
+| 10|    40|        50|                      0|                    0|                        0|                      0|
+|  2|    60|        50|                      0|                    0|                        0|                      0|
+|  5|    60|        50|                      0|                    0|                        0|                      0|
+| 10|    60|        50|                      0|                    0|                        0|                      0|
+|  2|    80|        50|                      0|                    0|                        0|                      0|
+|  5|    80|        50|                      0|                    0|                        0|                      0|
+| 10|    80|        50|                      0|                    0|                        0|                      0|
+|  2|   100|        50|                      0|                    0|                        0|                      0|
+|  5|   100|        50|                      0|                    0|                        0|                      0|
+| 10|   100|        50|                      0|                    0|                        0|                      0|
+
+
+``` r
+writeLines(capture.output(sessionInfo()), file.path(output_dir, 'session.txt'))
+sessionInfo()
+```
+
+```
+## R version 4.5.2 (2025-10-31)
+## Platform: aarch64-apple-darwin20
+## Running under: macOS Sequoia 15.6.1
+##
+## Matrix products: default
+## BLAS:   /System/Library/Frameworks/Accelerate.framework/Versions/A/Frameworks/vecLib.framework/Versions/A/libBLAS.dylib
+## LAPACK: /Library/Frameworks/R.framework/Versions/4.5-arm64/Resources/lib/libRlapack.dylib;  LAPACK version 3.12.1
+##
+## locale:
+## [1] C.UTF-8/C.UTF-8/C.UTF-8/C/C.UTF-8/C.UTF-8
+##
+## time zone: America/New_York
+## tzcode source: internal
+##
+## attached base packages:
+## [1] stats     graphics  grDevices utils     datasets  methods   base
+##
+## other attached packages:
+## [1] rstan_2.32.7       StanHeaders_2.39.1 flocker_1.1-1      testthat_3.3.2
+##
+## loaded via a namespace (and not attached):
+##  [1] gtable_0.3.6         tensorA_0.36.2.1     xfun_0.56
+##  [4] ggplot2_4.0.3        QuickJSR_1.11.0      processx_3.9.0
+##  [7] inline_0.3.21        lattice_0.22-7       callr_3.8.0
+## [10] vctrs_0.7.3          tools_4.5.2          generics_0.1.4
+## [13] stats4_4.5.2         curl_7.0.0           parallel_4.5.2
+## [16] tibble_3.3.1         pkgconfig_2.0.3      brms_2.23.0
+## [19] Matrix_1.7-4         checkmate_2.3.4      RColorBrewer_1.1-3
+## [22] S7_0.2.2             desc_1.4.3           distributional_0.8.1
+## [25] RcppParallel_6.2.1   assertthat_0.2.1     lifecycle_1.0.5
+## [28] compiler_4.5.2       farver_2.1.2         stringr_1.6.0
+## [31] Brobdingnag_1.2-9    brio_1.1.5           terra_1.8-93
+## [34] codetools_0.2-20     bayesplot_1.15.0     yaml_2.3.12
+## [37] pillar_1.11.1        MASS_7.3-65          bridgesampling_1.2-1
+## [40] boot_1.3-32          abind_1.4-8          nlme_3.1-168
+## [43] posterior_1.7.0      tidyselect_1.2.1     mvtnorm_1.4-2
+## [46] stringi_1.8.9        dplyr_1.2.1          rprojroot_2.1.1
+## [49] grid_4.5.2           cli_3.6.6            magrittr_2.0.5
+## [52] loo_2.10.1           pkgbuild_1.4.8       withr_3.0.3
+## [55] scales_1.4.0         backports_1.5.1      timechange_0.4.0
+## [58] lubridate_1.9.5      matrixStats_1.5.0    otel_0.2.0
+## [61] gridExtra_2.3.1      coda_0.19-4.1        evaluate_1.0.5
+## [64] knitr_1.51           V8_8.2.0             rstantools_2.7.1
+## [67] rlang_1.3.0          Rcpp_1.1.2           glue_1.8.1
+## [70] pkgload_1.5.0        jsonlite_2.0.0       R6_2.6.1
+```
+
+``` r
+output_dir
+```
+
+```
+## [1] "/private/tmp/flocker-bb-fixed-100"
+```

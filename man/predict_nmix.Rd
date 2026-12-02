@@ -41,8 +41,8 @@ A unit-by-visit-by-draw array of counts, retaining original names,
   singleton dimensions, and NA at unsampled visits.
 }
 \description{
-Generate replicated visit counts from a fitted Poisson-binomial N-mixture
-model, sharing one sampled abundance across all visits within each unit.
+Generate replicated visit counts from a fitted Poisson N-mixture model,
+sharing one sampled abundance across all visits within each unit.
 }
 \details{
 By default, abundance is drawn from its fitted Poisson distribution.
@@ -50,6 +50,8 @@ By default, abundance is drawn from its fitted Poisson distribution.
   exact conditional distribution given the observed visit counts. In either
   case, new binomial counts are drawn: conditioning does not reproduce the
   observed counts, and replicated counts can be smaller than observed counts.
+  For beta-binomial fits, each replicated visit also draws a detection
+  probability from the fitted beta distribution before drawing the count.
 
   For \code{new_data}, supplied counts are treated as observed histories only
   when conditioning. To predict at a visit without an observed count, supply

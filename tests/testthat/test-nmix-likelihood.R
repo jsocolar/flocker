@@ -50,7 +50,11 @@ test_that("auxiliary data reach a fixed Stan likelihood independently of visit r
   expect_true(rstan::stanc(model_code = a$code)$status)
   expect_identical(a$auxiliary$ff_unit_offsets, c(1L, 3L, 4L, 7L))
   expect_identical(a$auxiliary$ff_coef_offsets, c(1L, 4L, 5L, 7L))
-  for (name in names(a$auxiliary)) expect_equal(as.vector(a$data[[name]]), a$auxiliary[[name]])
+  # The binomial family does not declare ff_sum_count; it is passed only to
+  # the beta-binomial family.
+  for (name in setdiff(names(a$auxiliary), "ff_sum_count")) {
+    expect_equal(as.vector(a$data[[name]]), a$auxiliary[[name]])
+  }
   expect_equal(a$auxiliary$ff_coef_power, c(0, 1, 2, 0, 0, 1))
   expect_identical(dim(b$data$ff_coef_power), 1L)
   expect_equal(as.vector(b$data$ff_coef_power), 0)
@@ -124,4 +128,94 @@ test_that("compiled exact likelihood and gradients agree with independent calcul
     nmix_poisson_binomial_direct(counts[[2]], eta[3], log(5)) +
     nmix_poisson_binomial_direct(counts[[3]], eta[4:6], log(5))
   expect_equal(evaluate(counts, eta, log(5))$lp, expected, tolerance = 1e-10)
+})
+
+test_that("compiled beta-binomial likelihood agrees with independent sums", {
+  skip_on_cran()
+  skip_on_os("windows")
+  source <- paste(readLines(system.file("stan", "nmix_poisson_betabinomial.stan",
+    package = "flocker", mustWork = TRUE)), collapse = "\n")
+  code <- paste0("functions {", source, "}
+    data {
+      int<lower=1> T;
+      array[T] int<lower=0> y;
+      int<lower=1> ff_nunit;
+      array[ff_nunit + 1] int<lower=1> ff_unit_offsets;
+      array[ff_nunit] int<lower=0> ff_max_count;
+      array[ff_nunit] int<lower=0> ff_sum_count;
+      vector[ff_nunit] ff_log_factorial;
+      int<lower=1> ff_max_terms;
+    }
+    parameters {
+      vector[ff_nunit] lp_abund;
+      vector[T] mu;
+      vector[T] lp_kappa;
+    }
+    model {
+      target += nmix_poisson_betabinomial_lpmf(y | mu, lp_kappa,
+        lp_abund, ff_unit_offsets, ff_max_count, ff_sum_count,
+        ff_log_factorial, ff_max_terms);
+    }")
+  model <- rstan::stan_model(model_code = code)
+  cases <- list(
+    list(counts = list(c(2, 1, 3)), mu = qlogis(c(.25, .7, .45)),
+         log_kappa = log(c(2, 5, 10)), log_abund = log(8)),
+    list(counts = list(0, c(0, 2)), mu = qlogis(c(.4, .35, .8)),
+         log_kappa = log(c(4, 3, 7)), log_abund = log(c(1.5, 6)))
+  )
+  evaluate <- function(case) {
+    auxiliary <- nmix_binomial_auxiliary_data(case$counts)
+    data <- list(
+      T = length(unlist(case$counts)),
+      y = as.array(as.integer(unlist(case$counts))),
+      ff_nunit = auxiliary$ff_nunit,
+      ff_unit_offsets = as.array(auxiliary$ff_unit_offsets),
+      ff_max_count = as.array(auxiliary$ff_max_count),
+      ff_sum_count = as.array(auxiliary$ff_sum_count),
+      ff_log_factorial = as.array(auxiliary$ff_log_factorial),
+      ff_max_terms = 3000L
+    )
+    init <- list(lp_abund = as.array(case$log_abund),
+                 mu = as.array(case$mu),
+                 lp_kappa = as.array(case$log_kappa))
+    fit <- rstan::sampling(model, data = data, algorithm = "Fixed_param",
+      chains = 1, iter = 1, warmup = 0, init = list(init), refresh = 0)
+    pars <- c(case$log_abund, case$mu, case$log_kappa)
+    list(lp = rstan::log_prob(fit, pars),
+         grad = rstan::grad_log_prob(fit, pars))
+  }
+  reference <- function(case, pars) {
+    nunit <- length(case$counts)
+    nvisit <- length(case$mu)
+    log_abund <- pars[seq_len(nunit)]
+    mu <- pars[nunit + seq_len(nvisit)]
+    log_kappa <- pars[nunit + nvisit + seq_len(nvisit)]
+    sum(vapply(seq_len(nunit), function(u) {
+      start <- if (u == 1L) 1L else sum(lengths(case$counts[seq_len(u - 1L)])) + 1L
+      idx <- seq.int(start, length.out = length(case$counts[[u]]))
+      y <- case$counts[[u]]
+      n <- seq.int(max(y), 1000L)
+      alpha <- plogis(mu[idx]) * exp(log_kappa[idx])
+      beta <- (1 - plogis(mu[idx])) * exp(log_kappa[idx])
+      terms <- stats::dpois(n, exp(log_abund[u]), log = TRUE)
+      for (j in seq_along(y)) {
+        terms <- terms + lchoose(n, y[j]) +
+          lbeta(y[j] + alpha[j], n - y[j] + beta[j]) -
+          lbeta(alpha[j], beta[j])
+      }
+      matrixStats::logSumExp(terms)
+    }, numeric(1)))
+  }
+  for (case in cases) {
+    actual <- evaluate(case)
+    pars <- c(case$log_abund, case$mu, case$log_kappa)
+    expect_equal(actual$lp, reference(case, pars), tolerance = 2e-6)
+    gradient <- vapply(seq_along(pars), function(i) {
+      up <- down <- pars
+      up[i] <- up[i] + 1e-5
+      down[i] <- down[i] - 1e-5
+      (reference(case, up) - reference(case, down)) / 2e-5
+    }, numeric(1))
+    expect_equal(as.numeric(actual$grad), gradient, tolerance = 2e-5)
+  }
 })

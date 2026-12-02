@@ -16,22 +16,33 @@ test_that("fitted N-mixture components retain intrinsic dimensions and names", {
   expect_identical(dimnames(det), list(rownames(obs), colnames(obs), c("draw_4", "draw_2")))
   expect_true(all(is.na(det[1, 3, ])))
   expect_equal(unname(det[, 1, ]), stats::plogis(lp[c(1, 3), ]))
+  kappa <- format("kappa")
+  expect_identical(dim(kappa), c(2L, 3L, 2L))
+  expect_identical(dimnames(kappa), dimnames(det))
+  expect_true(all(is.na(kappa[1, 3, ])))
+  expected_kappa <- array(NA_real_, c(2, 3, 2))
+  expected_kappa[1, 1:2, ] <- exp(lp[1:2, ])
+  expected_kappa[2, 1:3, ] <- exp(lp[3:5, ])
+  expect_equal(unname(kappa), expected_kappa)
   expect_equal(unname(format("abund", response = FALSE)), lp[c(1, 3), ])
+  expect_equal(unname(format("kappa", response = FALSE)[, 1, ]), lp[c(1, 3), ])
   summary <- format("abund", summarise = TRUE)
   expect_equal(unname(summary[, 1]), c(1.5, 3.5))
   expect_equal(unname(summary[1, ]), c(1.5, 1.05, 1.95))
   expect_identical(colnames(summary), c("mean", "Q5", "Q95"))
+  expect_identical(dim(format("kappa", summarise = TRUE)), c(2L, 3L, 3L))
 })
 
 test_that("singleton dimensions and summary dimensions are retained", {
   d <- make_nmix_data(matrix(2, 1, 1), quiet = TRUE, newdata_checks = TRUE)
-  for (component in c("abund", "det")) {
+  for (component in c("abund", "det", "kappa")) {
     out <- format_nmix_fitted(matrix(log(2), 1, 1), component, d$metadata,
                               TRUE, FALSE, c(0.05, 0.95), 7)
     expect_identical(dim(out), if (component == "abund") c(1L, 1L) else c(1L, 1L, 1L))
     summary <- format_nmix_fitted(matrix(log(2), 1, 1), component, d$metadata,
                                   TRUE, TRUE, c(0.05, 0.95), 7)
-    expect_equal(as.vector(summary), rep(if (component == "abund") 2 else 2 / 3, 3))
+    expected <- if (component == "det") 2 / 3 else 2
+    expect_equal(as.vector(summary), rep(expected, 3))
     expect_identical(dim(summary), if (component == "abund") c(1L, 3L) else c(1L, 1L, 3L))
   }
   expect_error(fitted_nmix(d), "returned by nmix")

@@ -20,14 +20,15 @@ fitted_nmix(
 \arguments{
 \item{nmix_fit}{A fitted model returned by \code{nmix()}.}
 
-\item{components}{Components to return: \code{"abund"} and/or \code{"det"}.}
+\item{components}{Components to return: \code{"abund"} and/or
+\code{"det"}; beta-binomial fits also support \code{"kappa"}.}
 
 \item{new_data}{Optional formatted data from \code{make_nmix_data()}.
 Both model data and data made with \code{newdata_checks = TRUE} are accepted.
 If NULL, use the fitted data.}
 
-\item{response}{Return expected abundance and detection probabilities
-(TRUE), or log abundance and logit detection (FALSE).}
+\item{response}{Return abundance, detection probability, and kappa on
+their natural scales (TRUE), or their linear predictors (FALSE).}
 
 \item{summarise}{Return posterior means and credible interval bounds instead
 of individual draws.}
@@ -45,15 +46,15 @@ and NA excludes them.}
 to \code{brms::prepare_predictions()}.}
 }
 \value{
-A named list. \code{abund} is a unit-by-draw matrix; \code{det} is a
-  unit-by-visit-by-draw array, with NA at unsampled visits. Original unit and
-  visit names are preserved. With \code{summarise = TRUE}, the final dimension
-  instead contains \code{mean} and the requested quantiles. Dimensions are
-  retained for single units, visits, and draws.
+A named list. \code{abund} is a unit-by-draw matrix; \code{det}
+  and, for beta-binomial fits, \code{kappa} are unit-by-visit-by-draw arrays,
+  with NA at unsampled visits. With
+  \code{summarise = TRUE}, the final dimension instead contains \code{mean} and
+  the requested quantiles. Original unit and visit names are preserved, and
+  singleton dimensions are retained. These are fitted parameters, not draws
+  of latent abundance or predicted counts.
 }
 \description{
-Extract expected abundance and detection probabilities from a fitted
-Poisson-binomial N-mixture model. These are model parameters, not draws of
-latent abundance or predicted counts, and do not condition latent abundance
-on the observed visit history.
+Extract abundance, detection, and (for beta-binomial fits) concentration
+parameters from a fitted Poisson N-mixture model.
 }

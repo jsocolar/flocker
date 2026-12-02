@@ -1,7 +1,7 @@
 #' Get posterior count predictions from an N-mixture model
 #'
-#' Generate replicated visit counts from a fitted Poisson-binomial N-mixture
-#' model, sharing one sampled abundance across all visits within each unit.
+#' Generate replicated visit counts from a fitted Poisson N-mixture model,
+#' sharing one sampled abundance across all visits within each unit.
 #' @inheritParams fitted_nmix
 #' @inheritParams get_N
 #' @return A unit-by-visit-by-draw array of counts, retaining original names,
@@ -11,6 +11,8 @@
 #'   exact conditional distribution given the observed visit counts. In either
 #'   case, new binomial counts are drawn: conditioning does not reproduce the
 #'   observed counts, and replicated counts can be smaller than observed counts.
+#'   For beta-binomial fits, each replicated visit also draws a detection
+#'   probability from the fitted beta distribution before drawing the count.
 #'
 #'   For \code{new_data}, supplied counts are treated as observed histories only
 #'   when conditioning. To predict at a visit without an observed count, supply
@@ -39,6 +41,14 @@ predict_nmix <- function(nmix_fit, draw_ids = NULL, history_condition = FALSE,
   # abundances for every visit in the corresponding array slice.
   sizes <- abundance[, rep(seq_len(ncol(abundance)), each = dim(out)[2]), drop = FALSE]
   visited <- !is.na(out)
-  out[visited] <- stats::rbinom(sum(visited), sizes[visited], stats::plogis(out[visited]))
+  beta_binomial <- identical(attr(nmix_fit, "flocker_nmix_family"),
+                             "poisson_betabinomial")
+  if (beta_binomial) {
+    shapes <- nmix_betabinomial_shapes(out[visited], lps$kappa[visited])
+    det_prob <- stats::rbeta(sum(visited), shapes$alpha, shapes$beta)
+  } else {
+    det_prob <- stats::plogis(out[visited])
+  }
+  out[visited] <- stats::rbinom(sum(visited), sizes[visited], det_prob)
   out
 }
