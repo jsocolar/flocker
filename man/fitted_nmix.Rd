@@ -27,7 +27,7 @@ fitted_nmix(
 Both model data and data made with \code{newdata_checks = TRUE} are accepted.
 If NULL, use the fitted data.}
 
-\item{response}{Return abundance, detection probability, and precision on
+\item{response}{Return abundance, detection probability, and kappa on
 their natural scales (TRUE), or their linear predictors (FALSE).}
 
 \item{summarise}{Return posterior means and credible interval bounds instead
@@ -55,6 +55,6 @@ A named list. \code{abund} is a unit-by-draw matrix; \code{det}
   of latent abundance or predicted counts.
 }
 \description{
-Extract abundance, detection, and (for beta-binomial fits) precision
+Extract abundance, detection, and (for beta-binomial fits) concentration
 parameters from a fitted Poisson N-mixture model.
 }

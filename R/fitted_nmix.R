@@ -1,6 +1,6 @@
 #' Fitted abundance and detection parameters
 #'
-#' Extract abundance, detection, and (for beta-binomial fits) precision
+#' Extract abundance, detection, and (for beta-binomial fits) concentration
 #' parameters from a fitted Poisson N-mixture model.
 #' @param nmix_fit A fitted model returned by \code{nmix()}.
 #' @param components Components to return: \code{"abund"} and/or
@@ -8,7 +8,7 @@
 #' @param new_data Optional formatted data from \code{make_nmix_data()}.
 #'   Both model data and data made with \code{newdata_checks = TRUE} are accepted.
 #'   If NULL, use the fitted data.
-#' @param response Return abundance, detection probability, and precision on
+#' @param response Return abundance, detection probability, and kappa on
 #'   their natural scales (TRUE), or their linear predictors (FALSE).
 #' @param summarise Return posterior means and credible interval bounds instead
 #'   of individual draws.

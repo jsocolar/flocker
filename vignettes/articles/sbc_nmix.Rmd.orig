@@ -20,6 +20,7 @@ library(flocker)
 library(brms)
 library(SBC)
 set.seed(1)
+cores_per_fit <- min(4L, future::availableCores())
 ```
 
 ## Scope
@@ -81,7 +82,8 @@ generator <- SBC_generator_function(nmix_generator,
 datasets <- generate_datasets(generator, params$n_sims)
 backend <- SBC_backend_cmdstan_sample(cmdstanr::cmdstan_model(model_name))
 # Cache plots and diagnostics, not thousands of posterior draws.
-results <- compute_SBC(datasets, backend, keep_fits = FALSE)
+results <- compute_SBC(datasets, backend, cores_per_fit = cores_per_fit,
+                       keep_fits = FALSE)
 plot_ecdf(results)
 plot_rank_hist(results)
 plot_ecdf_diff(results)
@@ -161,7 +163,7 @@ betabinomial_backend <- SBC_backend_cmdstan_sample(
   cmdstanr::cmdstan_model(betabinomial_model_name))
 # Cache plots and diagnostics, not thousands of posterior draws.
 betabinomial_results <- compute_SBC(betabinomial_datasets,
-  betabinomial_backend, keep_fits = FALSE)
+  betabinomial_backend, cores_per_fit = cores_per_fit, keep_fits = FALSE)
 plot_ecdf(betabinomial_results)
 plot_rank_hist(betabinomial_results)
 plot_ecdf_diff(betabinomial_results)

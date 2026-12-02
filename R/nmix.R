@@ -14,16 +14,17 @@ nmix_family_error <- function() {
 #' @param data2 Additional data passed to brms, such as covariance matrices.
 #' @param prior A \code{brmsprior} object. Detection uses the main brms
 #'   parameter (omit \code{dpar}); abundance uses \code{dpar = "abund"};
-#'   beta-binomial precision uses \code{dpar = "kappa"}.
+#'   beta-binomial concentration uses \code{dpar = "kappa"}.
 #' @param threads Must be NULL; threading is not currently supported.
 #' @param ... Additional arguments passed to \code{brms::brm()}, or the
 #'   corresponding brms function for code, data, or prior inspection.
 #' @param family The likelihood family: \code{"poisson_binomial"} (the
 #'   default) or \code{"poisson_betabinomial"}. The latter uses independent
 #'   beta-binomial detection at each visit.
-#' @param f_kappa A one-sided formula for log beta-binomial precision.
+#' @param f_kappa A one-sided formula for log beta-binomial concentration
+#'   (log \code{kappa}).
 #'   It is used only with \code{family = "poisson_betabinomial"} and defaults
-#'   to an intercept-only model. Precision is parameterized as
+#'   to an intercept-only model. Concentration is parameterized as
 #'   \code{kappa = exp(eta)} with detection shapes \code{alpha = p * kappa} and
 #'   \code{beta = (1 - p) * kappa}, where \code{p = plogis(f_det)}.
 #' @param max_terms Maximum number of abundance values summed per unit for the
@@ -32,7 +33,7 @@ nmix_family_error <- function() {
 #'   100 times the largest observed count in the data, with a minimum of 100.
 #' @details Autoregressive terms are not supported.
 #'
-#'   Detection and beta-binomial precision intercepts and group/spline standard
+#'   Detection and beta-binomial \code{kappa} intercepts and group/spline standard
 #'   deviations default to \code{student_t(3, 0, 2.5)}, independently of
 #'   observed counts. Standard deviations are positive.
 #'   Other defaults come from brms; in particular, the abundance intercept has
@@ -168,7 +169,7 @@ nmix_ <- function(output, f_abund, f_det, data, data2, prior, threads,
     stop("f_kappa cannot use reserved ff_ columns as predictors.")
   }
   if (beta_binomial && "." %in% all.vars(f_kappa)) {
-    stop("List precision covariates explicitly; ~ . would include auxiliary columns.")
+    stop("List kappa covariates explicitly; ~ . would include auxiliary columns.")
   }
   if (any(c("formula", "family", "stanvars") %in% names(dots))) {
     stop("nmix() supplies formula, family, and stanvars internally.")

@@ -1,7 +1,7 @@
 nmix_betabinomial_shapes <- function(det_lp, log_kappa) {
   if (!is.numeric(det_lp) || !is.numeric(log_kappa) ||
       length(det_lp) != length(log_kappa) || !length(det_lp)) {
-    stop("Detection and log precision predictors must have the same positive length.")
+    stop("Detection and log-kappa predictors must have the same positive length.")
   }
   alpha <- exp(log_inv_logit(det_lp) + log_kappa)
   beta <- exp(log1m_inv_logit(det_lp) + log_kappa)
@@ -29,7 +29,7 @@ nmix_poisson_betabinomial_series <- function(
     stop("log_abundance must be a finite number or -Inf.")
   }
   if (length(det_lp) != length(y) || length(log_kappa) != length(y)) {
-    stop("Detection and precision predictors must match the observed visits.")
+    stop("Detection and kappa predictors must match the observed visits.")
   }
   if (length(max_terms) != 1L || is.na(max_terms) || !is.finite(max_terms) ||
       max_terms < 1 || max_terms != floor(max_terms)) {
@@ -134,7 +134,7 @@ nmix_poisson_betabinomial_abundance <- function(
   if (length(dim(det_lp)) != 2L || length(dim(log_kappa)) != 2L ||
       !identical(dim(det_lp), dim(log_kappa)) ||
       nrow(det_lp) != length(y) || ncol(det_lp) != length(log_abundance)) {
-    stop("Detection and precision predictors must be visit-by-draw matrices.")
+    stop("Detection and kappa predictors must be visit-by-draw matrices.")
   }
   if (!is_one_logical(sample)) stop("sample must be TRUE or FALSE.")
   if (length(max_terms) != 1L || !is.finite(max_terms) ||
@@ -161,7 +161,7 @@ nmix_poisson_betabinomial_log_lik <- function(
   if (length(dim(det_lp)) != 2L || length(dim(log_kappa)) != 2L ||
       !identical(dim(det_lp), dim(log_kappa)) ||
       nrow(det_lp) != length(y) || ncol(det_lp) != length(log_abundance)) {
-    stop("Detection and precision predictors must be visit-by-draw matrices.")
+    stop("Detection and kappa predictors must be visit-by-draw matrices.")
   }
   vapply(seq_along(log_abundance), function(d) {
     nmix_poisson_betabinomial_series(

@@ -73,7 +73,7 @@ not currently supported.}
 
 \item{prior}{A \code{brmsprior} object. Detection uses the main brms
 parameter (omit \code{dpar}); abundance uses \code{dpar = "abund"};
-beta-binomial precision uses \code{dpar = "kappa"}.}
+beta-binomial concentration uses \code{dpar = "kappa"}.}
 
 \item{threads}{Must be NULL; threading is not currently supported.}
 
@@ -84,9 +84,10 @@ corresponding brms function for code, data, or prior inspection.}
 default) or \code{"poisson_betabinomial"}. The latter uses independent
 beta-binomial detection at each visit.}
 
-\item{f_kappa}{A one-sided formula for log beta-binomial precision.
+\item{f_kappa}{A one-sided formula for log beta-binomial concentration
+(log \code{kappa}).
 It is used only with \code{family = "poisson_betabinomial"} and defaults
-to an intercept-only model. Precision is parameterized as
+to an intercept-only model. Concentration is parameterized as
 \code{kappa = exp(eta)} with detection shapes \code{alpha = p * kappa} and
 \code{beta = (1 - p) * kappa}, where \code{p = plogis(f_det)}.}
 
@@ -106,7 +107,7 @@ Fit Poisson abundance with either binomial or beta-binomial detection.
 \details{
 Autoregressive terms are not supported.
 
-  Detection and beta-binomial precision intercepts and group/spline standard
+  Detection and beta-binomial \code{kappa} intercepts and group/spline standard
   deviations default to \code{student_t(3, 0, 2.5)}, independently of
   observed counts. Standard deviations are positive.
   Other defaults come from brms; in particular, the abundance intercept has
