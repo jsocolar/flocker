@@ -250,7 +250,7 @@ flock_ <- function(output, f_occ, f_det, flocker_data, data2 = NULL,
   
   if (metadata$type == "single") {
     f_det_use <- set_formula_response(
-      detection_formula, quote(ff_y | vint(ff_n_unit, ff_unit_start, ff_Q)))
+      detection_formula, quote(ff_y | vint(ff_unit_size, ff_Q)))
     if(brms::is.brmsformula(f_det)) {
       f_use <- f_det
       f_use$formula <- f_det_use
@@ -288,7 +288,7 @@ flock_ <- function(output, f_occ, f_det, flocker_data, data2 = NULL,
   } else if (metadata$type %in% c("twolevel_single", "augmented")) {
     f_det_use <- set_formula_response(
       detection_formula,
-      quote(ff_y | vint(ff_n_group, ff_group_start, ff_n_unit, ff_unit_start, ff_Q, ff_group_Q)))
+      quote(ff_y | vint(ff_group_size, ff_unit_size, ff_Q, ff_group_Q)))
     if (brms::is.brmsformula(f_det)) {
       f_use <- f_det
       f_use$formula <- f_det_use
@@ -305,7 +305,7 @@ flock_ <- function(output, f_occ, f_det, flocker_data, data2 = NULL,
   } else if (metadata$type == "multi") {
     f_det_use <- set_formula_response(
       detection_formula,
-      quote(ff_y | vint(ff_n_series, ff_series_start, ff_n_unit, ff_unit_start, ff_Q)))
+      quote(ff_y | vint(ff_series_size, ff_unit_size, ff_Q)))
     if (brms::is.brmsformula(f_det)) {
       f_use <- f_det
       f_use$formula <- f_det_use

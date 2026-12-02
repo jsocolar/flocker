@@ -1,5 +1,10 @@
 # flocker 2.0 (development)
 
+* Occupancy likelihoods now use local block lengths, allowing contiguous slices
+  of complete units, series, or second-level groups to be evaluated independently.
+  This prepares for block-based threading; threading is not enabled here.
+  The rep-constant `single_C` format is unchanged.
+
 * Added adaptively truncated Poisson beta-binomial N-mixture fitting via
   `nmix(..., family = "poisson_betabinomial")`, with a log-`kappa` formula.
   `fitted_nmix()`, `predict_nmix()`, `get_N()`, `log_lik_nmix()`, and the LOO
@@ -13,7 +18,6 @@
 
 * Added `predict_nmix()` for replicated visit counts, sharing latent abundance
   within units and optionally conditioning abundance on observed histories.
-
 * Anecdotal results suggest significant efficiency gains for multiseason and
   data-augmented models under the new data format and likelihood implementations.
   The full SBC workflow completed in approximately half its previous wall time;
