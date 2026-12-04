@@ -63,6 +63,37 @@ nmix_poisson_betabinomial <- function() {
              "ff_log_factorial", "ff_max_terms"))
 }
 
+nmix_negbin2_binomial <- function() {
+  brms::custom_family("nmix_negbin2_binomial",
+    dpars = c("mu", "alpha", "abund"),
+    links = c("identity", "log", "identity"), type = "int",
+    loop = FALSE,
+    vars = c("ff_unit_offsets", "ff_coef_offsets", "ff_max_count",
+             "ff_log_factorial", "ff_log_coef"))
+}
+
+nmix_negbin2_binomial_stanvars <- function(auxiliary) {
+  source <- paste(readLines(system.file("stan", "nmix_negbin2_binomial.stan",
+    package = "flocker", mustWork = TRUE)), collapse = "\n")
+  declarations <- c(
+    ff_nunit = "int<lower=1> ff_nunit;",
+    ff_ncoef = "int<lower=1> ff_ncoef;",
+    ff_unit_offsets = "array[ff_nunit + 1] int<lower=1> ff_unit_offsets;",
+    ff_coef_offsets = "array[ff_nunit + 1] int<lower=1> ff_coef_offsets;",
+    ff_max_count = "array[ff_nunit] int<lower=0> ff_max_count;",
+    ff_log_factorial = "vector[ff_nunit] ff_log_factorial;",
+    ff_log_coef = "vector[ff_ncoef] ff_log_coef;"
+  )
+  vars <- brms::stanvar(scode = source, block = "functions")
+  for (name in names(declarations)) {
+    value <- auxiliary[[name]]
+    if (!name %in% c("ff_nunit", "ff_ncoef")) value <- as.array(value)
+    vars <- vars + brms::stanvar(value, name,
+      scode = declarations[[name]], block = "data")
+  }
+  vars
+}
+
 nmix_poisson_betabinomial_stanvars <- function(auxiliary, max_terms) {
   source <- paste(readLines(system.file("stan", "nmix_poisson_betabinomial.stan",
     package = "flocker", mustWork = TRUE)), collapse = "\n")

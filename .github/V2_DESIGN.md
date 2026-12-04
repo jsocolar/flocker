@@ -623,24 +623,30 @@ arrays, preserving names and missing visits. `log_lik_nmix()` returns exact
 marginal likelihoods as a draw-by-unit matrix. `loo_nmix()` leaves out complete
 unit histories, retaining chain membership when thinning and computing relative
 ESS on likelihoods scaled within each unit. `loo_compare_nmix()` requires the
-same ordered counts and missing visits across models. Negative-binomial and ZIP
-abundance, and beta-binomial detection remain
-subsequent increments. Retain ff_Q in N-mixture data to support future ZIP abundance.
+same ordered counts and missing visits across models. NB2-binomial abundance is
+also supported by an exact Haines falling-factorial marginalization. Its inverse
+shape `alpha = 1 / phi` has a half-t(3, 0, 1) prior on the baseline value, with
+the Poisson model at the boundary `alpha = 0`; log-alpha slopes default to
+normal(0, 1). ZIP abundance remains a future increment. Retain ff_Q in
+N-mixture data to support it.
 
 ### N-mixture function boundaries
 
-`simulate_nmix_data()` generates single-season Poisson-binomial counts with
-unit and visit covariates, fixed user-supplied coefficients, and optional ragged
-visits. It returns latent abundance and probabilities alongside formatter inputs;
-it does not yet simulate group effects. `sbc_nmix.Rmd.orig` draws coefficients
-from explicit matching priors and checks all five coefficients with SBC. Run
+`simulate_nmix_data()` generates single-season Poisson-binomial, Poisson
+beta-binomial, and NB2-binomial counts with unit and visit covariates, fixed
+user-supplied coefficients, and optional ragged visits. It returns latent
+abundance and probabilities alongside formatter inputs; it does not yet
+simulate group effects. `sbc_nmix.Rmd.orig` draws coefficients from explicit
+matching priors and checks them with SBC. Run
 `cache_vignettes("sbc_nmix", render_html = TRUE)` to generate the cached article
 and plots; the full calibration run is separate from ordinary package tests.
 
 Use `nmix_<mixing>_<detection>` for a model-specific family, with
 `_unit_lpmf`, `_lpmf`, and `_stanvars` suffixes for its unit likelihood,
-packed likelihood, and Stan integration. The current implementation is
-`nmix_poisson_binomial`, stored in `nmix_poisson_binomial.stan`.
+packed likelihood, and Stan integration. Implemented families are
+`nmix_poisson_binomial` and `nmix_negbin2_binomial`, stored in their matching
+Stan files; the adaptive beta-binomial likelihood is in
+`nmix_poisson_betabinomial.stan`.
 
 The currently shared helpers are:
 

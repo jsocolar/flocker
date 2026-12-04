@@ -21,7 +21,7 @@ get_N(
 \item{draw_ids}{Optional indices of posterior draws to use.}
 
 \item{history_condition}{Condition on the observed visit history (TRUE), or
-use the fitted Poisson abundance distribution without directly conditioning
+use the fitted abundance distribution without directly conditioning
 on that history (FALSE). Model parameters always come from the fitted
 posterior, including when this argument is FALSE.}
 
@@ -47,11 +47,13 @@ A unit-by-draw matrix, retaining unit names and singleton
   abundance uncertainty.
 }
 \description{
-Reconstruct latent abundance for a fitted Poisson N-mixture model,
+Reconstruct latent abundance for a fitted N-mixture model,
 optionally conditioning on each unit's observed visit counts.
 }
 \details{
-Missing visits are omitted. For beta-binomial fits, conditioning
+Missing visits are omitted. NB2 fits use the corresponding
+  negative-binomial abundance distribution when not conditioning and an
+  exact finite mixture when conditioning. For beta-binomial fits, conditioning
   uses an adaptively truncated abundance sum with the fitted \code{max_terms}
   cap and the same per-unit error tolerance as the likelihood.
 }

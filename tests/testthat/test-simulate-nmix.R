@@ -51,6 +51,22 @@ test_that("beta-binomial N-mixture simulation draws visit probabilities", {
                                ragged$event_covs, quiet = TRUE))
 })
 
+test_that("NB2-binomial simulation draws abundance from the requested mixing law", {
+  coefs <- c(abund_intercept = log(10), abund_slope_unit = 0,
+             det_intercept = 0, det_slope_unit = 0, det_slope_visit = 0,
+             alpha_intercept = log(2), alpha_slope_unit = 0)
+  covariates <- list(uc1 = rep(0, 30000), ec1 = matrix(0, 30000, 2))
+  sim <- simulate_nmix_data(30000, 2, params = coefs, covariates = covariates,
+                            family = "negbin2_binomial", seed = 22)
+  expect_equal(sim$alpha, matrix(2, 30000, 2, dimnames = dimnames(sim$obs)))
+  expect_true(all(sim$obs <= sim$abundance))
+  expect_lt(abs(mean(sim$abundance) - 10), .2)
+  expect_lt(abs(var(sim$abundance) - 210), 4)
+  expect_identical(is.na(sim$obs), is.na(sim$alpha))
+  expect_silent(make_nmix_data(sim$obs, sim$unit_covs, sim$event_covs,
+                               quiet = TRUE))
+})
+
 test_that("simulated counts have Poisson-binomial moments and shared abundance", {
   coefs <- c(abund_intercept = log(6), abund_slope_unit = 0,
              det_intercept = qlogis(.4), det_slope_unit = 0, det_slope_visit = 0)

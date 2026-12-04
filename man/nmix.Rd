@@ -15,8 +15,9 @@ nmix(
   prior = NULL,
   threads = NULL,
   ...,
-  family = c("poisson_binomial", "poisson_betabinomial"),
+  family = c("poisson_binomial", "poisson_betabinomial", "negbin2_binomial"),
   f_kappa = ~1,
+  f_alpha = ~1,
   max_terms = NULL
 )
 
@@ -28,8 +29,9 @@ nmix_stancode(
   prior = NULL,
   threads = NULL,
   ...,
-  family = c("poisson_binomial", "poisson_betabinomial"),
+  family = c("poisson_binomial", "poisson_betabinomial", "negbin2_binomial"),
   f_kappa = ~1,
+  f_alpha = ~1,
   max_terms = NULL
 )
 
@@ -41,8 +43,9 @@ nmix_standata(
   prior = NULL,
   threads = NULL,
   ...,
-  family = c("poisson_binomial", "poisson_betabinomial"),
+  family = c("poisson_binomial", "poisson_betabinomial", "negbin2_binomial"),
   f_kappa = ~1,
+  f_alpha = ~1,
   max_terms = NULL
 )
 
@@ -54,8 +57,9 @@ get_nmix_prior(
   prior = NULL,
   threads = NULL,
   ...,
-  family = c("poisson_binomial", "poisson_betabinomial"),
+  family = c("poisson_binomial", "poisson_betabinomial", "negbin2_binomial"),
   f_kappa = ~1,
+  f_alpha = ~1,
   max_terms = NULL
 )
 }
@@ -73,7 +77,9 @@ not currently supported.}
 
 \item{prior}{A \code{brmsprior} object. Detection uses the main brms
 parameter (omit \code{dpar}); abundance uses \code{dpar = "abund"};
-beta-binomial concentration uses \code{dpar = "kappa"}.}
+beta-binomial concentration uses \code{dpar = "kappa"}.
+The NB2 inverse shape uses \code{dpar = "alpha"}; user-supplied brms
+priors for this parameter act on its log-link scale.}
 
 \item{threads}{Must be NULL; threading is not currently supported.}
 
@@ -81,8 +87,8 @@ beta-binomial concentration uses \code{dpar = "kappa"}.}
 corresponding brms function for code, data, or prior inspection.}
 
 \item{family}{The likelihood family: \code{"poisson_binomial"} (the
-default) or \code{"poisson_betabinomial"}. The latter uses independent
-beta-binomial detection at each visit.}
+default), \code{"poisson_betabinomial"}, or \code{"negbin2_binomial"}.
+The latter uses NB2 abundance mixing with binomial detection.}
 
 \item{f_kappa}{A one-sided formula for log beta-binomial concentration
 (log \code{kappa}).
@@ -90,6 +96,10 @@ It is used only with \code{family = "poisson_betabinomial"} and defaults
 to an intercept-only model. Concentration is parameterized as
 \code{kappa = exp(eta)} with detection shapes \code{alpha = p * kappa} and
 \code{beta = (1 - p) * kappa}, where \code{p = plogis(f_det)}.}
+
+\item{f_alpha}{A one-sided formula for log NB2 inverse shape
+(\code{alpha = 1 / phi}). It is used only with
+\code{family = "negbin2_binomial"} and defaults to an intercept-only model.}
 
 \item{max_terms}{Maximum number of abundance values summed per unit for the
 beta-binomial family. If the requested error bound is not met before this
@@ -102,7 +112,7 @@ limit, the likelihood rejects the parameter state. By default this is
   The inspection helpers return Stan code, Stan data, or a prior table.
 }
 \description{
-Fit Poisson abundance with either binomial or beta-binomial detection.
+Fit Poisson or negative-binomial abundance with binomial or beta-binomial detection.
 }
 \details{
 Autoregressive terms are not supported.
@@ -110,12 +120,20 @@ Autoregressive terms are not supported.
   Detection and beta-binomial \code{kappa} intercepts and group/spline standard
   deviations default to \code{student_t(3, 0, 2.5)}, independently of
   observed counts. Standard deviations are positive.
+  NB2 inverse shape \code{alpha} has a half-\emph{t}(3, 0, 1) prior on its
+  baseline value, favoring the Poisson boundary \code{alpha = 0} while
+  allowing substantial overdispersion. Its formula uses a log link; slopes
+  default to \code{normal(0, 1)} and group/spline standard deviations to
+  \code{student_t(3, 0, 1)}, unless overridden. The formula must
+  include an intercept; the half-t applies to baseline alpha at centered
+  covariate values.
   Other defaults come from brms; in particular, the abundance intercept has
-  a flat prior. Supply \code{prior} to override these defaults and inspect
-  them with \code{get_nmix_prior()}.
+  a flat prior. Supply \code{prior} to override brms priors and inspect them
+  with \code{get_nmix_prior()}. That helper attaches the transformed alpha
+  prior description as the \code{flocker_custom_prior} attribute.
 
-  The custom families use identity links internally: predictors represent
-  logit detection, log kappa, and log abundance. Native brms
+  The custom families use identity links internally for detection, kappa,
+  and abundance predictors; NB2 alpha uses a log link. Native brms
   linear-predictor output therefore remains on those scales. Use
   \code{fitted_nmix()} for
   fitted parameters, \code{get_N()} for latent abundance, and

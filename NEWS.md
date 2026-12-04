@@ -1,5 +1,10 @@
 # flocker 2.0 (development)
 
+* Added exact NB2-binomial N-mixture likelihoods using the Haines
+  falling-factorial marginalization, with inverse shape `alpha = 1 / phi` and
+  `f_alpha` distributional regression. Post-processing and simulation support
+  are included; the default prior on baseline alpha is half-t(3, 0, 1).
+
 * Occupancy likelihoods now use local block lengths, allowing contiguous slices
   of complete units, series, or second-level groups to be evaluated independently.
   This prepares for block-based threading; threading is not enabled here.

@@ -21,14 +21,17 @@ fitted_nmix(
 \item{nmix_fit}{A fitted model returned by \code{nmix()}.}
 
 \item{components}{Components to return: \code{"abund"} and/or
-\code{"det"}; beta-binomial fits also support \code{"kappa"}.}
+\code{"det"}; beta-binomial fits also support \code{"kappa"}, and
+NB2 fits support \code{"alpha"}.}
 
 \item{new_data}{Optional formatted data from \code{make_nmix_data()}.
 Both model data and data made with \code{newdata_checks = TRUE} are accepted.
 If NULL, use the fitted data.}
 
-\item{response}{Return abundance, detection probability, and kappa on
-their natural scales (TRUE), or their linear predictors (FALSE).}
+\item{response}{Return abundance, detection probability, kappa, and alpha on
+their natural scales (TRUE), or their linear predictors (FALSE). For NB2,
+the natural-scale component is inverse shape \code{alpha}; its predictor
+is \code{log(alpha)}.}
 
 \item{summarise}{Return posterior means and credible interval bounds instead
 of individual draws.}
@@ -47,14 +50,15 @@ to \code{brms::prepare_predictions()}.}
 }
 \value{
 A named list. \code{abund} is a unit-by-draw matrix; \code{det}
-  and, for beta-binomial fits, \code{kappa} are unit-by-visit-by-draw arrays,
-  with NA at unsampled visits. With
+  and, for beta-binomial fits, \code{kappa} are unit-by-visit-by-draw
+  arrays; for NB2 fits, \code{alpha} is unit-by-draw. Missing visits remain
+  NA in visit-level components. With
   \code{summarise = TRUE}, the final dimension instead contains \code{mean} and
   the requested quantiles. Original unit and visit names are preserved, and
   singleton dimensions are retained. These are fitted parameters, not draws
   of latent abundance or predicted counts.
 }
 \description{
-Extract abundance, detection, and (for beta-binomial fits) concentration
-parameters from a fitted Poisson N-mixture model.
+Extract abundance, detection, beta-binomial concentration, and NB2 inverse
+shape parameters from a fitted N-mixture model.
 }
