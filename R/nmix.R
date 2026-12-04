@@ -43,9 +43,9 @@ nmix_family_error <- function() {
 #'   observed counts. Standard deviations are positive.
 #'   NB2 inverse shape \code{alpha} has a half-\emph{t}(3, 0, 1) prior on its
 #'   baseline value, favoring the Poisson boundary \code{alpha = 0} while
-#'   allowing substantial overdispersion. Its formula uses a log link; slopes
-#'   default to \code{normal(0, 1)} and group/spline standard deviations to
-#'   \code{student_t(3, 0, 1)}, unless overridden. The formula must
+#'   allowing substantial overdispersion. Its formula uses a log link. Slopes
+#'   and group/spline standard deviations use brms defaults unless overridden.
+#'   The formula must
 #'   include an intercept; the half-t applies to baseline alpha at centered
 #'   covariate values.
 #'   Other defaults come from brms; in particular, the abundance intercept has
@@ -282,25 +282,6 @@ nmix_ <- function(output, f_abund, f_det, data, data2, prior, threads,
     }
   }
   if (negbin2_binomial) {
-    alpha_effects <- available[available$dpar == "alpha" &
-      available$nlpar == "" & available$class %in% c("b", "sd", "sds"), ]
-    if (any(alpha_effects$class == "b")) {
-      defaults <- if (is.null(defaults)) {
-        brms::set_prior("normal(0, 1)", class = "b", dpar = "alpha")
-      } else c(defaults,
-        brms::set_prior("normal(0, 1)", class = "b", dpar = "alpha"))
-    }
-    sd_effects <- alpha_effects[alpha_effects$class %in% c("sd", "sds"),
-      c("class", "group"), drop = FALSE]
-    class(sd_effects) <- "data.frame"
-    sd_effects <- unique(sd_effects)
-    for (i in seq_len(nrow(sd_effects))) {
-      prior_args <- list(prior = "student_t(3, 0, 1)",
-        class = sd_effects$class[i], dpar = "alpha")
-      if (nzchar(sd_effects$group[i])) prior_args$group <- sd_effects$group[i]
-      p <- do.call(brms::set_prior, prior_args)
-      defaults <- if (is.null(defaults)) p else c(defaults, p)
-    }
     # A half-t prior on alpha is specified on the response scale. Since alpha
     # has a log link, add the change-of-variables term for the baseline.
     alpha_prior <- if (is.null(prior)) prior else

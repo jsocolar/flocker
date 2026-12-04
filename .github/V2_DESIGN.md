@@ -626,8 +626,8 @@ ESS on likelihoods scaled within each unit. `loo_compare_nmix()` requires the
 same ordered counts and missing visits across models. NB2-binomial abundance is
 also supported by an exact Haines falling-factorial marginalization. Its inverse
 shape `alpha = 1 / phi` has a half-t(3, 0, 1) prior on the baseline value, with
-the Poisson model at the boundary `alpha = 0`; log-alpha slopes default to
-normal(0, 1). ZIP abundance remains a future increment. Retain ff_Q in
+the Poisson model at the boundary `alpha = 0`. Slopes and group-level scales
+retain brms defaults. ZIP abundance remains a future increment. Retain ff_Q in
 N-mixture data to support it.
 
 ### N-mixture function boundaries

@@ -56,7 +56,6 @@ test_that("NB2 Stan family uses alpha and the half-t prior", {
   expect_equal(as.vector(standata$ff_log_coef), d$auxiliary$ff_log_coef)
   slope_code <- nmix_stancode(~ x, ~ 1, d, family = "negbin2_binomial",
                               f_alpha = ~ x)
-  expect_match(slope_code, "normal_lpdf(b_alpha | 0, 1)", fixed = TRUE)
   expect_true(rstan::stanc(model_code = slope_code)$status)
   prior_table <- get_nmix_prior(~ x, ~ 1, d, family = "negbin2_binomial")
   expect_identical(attr(prior_table, "flocker_custom_prior"),

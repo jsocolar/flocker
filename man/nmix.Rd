@@ -122,9 +122,9 @@ Autoregressive terms are not supported.
   observed counts. Standard deviations are positive.
   NB2 inverse shape \code{alpha} has a half-\emph{t}(3, 0, 1) prior on its
   baseline value, favoring the Poisson boundary \code{alpha = 0} while
-  allowing substantial overdispersion. Its formula uses a log link; slopes
-  default to \code{normal(0, 1)} and group/spline standard deviations to
-  \code{student_t(3, 0, 1)}, unless overridden. The formula must
+  allowing substantial overdispersion. Its formula uses a log link. Slopes
+  and group/spline standard deviations use brms defaults unless overridden.
+  The formula must
   include an intercept; the half-t applies to baseline alpha at centered
   covariate values.
   Other defaults come from brms; in particular, the abundance intercept has
