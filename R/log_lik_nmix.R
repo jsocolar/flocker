@@ -2,8 +2,9 @@
 #' @inheritParams fitted_nmix
 #' @return A draw-by-unit matrix, retaining draw and unit names and singleton
 #'   dimensions. Each column is the joint likelihood of all observed visits
-#'   within that unit, with abundance marginalized. Beta-binomial likelihoods
-#'   use the same adaptive truncation tolerance and term cap as the fitted model.
+#'   within that unit, with abundance marginalized. NB2-binomial likelihoods
+#'   use exact finite-sum marginalization; beta-binomial likelihoods use the
+#'   same adaptive truncation tolerance and term cap as the fitted model.
 #' @details These are marginal likelihoods, not probabilities conditional on
 #'   reconstructed abundance. Missing visits are omitted. For new data, the
 #'   supplied counts are evaluated under the fitted parameter posterior.
@@ -22,6 +23,8 @@ log_lik_nmix <- function(nmix_fit, new_data = NULL, draw_ids = NULL,
   } else new_data$auxiliary
   beta_binomial <- identical(attr(nmix_fit, "flocker_nmix_family"),
                              "poisson_betabinomial")
+  negbin2 <- identical(attr(nmix_fit, "flocker_nmix_family"),
+                       "negbin2_binomial")
   out <- t(lps$abund)
   for (u in seq_len(ncol(out))) {
     positions <- metadata$original_to_packed[u, ]
@@ -39,8 +42,13 @@ log_lik_nmix <- function(nmix_fit, new_data = NULL, draw_ids = NULL,
       next
     }
     rows <- seq.int(auxiliary$ff_coef_offsets[u], auxiliary$ff_coef_offsets[u + 1L] - 1L)
-    out[, u] <- nmix_poisson_binomial_log_lik(
-      y, lps$abund[u, ], det, auxiliary$ff_log_coef[rows])
+    if (negbin2) {
+      out[, u] <- nmix_negbin2_binomial_log_lik(
+        y, lps$abund[u, ], det, lps$alpha[u, ], auxiliary$ff_log_coef[rows])
+    } else {
+      out[, u] <- nmix_poisson_binomial_log_lik(
+        y, lps$abund[u, ], det, auxiliary$ff_log_coef[rows])
+    }
   }
   out
 }

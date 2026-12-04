@@ -2,7 +2,7 @@
 % Please edit documentation in R/simulate_nmix_data.R
 \name{simulate_nmix_data}
 \alias{simulate_nmix_data}
-\title{Simulate single-season Poisson N-mixture data}
+\title{Simulate single-season Poisson or NB2 N-mixture data}
 \usage{
 simulate_nmix_data(
   n_pt = 200,
@@ -11,7 +11,7 @@ simulate_nmix_data(
   covariates = NULL,
   ragged_rep = FALSE,
   seed = 1,
-  family = c("poisson_binomial", "poisson_betabinomial")
+  family = c("poisson_binomial", "poisson_betabinomial", "negbin2_binomial")
 )
 }
 \arguments{
@@ -23,13 +23,14 @@ simulate_nmix_data(
 \code{abund_slope_unit}, \code{det_intercept}, \code{det_slope_unit}, and
 \code{det_slope_visit}. For \code{family = "poisson_betabinomial"}, also
 supply \code{kappa_intercept}, \code{kappa_slope_unit}, and
-\code{kappa_slope_visit}. Abundance uses a log link; detection mean uses a
-logit link; and beta-binomial concentration uses a log link. Defaults are
-fixed coefficients, not draws from the fitting priors. If omitted, the
-abundance intercept defaults to \code{log(5)}, abundance slope to 0.3,
-detection intercept to 0, and detection slopes to 0.3. Beta-binomial
-concentration defaults to \code{log(10)} for the intercept and 0 for
-both slopes.}
+\code{kappa_slope_visit}. For NB2, also supply \code{alpha_intercept}
+and \code{alpha_slope_unit}; these are coefficients for log inverse
+shape. Abundance uses a log link, detection mean a logit link, and
+kappa/alpha use log links. Defaults are fixed coefficients, not draws from
+the fitting priors. If omitted, abundance intercept is \code{log(5)},
+abundance slope is 0.3, detection intercept is 0, detection slopes are 0.3,
+beta-binomial concentration is \code{log(10)} with zero slopes, and NB2
+inverse shape is \code{log(0.2)} with zero slope.}
 
 \item{covariates}{Optional list containing \code{uc1}, a numeric vector of
 length \code{n_pt}, and/or \code{ec1}, a numeric matrix with \code{n_pt} rows
@@ -41,23 +42,27 @@ and \code{n_rep} columns. Omitted covariates are independent standard normals.}
 \item{seed}{Random seed; NULL uses and updates the current RNG state. A supplied
 seed leaves the caller's RNG state unchanged.}
 
-\item{family}{Either \code{"poisson_binomial"} (the default) or
-\code{"poisson_betabinomial"}. For the latter, each visit's detection
+\item{family}{\code{"poisson_binomial"} (the default),
+\code{"poisson_betabinomial"}, or \code{"negbin2_binomial"}. For the
+beta-binomial family, each visit's detection
 probability is independently drawn from a beta distribution with mean given
-by the detection formula and concentration \code{kappa}.}
+by the detection formula and concentration \code{kappa}. For NB2, abundance
+follows a negative-binomial distribution with mean \code{lambda} and
+inverse shape \code{alpha}.}
 }
 \value{
 A list with \code{obs}, \code{unit_covs}, and \code{event_covs} ready
   for \code{make_nmix_data()}, plus realized \code{abundance}, expected
   abundance \code{lambda}, visit detection probabilities \code{detection},
   detection means \code{detection_mean}, beta-binomial concentrations
-  \code{kappa} (NULL for binomial simulation), coefficients \code{params},
-  and complete generated \code{covariates}. For beta-binomial simulation,
+  \code{kappa} (NULL for other families), NB2 inverse shapes
+  \code{alpha} (NULL for other families), coefficients \code{params}, and
+  complete generated \code{covariates}. For beta-binomial simulation,
   \code{detection} contains the realized visit-specific beta draws;
   \code{detection_mean} contains their formula-based means.
 }
 \description{
-Simulate independent closure units with Poisson abundance and either binomial
+Simulate independent closure units with Poisson or NB2 abundance and either binomial
 or beta-binomial visit counts. One unit covariate affects abundance and
 detection; one visit covariate affects detection and, for beta-binomial
 simulation, concentration. Group effects are not included.

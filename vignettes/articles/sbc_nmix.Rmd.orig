@@ -173,6 +173,68 @@ Inspect sampling diagnostics alongside these rank plots as well. In particular,
 confirm that adaptive truncation is not causing excessive rejections or
 divergences over the prior-predictive parameter draws.
 
+## NB2-binomial
+
+The NB2 model replaces Poisson abundance with a negative-binomial distribution
+having mean `lambda` and inverse shape `alpha = 1 / phi`. The Poisson model is
+the boundary `alpha = 0`. This exercise uses the default half-t(3, 0, 1) prior
+on the baseline `alpha`; the truth is drawn from that same prior. The abundance
+and detection coefficients otherwise follow the same priors as in the
+Poisson-binomial exercise.
+
+```{r nmix-negbin2-specification}
+f_alpha <- ~ 1
+
+nmix_negbin2_generator <- function(n_sites, n_rep) {
+  alpha <- abs(rt(1, df = 3))
+  coefficients <- c(abund_intercept = rnorm(1, log(5), .5),
+                    abund_slope_unit = rnorm(1, 0, .5),
+                    det_intercept = rnorm(1, 0, .5),
+                    det_slope_unit = rnorm(1, 0, .5),
+                    det_slope_visit = rnorm(1, 0, .5),
+                    alpha_intercept = log(alpha), alpha_slope_unit = 0)
+  sim <- simulate_nmix_data(n_pt = n_sites, n_rep = n_rep,
+    params = coefficients, ragged_rep = TRUE, seed = NULL,
+    family = "negbin2_binomial")
+  data <- make_nmix_data(sim$obs, sim$unit_covs, sim$event_covs, quiet = TRUE)
+  list(variables = list(
+    `b[1]` = coefficients[["det_intercept"]],
+    `b[2]` = coefficients[["det_slope_unit"]],
+    `b[3]` = coefficients[["det_slope_visit"]],
+    `b_abund[1]` = coefficients[["abund_intercept"]],
+    `b_abund[2]` = coefficients[["abund_slope_unit"]],
+    `b_alpha_Intercept` = coefficients[["alpha_intercept"]]),
+    generated = nmix_standata(f_abund, f_det, data,
+      family = "negbin2_binomial", f_alpha = f_alpha, prior = priors))
+}
+
+negbin2_example <- simulate_nmix_data(n_pt = params$n_sites,
+  n_rep = params$n_rep, family = "negbin2_binomial")
+negbin2_example_data <- make_nmix_data(negbin2_example$obs,
+  negbin2_example$unit_covs, negbin2_example$event_covs, quiet = TRUE)
+negbin2_model_name <- file.path(tempdir(), "sbc_nmix_negbin2_binomial.stan")
+writeLines(nmix_stancode(f_abund, f_det, negbin2_example_data,
+  family = "negbin2_binomial", f_alpha = f_alpha, prior = priors,
+  backend = "cmdstanr"), negbin2_model_name)
+```
+
+```{r nmix-negbin2-calibration}
+negbin2_generator <- SBC_generator_function(nmix_negbin2_generator,
+  n_sites = params$n_sites, n_rep = params$n_rep)
+negbin2_datasets <- generate_datasets(negbin2_generator, params$n_sims)
+negbin2_backend <- SBC_backend_cmdstan_sample(
+  cmdstanr::cmdstan_model(negbin2_model_name))
+negbin2_results <- compute_SBC(negbin2_datasets, negbin2_backend,
+  cores_per_fit = cores_per_fit, keep_fits = FALSE)
+plot_ecdf(negbin2_results)
+plot_rank_hist(negbin2_results)
+plot_ecdf_diff(negbin2_results)
+```
+
+Inspect divergences and rank plots for inverse shape in particular. Exact
+marginalization avoids an abundance cutoff, but does not remove the posterior
+geometry associated with the Poisson boundary.
+
 The full article is refreshed from package root, after installing this checkout:
 
 ```{r refresh-instructions, eval=FALSE}
