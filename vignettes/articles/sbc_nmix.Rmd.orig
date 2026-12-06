@@ -106,7 +106,6 @@ the triangular prior with density `2 * (1 - rho)` on `(0, 1)`.
 
 ```{r nmix-betabinomial-specification}
 betabinomial_priors <- priors
-f_rho <- ~ 1
 
 nmix_betabinomial_generator <- function(n_sites, n_rep) {
   coefficients <- c(abund_intercept = rnorm(1, log(5), .5),
@@ -129,7 +128,7 @@ nmix_betabinomial_generator <- function(n_sites, n_rep) {
     `b_abund[2]` = coefficients[["abund_slope_unit"]],
     `Intercept_rho` = coefficients[["rho_intercept"]]),
     generated = nmix_standata(f_abund, f_det, data,
-      family = "poisson_betabinomial", f_rho = f_rho,
+      family = "poisson_betabinomial",
       prior = betabinomial_priors))
 }
 
@@ -141,7 +140,7 @@ betabinomial_example_data <- make_nmix_data(
 betabinomial_model_name <- file.path(tempdir(),
   "sbc_nmix_poisson_betabinomial.stan")
 writeLines(nmix_stancode(f_abund, f_det, betabinomial_example_data,
-  family = "poisson_betabinomial", f_rho = f_rho,
+  family = "poisson_betabinomial",
   prior = betabinomial_priors, backend = "cmdstanr"),
   betabinomial_model_name)
 ```

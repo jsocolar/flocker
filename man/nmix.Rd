@@ -91,10 +91,11 @@ corresponding brms function for code, data, or prior inspection.}
 default), \code{"poisson_betabinomial"}, or \code{"negbin2_binomial"}.
 The latter uses NB2 abundance mixing with binomial detection.}
 
-\item{f_rho}{A one-sided formula for the logit of beta-binomial
+\item{f_rho}{An optional one-sided formula for the logit of beta-binomial
 overdispersion \code{rho = 1 / (1 + kappa)}. It is used only with
-\code{family = "poisson_betabinomial"}, defaults to an intercept-only
-model, and must include an intercept. Detection shapes are
+\code{family = "poisson_betabinomial"} and defaults to an intercept-only
+model. When omitted, baseline rho gets a triangular prior; when supplied,
+brms regression prior defaults apply. Detection shapes are
 \code{alpha = p * (1 - rho) / rho} and
 \code{beta = (1 - p) * (1 - rho) / rho}, where
 \code{p = plogis(f_det)}.}
@@ -121,9 +122,10 @@ Autoregressive terms are not supported.
 
   Detection intercepts and group/spline standard deviations default to
   \code{student_t(3, 0, 2.5)}, independently of observed counts. For the
-  beta-binomial family, baseline \code{rho} has a triangular prior on (0, 1)
-  with mode at zero and density \code{2 * (1 - rho)}. Group/spline standard
-  deviations for its logit predictor default to \code{student_t(3, 0, 2.5)}.
+  beta-binomial family, the omitted \code{f_rho} formula gives baseline
+  \code{rho} a triangular prior on (0, 1), with mode at zero and density
+  \code{2 * (1 - rho)}. If \code{f_rho} is supplied, its intercept,
+  coefficients, and group/spline standard deviations use brms defaults.
   Standard deviations are positive.
   NB2 inverse shape \code{alpha} has a half-\emph{t}(3, 0, 1) prior on its
   baseline value, favoring the Poisson boundary \code{alpha = 0} while

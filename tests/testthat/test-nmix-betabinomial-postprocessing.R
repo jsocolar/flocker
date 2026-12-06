@@ -17,7 +17,7 @@ nmix_betabinomial_reference <- function(y, lambda, det_lp, rho_lp,
 test_that("beta-binomial N-mixture uses rho and its triangular prior", {
   data <- make_nmix_data(rbind(c(2, 1), c(0, 3)), quiet = TRUE)
   code <- nmix_stancode(~ 1, ~ 1, data,
-    family = "poisson_betabinomial", f_rho = ~1)
+    family = "poisson_betabinomial")
   expect_match(code,
     "nmix_poisson_betabinomial_lpmf(Y | mu, rho, abund, ff_unit_offsets, ff_max_count, ff_sum_count, ff_log_factorial, ff_max_terms)",
     fixed = TRUE)
@@ -26,14 +26,17 @@ test_that("beta-binomial N-mixture uses rho and its triangular prior", {
     fixed = TRUE)
   expect_true(rstan::stanc(model_code = code)$status)
   stan_data <- nmix_standata(~ 1, ~ 1, data,
-    family = "poisson_betabinomial", f_rho = ~1)
+    family = "poisson_betabinomial")
   expect_equal(as.vector(stan_data$ff_sum_count), data$auxiliary$ff_sum_count)
   expect_identical(stan_data$ff_max_terms, 300L)
   prior <- get_nmix_prior(~ 1, ~ 1, data,
-    family = "poisson_betabinomial", f_rho = ~1)
+    family = "poisson_betabinomial")
   expect_true(any(prior$dpar == "rho" & prior$class == "Intercept"))
   expect_identical(attr(prior, "flocker_custom_prior"),
     "triangular(0, 1, 0) on baseline rho = inv_logit(Intercept_rho)")
+  regression_prior <- get_nmix_prior(~ 1, ~ 1, data,
+    family = "poisson_betabinomial", f_rho = ~1)
+  expect_null(attr(regression_prior, "flocker_custom_prior"))
 })
 
 test_that("beta-binomial likelihood reconstruction agrees with finite sums", {

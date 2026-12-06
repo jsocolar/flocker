@@ -632,8 +632,9 @@ N-mixture data to support it.
 
 The beta-binomial detection model uses the standard overdispersion
 `rho = 1 / (1 + kappa)` and an `f_rho` formula on the logit scale. Its default
-baseline prior is triangular on `(0, 1)`, with density `2 * (1 - rho)` and mode
-at the binomial boundary `rho = 0`.
+baseline prior, used when `f_rho` is omitted, is triangular on `(0, 1)`, with
+density `2 * (1 - rho)` and mode at the binomial boundary `rho = 0`. An explicit
+`f_rho` formula uses brms regression prior defaults.
 
 ### N-mixture function boundaries
 
