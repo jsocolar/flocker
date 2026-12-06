@@ -1,12 +1,13 @@
 #' Get posterior count predictions from an N-mixture model
 #'
-#' Generate replicated visit counts from a fitted Poisson N-mixture model,
+#' Generate replicated visit counts from a fitted N-mixture model,
 #' sharing one sampled abundance across all visits within each unit.
 #' @inheritParams fitted_nmix
 #' @inheritParams get_N
 #' @return A unit-by-visit-by-draw array of counts, retaining original names,
 #'   singleton dimensions, and NA at unsampled visits.
-#' @details By default, abundance is drawn from its fitted Poisson distribution.
+#' @details By default, abundance is drawn from its fitted Poisson or NB2
+#'   distribution, according to the model family.
 #'   With \code{history_condition = TRUE}, abundance is instead drawn from its
 #'   exact conditional distribution given the observed visit counts. In either
 #'   case, new binomial counts are drawn: conditioning does not reproduce the
@@ -44,7 +45,7 @@ predict_nmix <- function(nmix_fit, draw_ids = NULL, history_condition = FALSE,
   beta_binomial <- identical(attr(nmix_fit, "flocker_nmix_family"),
                              "poisson_betabinomial")
   if (beta_binomial) {
-    shapes <- nmix_betabinomial_shapes(out[visited], lps$kappa[visited])
+    shapes <- nmix_betabinomial_shapes(out[visited], lps$rho[visited])
     det_prob <- stats::rbeta(sum(visited), shapes$alpha, shapes$beta)
   } else {
     det_prob <- stats::plogis(out[visited])

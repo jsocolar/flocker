@@ -1,10 +1,10 @@
 #' Get posterior latent abundance
 #'
-#' Reconstruct latent abundance for a fitted Poisson N-mixture model,
+#' Reconstruct latent abundance for a fitted N-mixture model,
 #' optionally conditioning on each unit's observed visit counts.
 #' @inheritParams fitted_nmix
 #' @param history_condition Condition on the observed visit history (TRUE), or
-#'   use the fitted Poisson abundance distribution without directly conditioning
+#'   use the fitted abundance distribution without directly conditioning
 #'   on that history (FALSE). Model parameters always come from the fitted
 #'   posterior, including when this argument is FALSE.
 #' @param sample Return integer abundance draws (TRUE), or the conditional mean
@@ -13,7 +13,9 @@
 #'   dimensions. With \code{sample = FALSE}, variation across columns reflects
 #'   parameter uncertainty only; use \code{sample = TRUE} to include latent
 #'   abundance uncertainty.
-#' @details Missing visits are omitted. For beta-binomial fits, conditioning
+#' @details Missing visits are omitted. NB2 fits use the corresponding
+#'   negative-binomial abundance distribution when not conditioning and an
+#'   exact finite mixture when conditioning. For beta-binomial fits, conditioning
 #'   uses an adaptively truncated abundance sum with the fitted \code{max_terms}
 #'   cap and the same per-unit error tolerance as the likelihood.
 #' @export
@@ -27,10 +29,14 @@ get_N <- function(nmix_fit, draw_ids = NULL, history_condition = TRUE,
   if (!is_one_logical(sample)) stop("sample must be TRUE or FALSE.")
   beta_binomial <- identical(attr(nmix_fit, "flocker_nmix_family"),
                              "poisson_betabinomial")
+  negbin2 <- identical(attr(nmix_fit, "flocker_nmix_family"),
+                       "negbin2_binomial")
   components <- if (!history_condition) {
-    "abund"
+    if (negbin2) c("abund", "alpha") else "abund"
   } else if (beta_binomial) {
-    c("abund", "det", "kappa")
+    c("abund", "det", "rho")
+  } else if (negbin2) {
+    c("abund", "det", "alpha")
   } else {
     c("abund", "det")
   }
@@ -48,8 +54,23 @@ get_N <- function(nmix_fit, draw_ids = NULL, history_condition = TRUE,
 nmix_abundance_from_predictors <- function(nmix_fit, lps, history_condition,
                                            sample, new_data) {
   out <- lps$abund
+  negbin2 <- identical(attr(nmix_fit, "flocker_nmix_family"),
+                       "negbin2_binomial")
   if (!history_condition) {
-    out[] <- if (sample) stats::rpois(length(out), exp(out)) else exp(out)
+    if (negbin2) {
+      alpha <- exp(lps$alpha)
+      if (sample) {
+        lambda <- exp(out)
+        out[] <- vapply(seq_along(out), function(i) {
+          if (alpha[i] < 1e-8) stats::rpois(1L, lambda[i]) else
+            stats::rnbinom(1L, size = 1 / alpha[i], mu = lambda[i])
+        }, numeric(1))
+      } else {
+        out[] <- exp(out)
+      }
+    } else {
+      out[] <- if (sample) stats::rpois(length(out), exp(out)) else exp(out)
+    }
     return(out)
   }
   beta_binomial <- identical(attr(nmix_fit, "flocker_nmix_family"),
@@ -66,12 +87,20 @@ nmix_abundance_from_predictors <- function(nmix_fit, lps, history_condition,
     y <- object$data$ff_y[positions[visited]]
     det <- matrix(lps$det[u, visited, , drop = FALSE], nrow = length(y))
     if (beta_binomial) {
-      kappa <- matrix(lps$kappa[u, visited, , drop = FALSE],
-                          nrow = length(y))
+      rho <- matrix(lps$rho[u, visited, , drop = FALSE],
+                    nrow = length(y))
       out[u, ] <- nmix_poisson_betabinomial_abundance(
-        y, lps$abund[u, ], det, kappa,
+        y, lps$abund[u, ], det, rho,
         max_terms = fit_auxiliary$ff_max_terms,
         nunit = nrow(out), sample = sample
+      )
+      next
+    }
+    if (negbin2) {
+      out[u, ] <- nmix_negbin2_binomial_abundance(
+        y, lps$abund[u, ], det, lps$alpha[u, ], sample = sample,
+        log_coef = auxiliary$ff_log_coef[seq.int(
+          auxiliary$ff_coef_offsets[u], auxiliary$ff_coef_offsets[u + 1L] - 1L)]
       )
       next
     }

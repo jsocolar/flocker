@@ -1,8 +1,10 @@
-nmix_betabinomial_shapes <- function(det_lp, log_kappa) {
-  if (!is.numeric(det_lp) || !is.numeric(log_kappa) ||
-      length(det_lp) != length(log_kappa) || !length(det_lp)) {
-    stop("Detection and log-kappa predictors must have the same positive length.")
+nmix_betabinomial_shapes <- function(det_lp, rho_lp) {
+  if (!is.numeric(det_lp) || !is.numeric(rho_lp) ||
+      length(det_lp) != length(rho_lp) || !length(det_lp)) {
+    stop("Detection and logit-rho predictors must have the same positive length.")
   }
+  # logit(rho) = -log(kappa), where rho = 1 / (1 + kappa).
+  log_kappa <- -rho_lp
   alpha <- exp(log_inv_logit(det_lp) + log_kappa)
   beta <- exp(log1m_inv_logit(det_lp) + log_kappa)
   if (any(!is.finite(alpha) | alpha <= 0) ||
@@ -17,7 +19,7 @@ nmix_betabinomial_shapes <- function(det_lp, log_kappa) {
 # also require the bound on the omitted first moment to be small relative to
 # the accumulated first moment.
 nmix_poisson_betabinomial_series <- function(
-    y, log_abundance, det_lp, log_kappa,
+    y, log_abundance, det_lp, rho_lp,
     max_terms, nunit = 1L, log_tolerance = log(1e-6),
     control_moment = FALSE) {
   if (!is.numeric(y) || !length(y) || anyNA(y) || any(!is.finite(y)) ||
@@ -28,8 +30,8 @@ nmix_poisson_betabinomial_series <- function(
       is.na(log_abundance) || log_abundance == Inf) {
     stop("log_abundance must be a finite number or -Inf.")
   }
-  if (length(det_lp) != length(y) || length(log_kappa) != length(y)) {
-    stop("Detection and kappa predictors must match the observed visits.")
+  if (length(det_lp) != length(y) || length(rho_lp) != length(y)) {
+    stop("Detection and rho predictors must match the observed visits.")
   }
   if (length(max_terms) != 1L || is.na(max_terms) || !is.finite(max_terms) ||
       max_terms < 1 || max_terms != floor(max_terms)) {
@@ -43,7 +45,7 @@ nmix_poisson_betabinomial_series <- function(
     stop("log_tolerance must be finite.")
   }
 
-  shapes <- nmix_betabinomial_shapes(det_lp, log_kappa)
+  shapes <- nmix_betabinomial_shapes(det_lp, rho_lp)
   alpha <- shapes$alpha
   beta <- shapes$beta
   m <- max(y)
@@ -129,12 +131,12 @@ nmix_poisson_betabinomial_series <- function(
 }
 
 nmix_poisson_betabinomial_abundance <- function(
-    y, log_abundance, det_lp, log_kappa, max_terms, nunit = 1L,
+    y, log_abundance, det_lp, rho_lp, max_terms, nunit = 1L,
     sample = FALSE) {
-  if (length(dim(det_lp)) != 2L || length(dim(log_kappa)) != 2L ||
-      !identical(dim(det_lp), dim(log_kappa)) ||
+  if (length(dim(det_lp)) != 2L || length(dim(rho_lp)) != 2L ||
+      !identical(dim(det_lp), dim(rho_lp)) ||
       nrow(det_lp) != length(y) || ncol(det_lp) != length(log_abundance)) {
-    stop("Detection and kappa predictors must be visit-by-draw matrices.")
+    stop("Detection and rho predictors must be visit-by-draw matrices.")
   }
   if (!is_one_logical(sample)) stop("sample must be TRUE or FALSE.")
   if (length(max_terms) != 1L || !is.finite(max_terms) ||
@@ -143,7 +145,7 @@ nmix_poisson_betabinomial_abundance <- function(
   }
   vapply(seq_along(log_abundance), function(d) {
     series <- nmix_poisson_betabinomial_series(
-      y, log_abundance[d], det_lp[, d], log_kappa[, d], max_terms,
+      y, log_abundance[d], det_lp[, d], rho_lp[, d], max_terms,
       nunit = nunit, log_tolerance = log(1e-6),
       control_moment = !sample
     )
@@ -157,15 +159,15 @@ nmix_poisson_betabinomial_abundance <- function(
 }
 
 nmix_poisson_betabinomial_log_lik <- function(
-    y, log_abundance, det_lp, log_kappa, max_terms, nunit = 1L) {
-  if (length(dim(det_lp)) != 2L || length(dim(log_kappa)) != 2L ||
-      !identical(dim(det_lp), dim(log_kappa)) ||
+    y, log_abundance, det_lp, rho_lp, max_terms, nunit = 1L) {
+  if (length(dim(det_lp)) != 2L || length(dim(rho_lp)) != 2L ||
+      !identical(dim(det_lp), dim(rho_lp)) ||
       nrow(det_lp) != length(y) || ncol(det_lp) != length(log_abundance)) {
-    stop("Detection and kappa predictors must be visit-by-draw matrices.")
+    stop("Detection and rho predictors must be visit-by-draw matrices.")
   }
   vapply(seq_along(log_abundance), function(d) {
     nmix_poisson_betabinomial_series(
-      y, log_abundance[d], det_lp[, d], log_kappa[, d], max_terms,
+      y, log_abundance[d], det_lp[, d], rho_lp[, d], max_terms,
       nunit = nunit, log_tolerance = log(1e-6), control_moment = FALSE
     )$log_sum
   }, numeric(1))
