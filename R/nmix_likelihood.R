@@ -56,7 +56,7 @@ nmix_poisson_binomial <- function() {
 
 nmix_poisson_betabinomial <- function() {
   brms::custom_family("nmix_poisson_betabinomial",
-    dpars = c("mu", "kappa", "abund"),
+    dpars = c("mu", "rho", "abund"),
     links = c("identity", "identity", "identity"), type = "int",
     loop = FALSE,
     vars = c("ff_unit_offsets", "ff_max_count", "ff_sum_count",

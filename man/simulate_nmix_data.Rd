@@ -22,14 +22,16 @@ simulate_nmix_data(
 \item{params}{Named numeric vector with coefficients \code{abund_intercept},
 \code{abund_slope_unit}, \code{det_intercept}, \code{det_slope_unit}, and
 \code{det_slope_visit}. For \code{family = "poisson_betabinomial"}, also
-supply \code{kappa_intercept}, \code{kappa_slope_unit}, and
-\code{kappa_slope_visit}. For NB2, also supply \code{alpha_intercept}
+supply \code{rho_intercept}, \code{rho_slope_unit}, and
+\code{rho_slope_visit}. These are coefficients for logit overdispersion
+\code{rho = 1 / (1 + kappa)}. For NB2, also supply \code{alpha_intercept}
 and \code{alpha_slope_unit}; these are coefficients for log inverse
-shape. Abundance uses a log link, detection mean a logit link, and
-kappa/alpha use log links. Defaults are fixed coefficients, not draws from
+shape. Abundance uses a log link, detection mean and beta-binomial rho use
+logit links, and alpha uses a log link. Defaults are fixed coefficients, not draws from
 the fitting priors. If omitted, abundance intercept is \code{log(5)},
 abundance slope is 0.3, detection intercept is 0, detection slopes are 0.3,
-beta-binomial concentration is \code{log(10)} with zero slopes, and NB2
+beta-binomial rho is \code{logit(1/11)} with zero slopes (equivalent to
+concentration 10), and NB2
 inverse shape is \code{log(0.2)} with zero slope.}
 
 \item{covariates}{Optional list containing \code{uc1}, a numeric vector of
@@ -46,7 +48,7 @@ seed leaves the caller's RNG state unchanged.}
 \code{"poisson_betabinomial"}, or \code{"negbin2_binomial"}. For the
 beta-binomial family, each visit's detection
 probability is independently drawn from a beta distribution with mean given
-by the detection formula and concentration \code{kappa}. For NB2, abundance
+by the detection formula and overdispersion \code{rho}. For NB2, abundance
 follows a negative-binomial distribution with mean \code{lambda} and
 inverse shape \code{alpha}.}
 }
@@ -54,8 +56,8 @@ inverse shape \code{alpha}.}
 A list with \code{obs}, \code{unit_covs}, and \code{event_covs} ready
   for \code{make_nmix_data()}, plus realized \code{abundance}, expected
   abundance \code{lambda}, visit detection probabilities \code{detection},
-  detection means \code{detection_mean}, beta-binomial concentrations
-  \code{kappa} (NULL for other families), NB2 inverse shapes
+  detection means \code{detection_mean}, beta-binomial overdispersion
+  \code{rho} (NULL for other families), NB2 inverse shapes
   \code{alpha} (NULL for other families), coefficients \code{params}, and
   complete generated \code{covariates}. For beta-binomial simulation,
   \code{detection} contains the realized visit-specific beta draws;
@@ -65,7 +67,7 @@ A list with \code{obs}, \code{unit_covs}, and \code{event_covs} ready
 Simulate independent closure units with Poisson or NB2 abundance and either binomial
 or beta-binomial visit counts. One unit covariate affects abundance and
 detection; one visit covariate affects detection and, for beta-binomial
-simulation, concentration. Group effects are not included.
+simulation, overdispersion. Group effects are not included.
 }
 \examples{
 sim <- simulate_nmix_data(n_pt = 20, ragged_rep = TRUE)

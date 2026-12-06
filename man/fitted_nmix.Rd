@@ -21,14 +21,14 @@ fitted_nmix(
 \item{nmix_fit}{A fitted model returned by \code{nmix()}.}
 
 \item{components}{Components to return: \code{"abund"} and/or
-\code{"det"}; beta-binomial fits also support \code{"kappa"}, and
+\code{"det"}; beta-binomial fits also support \code{"rho"}, and
 NB2 fits support \code{"alpha"}.}
 
 \item{new_data}{Optional formatted data from \code{make_nmix_data()}.
 Both model data and data made with \code{newdata_checks = TRUE} are accepted.
 If NULL, use the fitted data.}
 
-\item{response}{Return abundance, detection probability, kappa, and alpha on
+\item{response}{Return abundance, detection probability, rho, and alpha on
 their natural scales (TRUE), or their linear predictors (FALSE). For NB2,
 the natural-scale component is inverse shape \code{alpha}; its predictor
 is \code{log(alpha)}.}
@@ -50,7 +50,7 @@ to \code{brms::prepare_predictions()}.}
 }
 \value{
 A named list. \code{abund} is a unit-by-draw matrix; \code{det}
-  and, for beta-binomial fits, \code{kappa} are unit-by-visit-by-draw
+  and, for beta-binomial fits, \code{rho} are unit-by-visit-by-draw
   arrays; for NB2 fits, \code{alpha} is unit-by-draw. Missing visits remain
   NA in visit-level components. With
   \code{summarise = TRUE}, the final dimension instead contains \code{mean} and
@@ -59,6 +59,6 @@ A named list. \code{abund} is a unit-by-draw matrix; \code{det}
   of latent abundance or predicted counts.
 }
 \description{
-Extract abundance, detection, beta-binomial concentration, and NB2 inverse
+Extract abundance, detection, beta-binomial overdispersion, and NB2 inverse
 shape parameters from a fitted N-mixture model.
 }

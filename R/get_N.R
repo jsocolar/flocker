@@ -34,7 +34,7 @@ get_N <- function(nmix_fit, draw_ids = NULL, history_condition = TRUE,
   components <- if (!history_condition) {
     if (negbin2) c("abund", "alpha") else "abund"
   } else if (beta_binomial) {
-    c("abund", "det", "kappa")
+    c("abund", "det", "rho")
   } else if (negbin2) {
     c("abund", "det", "alpha")
   } else {
@@ -87,10 +87,10 @@ nmix_abundance_from_predictors <- function(nmix_fit, lps, history_condition,
     y <- object$data$ff_y[positions[visited]]
     det <- matrix(lps$det[u, visited, , drop = FALSE], nrow = length(y))
     if (beta_binomial) {
-      kappa <- matrix(lps$kappa[u, visited, , drop = FALSE],
-                          nrow = length(y))
+      rho <- matrix(lps$rho[u, visited, , drop = FALSE],
+                    nrow = length(y))
       out[u, ] <- nmix_poisson_betabinomial_abundance(
-        y, lps$abund[u, ], det, kappa,
+        y, lps$abund[u, ], det, rho,
         max_terms = fit_auxiliary$ff_max_terms,
         nunit = nrow(out), sample = sample
       )

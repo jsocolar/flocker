@@ -111,24 +111,18 @@ execution only; it cannot establish calibration.
 
 The beta-binomial model adds a visit-specific detection probability drawn from
 a beta distribution. Its mean follows the detection formula, while its
-concentration is `kappa = alpha + beta`; the simulator draws each visit's
-probability before drawing its count. The concentration predictor includes the
-same unit and visit covariates as detection, giving this SBC exercise coverage
-of the additional parameter and its predictor terms.
+overdispersion is `rho = 1 / (1 + kappa)`; the simulator draws each visit's
+probability before drawing its count. This SBC exercise checks the default
+triangular prior on baseline rho.
 
 The coefficients are drawn from the same detection and abundance priors as in
-the Poisson-binomial exercise. The `kappa` coefficients have normal priors on
-the log-concentration scale, with the intercept centered at `log(10)`.
+the Poisson-binomial exercise. The beta-binomial baseline rho is drawn from
+the triangular prior with density `2 * (1 - rho)` on `(0, 1)`.
 
 
 ``` r
-kappa_priors <- c(
-  set_prior("normal(0, 0.5)", class = "b", dpar = "kappa"),
-  set_prior(sprintf("normal(%.17g, 0.5)", log(10)), class = "b",
-            coef = "Intercept", dpar = "kappa")
-)
-betabinomial_priors <- c(priors, kappa_priors)
-f_kappa <- ~ 0 + Intercept + uc1 + ec1
+betabinomial_priors <- priors
+f_rho <- ~ 1
 
 nmix_betabinomial_generator <- function(n_sites, n_rep) {
   coefficients <- c(abund_intercept = rnorm(1, log(5), .5),
@@ -136,9 +130,9 @@ nmix_betabinomial_generator <- function(n_sites, n_rep) {
                     det_intercept = rnorm(1, 0, .5),
                     det_slope_unit = rnorm(1, 0, .5),
                     det_slope_visit = rnorm(1, 0, .5),
-                    kappa_intercept = rnorm(1, log(10), .5),
-                    kappa_slope_unit = rnorm(1, 0, .5),
-                    kappa_slope_visit = rnorm(1, 0, .5))
+                    rho_intercept = qlogis(1 - sqrt(1 - runif(1))),
+                    rho_slope_unit = 0,
+                    rho_slope_visit = 0)
   sim <- simulate_nmix_data(n_pt = n_sites, n_rep = n_rep,
     params = coefficients, ragged_rep = TRUE, seed = NULL,
     family = "poisson_betabinomial")
@@ -149,11 +143,9 @@ nmix_betabinomial_generator <- function(n_sites, n_rep) {
     `b[3]` = coefficients[["det_slope_visit"]],
     `b_abund[1]` = coefficients[["abund_intercept"]],
     `b_abund[2]` = coefficients[["abund_slope_unit"]],
-    `b_kappa[1]` = coefficients[["kappa_intercept"]],
-    `b_kappa[2]` = coefficients[["kappa_slope_unit"]],
-    `b_kappa[3]` = coefficients[["kappa_slope_visit"]]),
+    `Intercept_rho` = coefficients[["rho_intercept"]]),
     generated = nmix_standata(f_abund, f_det, data,
-      family = "poisson_betabinomial", f_kappa = f_kappa,
+      family = "poisson_betabinomial", f_rho = f_rho,
       prior = betabinomial_priors))
 }
 
@@ -165,10 +157,14 @@ betabinomial_example_data <- make_nmix_data(
 betabinomial_model_name <- file.path(tempdir(),
   "sbc_nmix_poisson_betabinomial.stan")
 writeLines(nmix_stancode(f_abund, f_det, betabinomial_example_data,
-  family = "poisson_betabinomial", f_kappa = f_kappa,
+  family = "poisson_betabinomial", f_rho = f_rho,
   prior = betabinomial_priors, backend = "cmdstanr"),
   betabinomial_model_name)
 ```
+
+> The stored calibration output below predates the rho parameterization and
+> triangular prior. Re-knit `sbc_nmix.Rmd.orig` and rerun calibration before
+> interpreting those plots as results for the current model.
 
 
 ``` r

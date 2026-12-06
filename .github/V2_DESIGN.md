@@ -630,6 +630,11 @@ the Poisson model at the boundary `alpha = 0`. Slopes and group-level scales
 retain brms defaults. ZIP abundance remains a future increment. Retain ff_Q in
 N-mixture data to support it.
 
+The beta-binomial detection model uses the standard overdispersion
+`rho = 1 / (1 + kappa)` and an `f_rho` formula on the logit scale. Its default
+baseline prior is triangular on `(0, 1)`, with density `2 * (1 - rho)` and mode
+at the binomial boundary `rho = 0`.
+
 ### N-mixture function boundaries
 
 `simulate_nmix_data()` generates single-season Poisson-binomial, Poisson

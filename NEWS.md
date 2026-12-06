@@ -11,7 +11,8 @@
   The rep-constant `single_C` format is unchanged.
 
 * Added adaptively truncated Poisson beta-binomial N-mixture fitting via
-  `nmix(..., family = "poisson_betabinomial")`, with a log-`kappa` formula.
+  `nmix(..., family = "poisson_betabinomial")`, with an `f_rho` formula for
+  the logit beta-binomial overdispersion and a triangular default prior on rho.
   `fitted_nmix()`, `predict_nmix()`, `get_N()`, `log_lik_nmix()`, and the LOO
   helpers support this family.
 
