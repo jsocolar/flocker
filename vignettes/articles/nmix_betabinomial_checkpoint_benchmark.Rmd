@@ -1,0 +1,598 @@
+---
+title: "Checkpoint schedules for adaptive beta-binomial N-mixture sums"
+output:
+  html_document:
+    toc: true
+params:
+  output_dir: null
+---
+
+## Purpose
+
+This benchmark compares two ways to evaluate the adaptive Poisson
+beta-binomial N-mixture sum:
+
+1. Recursive term updates, checking the tail criterion after every abundance
+   value.
+2. Vectorized blocks of 10 terms, checking the criterion after every block.
+
+Both use the same initial endpoint, geometric tail bound, and bound-guided
+expansion jump. The vectorized version starts each batch at the previous
+endpoint and constructs terms from adjacent-term ratios, as in the package
+implementation. The current adaptive schedule is deliberately omitted here.
+
+For each adaptive method, the benchmark records the number of abundance terms
+actually evaluated. This count starts at `max(y)` and includes the final term
+or partial batch. Likelihood values and gradients are compared with a
+vectorized `K=1000` sum, used as a numerical reference for this grid.
+
+The grid uses 2, 5, or 10 visits; equal counts from 0 to 100 by 20; detection
+mean 0.5; abundance mean `max(1, 2 * count)`; and beta-binomial kappa 2,
+10, or 50. Twenty identical units are evaluated per gradient call, so the
+adaptive methods allocate the total `1e-6` value tolerance across 20 units.
+These are likelihood-kernel timings, not whole-model sampling results.
+
+## Setup
+
+Knit from a flocker source checkout with `pkgload`, `rstan`, and a working Stan
+C++ toolchain. The cached output and result CSV are written to a temporary
+directory by default. Set `params = list(output_dir = "/path/to/results")` to
+retain them.
+
+
+``` r
+knitr::opts_chunk$set(fig.path = 'figures/nmix_betabinomial_checkpoint_benchmark/',
+                      fig.retina = 2)
+package_root <- normalizePath(getwd())
+while (!file.exists(file.path(package_root, 'DESCRIPTION'))) {
+  parent <- dirname(package_root)
+  if (identical(parent, package_root)) stop('Render from within the flocker checkout.')
+  package_root <- parent
+}
+stopifnot(read.dcf(file.path(package_root, 'DESCRIPTION'))[1, 'Package'] == 'flocker')
+pkgload::load_all(package_root, helpers = FALSE, quiet = TRUE)
+library(rstan)
+output_dir <- params$output_dir
+if (is.null(output_dir)) output_dir <- tempfile('flocker-nmix-bb-checkpoints-')
+dir.create(output_dir, recursive = TRUE, showWarnings = FALSE)
+output_dir <- normalizePath(output_dir, mustWork = TRUE)
+```
+
+## Stan implementations
+
+The package helpers provide the direct starting term, exact adjacent-term
+ratio, vectorized log-term block, and conservative ratio bound. The recursive
+and batch-10 functions below share the same initial endpoint and expansion
+schedule. They return both the partial log likelihood and term count.
+
+
+``` r
+source_code <- paste(readLines(system.file('stan', 'nmix_poisson_betabinomial.stan',
+  package = 'flocker', mustWork = TRUE)), collapse='\n')
+extra_functions <- '
+real nmix_bb_exact_log_ratio(int n, array[] int y, vector alpha,
+    vector beta, real lp_lambda) {
+  real out = nmix_betabinomial_log_rho(n, lp_lambda, y);
+  for (t in 1:num_elements(y))
+    out += log(n - y[t] + beta[t]) - log(n + alpha[t] + beta[t]);
+  return out;
+}
+int nmix_bb_tail_pass(real log_last, real log_sum, int endpoint,
+    real lp_lambda, array[] int y, real log_tolerance) {
+  real log_rho = nmix_betabinomial_log_rho(endpoint, lp_lambda, y);
+  if (is_nan(log_rho) || log_rho >= 0) return 0;
+  return log_last + log_rho - log1m_exp(log_rho) <= log_sum + log_tolerance;
+}
+int nmix_bb_planned_endpoint(array[] int y, vector mu, real lp_lambda,
+    int sum_y, int max_terms, int nunit) {
+  int m = max(y);
+  int max_endpoint = m + max_terms - 1;
+  int krho = nmix_betabinomial_find_krho(m, lp_lambda, y, max_endpoint);
+  real lambda = exp(lp_lambda);
+  real sum_p = 0;
+  real data_abundance;
+  real heuristic_target;
+  int heuristic_end;
+  for (t in 1:num_elements(y)) sum_p += inv_logit(mu[t]);
+  if (sum_p > 0) data_abundance = sum_y / sum_p;
+  else data_abundance = positive_infinity();
+  heuristic_target = fmin(lambda + 4 * sqrt(lambda), 1.5 * data_abundance);
+  if (max_endpoint - m < 20) heuristic_end = max_endpoint;
+  else heuristic_end = m + 20;
+  if (heuristic_end < heuristic_target) {
+    int lo = heuristic_end;
+    int hi = max_endpoint;
+    while (hi - lo > 1) {
+      int mid = lo + (hi - lo) / 2;
+      if (mid >= heuristic_target) hi = mid;
+      else lo = mid;
+    }
+    heuristic_end = hi;
+  }
+  return max(heuristic_end, krho);
+}
+int nmix_bb_next_jump(real log_last, real log_sum, int endpoint,
+    real lp_lambda, array[] int y, real log_tolerance, int max_endpoint) {
+  real log_rho = nmix_betabinomial_log_rho(endpoint, lp_lambda, y);
+  real log_gap = log_last + log_rho - log1m_exp(log_rho)
+                 - log_sum - log_tolerance;
+  real jump_target = log_gap / -log_rho + 1;
+  int jump = 1;
+  if (jump_target >= 100000) jump = 100000;
+  else if (jump_target > 1) {
+    int lo = 1;
+    int hi = 100000;
+    while (hi - lo > 1) {
+      int mid = lo + (hi - lo) / 2;
+      if (mid >= jump_target) hi = mid;
+      else lo = mid;
+    }
+    jump = hi;
+  }
+  if (jump > max_endpoint - endpoint) return max_endpoint;
+  return endpoint + jump;
+}
+tuple(real, int) nmix_bb_recursive_every_term(array[] int y, vector mu,
+    vector lp_kappa, real lp_lambda, int sum_y, real log_factorial,
+    int nunit, int max_terms) {
+  int T = num_elements(y);
+  int m = max(y);
+  int max_endpoint = m + max_terms - 1;
+  vector[T] alpha;
+  vector[T] beta;
+  real lambda = exp(lp_lambda);
+  real log_tolerance = log(1e-6) - log(nunit);
+  int planned_end = nmix_bb_planned_endpoint(y, mu, lp_lambda,
+    sum_y, max_terms, nunit);
+  int endpoint = m - 1;
+  real log_sum = negative_infinity();
+  real log_last = negative_infinity();
+  for (t in 1:T) {
+    alpha[t] = exp(log_inv_logit(mu[t]) + lp_kappa[t]);
+    beta[t] = exp(log1m_inv_logit(mu[t]) + lp_kappa[t]);
+  }
+  while (1) {
+    while (endpoint < planned_end) {
+      real next_term;
+      if (endpoint == m - 1)
+        next_term = nmix_betabinomial_log_term(m, y, alpha, beta,
+          lp_lambda, lambda, log_factorial);
+      else
+        next_term = log_last + nmix_bb_exact_log_ratio(endpoint, y,
+          alpha, beta, lp_lambda);
+      endpoint += 1;
+      log_sum = log_sum_exp(log_sum, next_term);
+      log_last = next_term;
+      if (nmix_bb_tail_pass(log_last, log_sum, endpoint,
+            lp_lambda, y, log_tolerance))
+        return (log_sum, endpoint - (m - 1));
+    }
+    if (endpoint >= max_endpoint)
+      reject("Recursive every-term benchmark exceeded max_terms.");
+    planned_end = nmix_bb_next_jump(log_last, log_sum, endpoint,
+      lp_lambda, y, log_tolerance, max_endpoint);
+  }
+}
+tuple(real, int) nmix_bb_vectorized_batch10(array[] int y, vector mu,
+    vector lp_kappa, real lp_lambda, int sum_y, real log_factorial,
+    int nunit, int max_terms) {
+  int T = num_elements(y);
+  int m = max(y);
+  int max_endpoint = m + max_terms - 1;
+  vector[T] alpha;
+  vector[T] beta;
+  real lambda = exp(lp_lambda);
+  real log_tolerance = log(1e-6) - log(nunit);
+  int planned_end = nmix_bb_planned_endpoint(y, mu, lp_lambda,
+    sum_y, max_terms, nunit);
+  int endpoint = m - 1;
+  real log_sum = negative_infinity();
+  real log_last = negative_infinity();
+  for (t in 1:T) {
+    alpha[t] = exp(log_inv_logit(mu[t]) + lp_kappa[t]);
+    beta[t] = exp(log1m_inv_logit(mu[t]) + lp_kappa[t]);
+  }
+  while (1) {
+    while (endpoint < planned_end) {
+      int start = endpoint + 1;
+      int block_len = min(10, planned_end - endpoint);
+      int remaining = max_terms - (endpoint - (m - 1));
+      vector[block_len] log_terms;
+      if (block_len > remaining) block_len = remaining;
+      log_terms = nmix_betabinomial_log_terms_block(start, block_len,
+        y, alpha, beta, lp_lambda, lambda, log_factorial);
+      log_sum = log_sum_exp(log_sum, log_sum_exp(log_terms));
+      log_last = log_terms[block_len];
+      endpoint += block_len;
+      if (nmix_bb_tail_pass(log_last, log_sum, endpoint,
+            lp_lambda, y, log_tolerance))
+        return (log_sum, endpoint - (m - 1));
+    }
+    if (endpoint >= max_endpoint)
+      reject("Vectorized batch-10 benchmark exceeded max_terms.");
+    planned_end = nmix_bb_next_jump(log_last, log_sum, endpoint,
+      lp_lambda, y, log_tolerance, max_endpoint);
+  }
+}
+real nmix_bb_fixed_lpmf(array[] int y, vector mu, vector lp_kappa,
+    real lp_lambda, int K, real log_factorial) {
+  int m = max(y);
+  int T = num_elements(y);
+  vector[T] alpha;
+  vector[T] beta;
+  for (t in 1:T) {
+    alpha[t] = exp(log_inv_logit(mu[t]) + lp_kappa[t]);
+    beta[t] = exp(log1m_inv_logit(mu[t]) + lp_kappa[t]);
+  }
+  return log_sum_exp(nmix_betabinomial_log_terms_block(m, K - m + 1,
+    y, alpha, beta, lp_lambda, exp(lp_lambda), log_factorial));
+}
+'
+code <- paste0('functions {\n', source_code, '\n', extra_functions, '\n}
+data {
+  int T; array[T] int y; int M; int sum_y; real log_factorial;
+  int max_terms; int batch; int method;
+}
+parameters { real lp_lambda; vector[T] mu; vector[T] lp_kappa; }
+model {
+  for (i in 1:batch) {
+    if (method == 1) {
+      tuple(real, int) z = nmix_bb_recursive_every_term(y, mu, lp_kappa,
+        lp_lambda, sum_y, log_factorial, batch, max_terms);
+      target += z.1;
+    } else if (method == 2) {
+      tuple(real, int) z = nmix_bb_vectorized_batch10(y, mu, lp_kappa,
+        lp_lambda, sum_y, log_factorial, batch, max_terms);
+      target += z.1;
+    } else target += nmix_bb_fixed_lpmf(y | mu, lp_kappa, lp_lambda,
+      1000, log_factorial);
+  }
+}
+generated quantities {
+  int terms_used;
+  if (method == 1) {
+    tuple(real, int) z = nmix_bb_recursive_every_term(y, mu, lp_kappa,
+      lp_lambda, sum_y, log_factorial, batch, max_terms);
+    terms_used = z.2;
+  } else if (method == 2) {
+    tuple(real, int) z = nmix_bb_vectorized_batch10(y, mu, lp_kappa,
+      lp_lambda, sum_y, log_factorial, batch, max_terms);
+    terms_used = z.2;
+  } else terms_used = 1000 - M + 1;
+}')
+sm <- stan_model(model_code = code)
+```
+
+## Run the benchmark
+
+The `K=1000` method is used only as a value/gradient reference and is not
+included in the timing comparison. Each adaptive method reports its actual
+number of evaluated terms, which can be normalized by `max(1, count)` or by
+`lambda` when looking for a data-based first endpoint.
+
+
+``` r
+timed <- function(f, calls) unname(system.time(for (i in seq_len(calls)) f())[['elapsed']])
+settings <- expand.grid(T = c(2L, 5L, 10L), count = seq.int(0L, 100L, 20L),
+                        kappa = c(2, 10, 50))
+batch <- 20L
+method_names <- c('recursive_every_term', 'vectorized_batch10', 'reference_K1000')
+results <- vector('list', nrow(settings))
+for (case in seq_len(nrow(settings))) {
+  T <- settings$T[case]
+  count <- settings$count[case]
+  kappa <- settings$kappa[case]
+  y <- rep(count, T)
+  lambda <- max(1, 2 * count)
+  max_terms <- as.integer(100 * max(1L, count))
+  d <- list(T = T, y = as.array(as.integer(y)), M = as.integer(count),
+    sum_y = as.integer(sum(y)), log_factorial = sum(lgamma(y + 1)),
+    max_terms = max_terms, batch = batch)
+  init <- list(list(lp_lambda = log(lambda), mu = as.array(rep(0, T)),
+                    lp_kappa = as.array(rep(log(kappa), T))))
+  fits <- lapply(seq_along(method_names), function(method) sampling(sm,
+    data = c(d, list(method = as.integer(method))), algorithm = 'Fixed_param',
+    chains = 1, iter = 1, warmup = 0, refresh = 0, seed = 1, init = init))
+  pars <- c(log(lambda), rep(0, T), rep(log(kappa), T))
+  lp <- vapply(fits, function(fit) log_prob(fit, pars), numeric(1)) / batch
+  gradient <- lapply(fits, function(fit) as.numeric(grad_log_prob(fit, pars)) / batch)
+  gq <- lapply(fits[1:2], function(fit) rstan::extract(fit,
+    pars = 'terms_used', permuted = TRUE)$terms_used[1])
+  loglik_error <- abs(lp[1:2] - lp[3])
+  gradient_error <- vapply(gradient[1:2], function(g) max(abs(g - gradient[[3]])), numeric(1))
+  for (fit in fits) for (i in 1:3) grad_log_prob(fit, pars)
+  calls <- vapply(fits[1:2], function(fit) {
+    elapsed <- timed(function() grad_log_prob(fit, pars), 10L)
+    as.integer(max(10, ceiling(10 * 0.08 / max(elapsed, 0.001))))
+  }, integer(1))
+  times <- matrix(NA_real_, 3, 2)
+  for (round in 1:3) for (method in if (round %% 2) 1:2 else 2:1) {
+    gc()
+    times[round, method] <- 1e6 * timed(function() grad_log_prob(fits[[method]], pars),
+      calls[method]) / calls[method] / batch
+  }
+  results[[case]] <- data.frame(T = T, count = count, kappa = kappa,
+    lambda = lambda, max_terms = max_terms,
+    terms_recursive = as.integer(gq[[1]]), terms_batch10 = as.integer(gq[[2]]),
+    recursive_per_ymax = as.integer(gq[[1]]) / max(1L, count),
+    batch10_per_ymax = as.integer(gq[[2]]) / max(1L, count),
+    recursive_us = median(times[, 1]), batch10_us = median(times[, 2]),
+    recursive_loglik_error = loglik_error[1], batch10_loglik_error = loglik_error[2],
+    recursive_gradient_error = gradient_error[1], batch10_gradient_error = gradient_error[2])
+  write.csv(do.call(rbind, results[seq_len(case)]),
+            file.path(output_dir, 'progress.csv'), row.names = FALSE)
+  cat(sprintf('T=%d count=%d kappa=%g terms recursive=%d batch10=%d\n',
+    T, count, kappa, as.integer(gq[[1]]), as.integer(gq[[2]])))
+  flush.console()
+  rm(fits)
+  gc()
+}
+```
+
+```
+## T=2 count=0 kappa=2 terms recursive=9 batch10=10
+## T=5 count=0 kappa=2 terms recursive=7 batch10=10
+## T=10 count=0 kappa=2 terms recursive=5 batch10=10
+## T=2 count=20 kappa=2 terms recursive=60 batch10=60
+## T=5 count=20 kappa=2 terms recursive=90 batch10=90
+## T=10 count=20 kappa=2 terms recursive=137 batch10=140
+## T=2 count=40 kappa=2 terms recursive=110 batch10=110
+## T=5 count=40 kappa=2 terms recursive=180 batch10=180
+## T=10 count=40 kappa=2 terms recursive=274 batch10=280
+## T=2 count=60 kappa=2 terms recursive=164 batch10=170
+## T=5 count=60 kappa=2 terms recursive=269 batch10=270
+## T=10 count=60 kappa=2 terms recursive=411 batch10=420
+## T=2 count=80 kappa=2 terms recursive=219 batch10=220
+## T=5 count=80 kappa=2 terms recursive=359 batch10=360
+## T=10 count=80 kappa=2 terms recursive=547 batch10=550
+## T=2 count=100 kappa=2 terms recursive=274 batch10=280
+## T=5 count=100 kappa=2 terms recursive=448 batch10=450
+## T=10 count=100 kappa=2 terms recursive=684 batch10=690
+## T=2 count=0 kappa=10 terms recursive=8 batch10=10
+## T=5 count=0 kappa=10 terms recursive=6 batch10=10
+## T=10 count=0 kappa=10 terms recursive=4 batch10=10
+## T=2 count=20 kappa=10 terms recursive=58 batch10=60
+## T=5 count=20 kappa=10 terms recursive=90 batch10=90
+## T=10 count=20 kappa=10 terms recursive=137 batch10=140
+## T=2 count=40 kappa=10 terms recursive=110 batch10=110
+## T=5 count=40 kappa=10 terms recursive=180 batch10=180
+## T=10 count=40 kappa=10 terms recursive=274 batch10=280
+## T=2 count=60 kappa=10 terms recursive=164 batch10=170
+## T=5 count=60 kappa=10 terms recursive=269 batch10=270
+## T=10 count=60 kappa=10 terms recursive=411 batch10=420
+## T=2 count=80 kappa=10 terms recursive=219 batch10=220
+## T=5 count=80 kappa=10 terms recursive=359 batch10=360
+## T=10 count=80 kappa=10 terms recursive=547 batch10=550
+## T=2 count=100 kappa=10 terms recursive=274 batch10=280
+## T=5 count=100 kappa=10 terms recursive=448 batch10=450
+## T=10 count=100 kappa=10 terms recursive=684 batch10=690
+## T=2 count=0 kappa=50 terms recursive=8 batch10=10
+## T=5 count=0 kappa=50 terms recursive=5 batch10=10
+## T=10 count=0 kappa=50 terms recursive=4 batch10=10
+## T=2 count=20 kappa=50 terms recursive=55 batch10=60
+## T=5 count=20 kappa=50 terms recursive=90 batch10=90
+## T=10 count=20 kappa=50 terms recursive=137 batch10=140
+## T=2 count=40 kappa=50 terms recursive=110 batch10=110
+## T=5 count=40 kappa=50 terms recursive=180 batch10=180
+## T=10 count=40 kappa=50 terms recursive=274 batch10=280
+## T=2 count=60 kappa=50 terms recursive=164 batch10=170
+## T=5 count=60 kappa=50 terms recursive=269 batch10=270
+## T=10 count=60 kappa=50 terms recursive=411 batch10=420
+## T=2 count=80 kappa=50 terms recursive=219 batch10=220
+## T=5 count=80 kappa=50 terms recursive=359 batch10=360
+## T=10 count=80 kappa=50 terms recursive=547 batch10=550
+## T=2 count=100 kappa=50 terms recursive=274 batch10=280
+## T=5 count=100 kappa=50 terms recursive=448 batch10=450
+## T=10 count=100 kappa=50 terms recursive=684 batch10=690
+```
+
+``` r
+results <- do.call(rbind, results)
+write.csv(results, file.path(output_dir, 'results.csv'), row.names = FALSE)
+```
+
+## Results
+
+Term counts are per closure unit. The timing table reports median gradient
+evaluation time in microseconds per unit across three rotated timing rounds.
+The fixed `K=1000` sum is not timed. Differences below are relative to that
+reference; likelihood value error is the primary truncation diagnostic.
+
+
+``` r
+knitr::kable(results[c('T', 'count', 'kappa', 'lambda', 'max_terms',
+  'terms_recursive', 'terms_batch10', 'recursive_per_ymax', 'batch10_per_ymax',
+  'recursive_us', 'batch10_us')], digits = 3, row.names = FALSE,
+  caption = 'Evaluated terms per unit and gradient time')
+```
+
+
+
+Table: Evaluated terms per unit and gradient time
+
+|  T| count| kappa| lambda| max_terms| terms_recursive| terms_batch10| recursive_per_ymax| batch10_per_ymax| recursive_us| batch10_us|
+|--:|-----:|---------:|------:|---------:|---------------:|-------------:|------------------:|----------------:|------------:|----------:|
+|  2|     0|         2|      1|       100|               9|            10|              9.000|           10.000|        3.062|      3.812|
+|  5|     0|         2|      1|       100|               7|            10|              7.000|           10.000|        4.125|      6.625|
+| 10|     0|         2|      1|       100|               5|            10|              5.000|           10.000|        5.187|     11.500|
+|  2|    20|         2|     40|      2000|              60|            60|              3.000|            3.000|       14.125|     19.876|
+|  5|    20|         2|     40|      2000|              90|            90|              4.500|            4.500|       38.261|     55.970|
+| 10|    20|         2|     40|      2000|             137|           140|              6.850|            7.000|      101.220|    155.556|
+|  2|    40|         2|     80|      4000|             110|           110|              2.750|            2.750|       24.224|     34.783|
+|  5|    40|         2|     80|      4000|             180|           180|              4.500|            4.500|       74.074|    112.162|
+| 10|    40|         2|     80|      4000|             274|           280|              6.850|            7.000|      202.381|    330.769|
+|  2|    60|         2|    120|      6000|             164|           170|              2.733|            2.833|       35.217|     52.740|
+|  5|    60|         2|    120|      6000|             269|           270|              4.483|            4.500|      112.162|    172.917|
+| 10|    60|         2|    120|      6000|             411|           420|              6.850|            7.000|      300.000|    495.000|
+|  2|    80|         2|    160|      8000|             219|           220|              2.737|            2.750|       46.629|     71.552|
+|  5|    80|         2|    160|      8000|             359|           360|              4.487|            4.500|      148.148|    238.235|
+| 10|    80|         2|    160|      8000|             547|           550|              6.838|            6.875|      404.545|    650.000|
+|  2|   100|         2|    200|     10000|             274|           280|              2.740|            2.800|       58.219|     88.750|
+|  5|   100|         2|    200|     10000|             448|           450|              4.480|            4.500|      184.783|    282.143|
+| 10|   100|         2|    200|     10000|             684|           690|              6.840|            6.900|      495.000|    795.000|
+|  2|     0|        10|      1|       100|               8|            10|              8.000|           10.000|        2.937|      3.875|
+|  5|     0|        10|      1|       100|               6|            10|              6.000|           10.000|        3.875|      6.875|
+| 10|     0|        10|      1|       100|               4|            10|              4.000|           10.000|        4.812|     11.985|
+|  2|    20|        10|     40|      2000|              58|            60|              2.900|            3.000|       13.670|     19.250|
+|  5|    20|        10|     40|      2000|              90|            90|              4.500|            4.500|       39.130|     55.970|
+| 10|    20|        10|     40|      2000|             137|           140|              6.850|            7.000|      102.564|    157.692|
+|  2|    40|        10|     80|      4000|             110|           110|              2.750|            2.750|       24.375|     35.217|
+|  5|    40|        10|     80|      4000|             180|           180|              4.500|            4.500|       75.000|    112.857|
+| 10|    40|        10|     80|      4000|             274|           280|              6.850|            7.000|      202.500|    333.333|
+|  2|    60|        10|    120|      6000|             164|           170|              2.733|            2.833|       35.652|     54.032|
+|  5|    60|        10|    120|      6000|             269|           270|              4.483|            4.500|      113.514|    176.087|
+| 10|    60|        10|    120|      6000|             411|           420|              6.850|            7.000|      303.846|    515.000|
+|  2|    80|        10|    160|      8000|             219|           220|              2.737|            2.750|       47.191|     68.966|
+|  5|    80|        10|    160|      8000|             359|           360|              4.487|            4.500|      150.000|    232.143|
+| 10|    80|        10|    160|      8000|             547|           550|              6.838|            6.875|      420.000|    735.000|
+|  2|   100|        10|    200|     10000|             274|           280|              2.740|            2.800|       58.209|     88.889|
+|  5|   100|        10|    200|     10000|             448|           450|              4.480|            4.500|      202.273|    315.385|
+| 10|   100|        10|    200|     10000|             684|           690|              6.840|            6.900|      505.000|    825.000|
+|  2|     0|        50|      1|       100|               8|            10|              8.000|           10.000|        2.938|      3.875|
+|  5|     0|        50|      1|       100|               5|            10|              5.000|           10.000|        3.500|      6.858|
+| 10|     0|        50|      1|       100|               4|            10|              4.000|           10.000|        4.812|     12.000|
+|  2|    20|        50|     40|      2000|              55|            60|              2.750|            3.000|       13.296|     19.750|
+|  5|    20|        50|     40|      2000|              90|            90|              4.500|            4.500|       39.130|     58.904|
+| 10|    20|        50|     40|      2000|             137|           140|              6.850|            7.000|      102.564|    164.000|
+|  2|    40|        50|     80|      4000|             110|           110|              2.750|            2.750|       24.688|     35.652|
+|  5|    40|        50|     80|      4000|             180|           180|              4.500|            4.500|       77.778|    115.714|
+| 10|    40|        50|     80|      4000|             274|           280|              6.850|            7.000|      205.000|    322.727|
+|  2|    60|        50|    120|      6000|             164|           170|              2.733|            2.833|       36.522|     58.904|
+|  5|    60|        50|    120|      6000|             269|           270|              4.483|            4.500|      114.286|    192.857|
+| 10|    60|        50|    120|      6000|             411|           420|              6.850|            7.000|      303.846|    510.000|
+|  2|    80|        50|    160|      8000|             219|           220|              2.737|            2.750|       48.148|     70.690|
+|  5|    80|        50|    160|      8000|             359|           360|              4.487|            4.500|      150.000|    235.294|
+| 10|    80|        50|    160|      8000|             547|           550|              6.838|            6.875|      410.000|    665.000|
+|  2|   100|        50|    200|     10000|             274|           280|              2.740|            2.800|       58.219|     92.222|
+|  5|   100|        50|    200|     10000|             448|           450|              4.480|            4.500|      186.364|    292.857|
+| 10|   100|        50|    200|     10000|             684|           690|              6.840|            6.900|      510.000|    820.000|
+
+``` r
+knitr::kable(results[c('T', 'count', 'kappa', 'recursive_loglik_error',
+  'batch10_loglik_error', 'recursive_gradient_error', 'batch10_gradient_error')],
+  digits = 10, row.names = FALSE,
+  caption = 'Absolute value and gradient differences from the K=1000 sum')
+```
+
+
+
+Table: Absolute value and gradient differences from the K=1000 sum
+
+|  T| count| kappa| recursive_loglik_error| batch10_loglik_error| recursive_gradient_error| batch10_gradient_error|
+|--:|-----:|---------:|----------------------:|--------------------:|------------------------:|----------------------:|
+|  2|     0|         2|               2.28e-08|              1.9e-09|                2.001e-07|              1.830e-08|
+|  5|     0|         2|               6.30e-09|              0.0e+00|                4.430e-08|              0.000e+00|
+| 10|     0|         2|               1.00e-10|              0.0e+00|                7.000e-10|              0.000e+00|
+|  2|    20|         2|               3.90e-09|              3.9e-09|                1.692e-07|              1.692e-07|
+|  5|    20|         2|               0.00e+00|              0.0e+00|                0.000e+00|              0.000e+00|
+| 10|    20|         2|               0.00e+00|              0.0e+00|                0.000e+00|              0.000e+00|
+|  2|    40|         2|               0.00e+00|              0.0e+00|                0.000e+00|              0.000e+00|
+|  5|    40|         2|               0.00e+00|              0.0e+00|                0.000e+00|              0.000e+00|
+| 10|    40|         2|               0.00e+00|              0.0e+00|                0.000e+00|              0.000e+00|
+|  2|    60|         2|               0.00e+00|              0.0e+00|                0.000e+00|              0.000e+00|
+|  5|    60|         2|               0.00e+00|              0.0e+00|                0.000e+00|              0.000e+00|
+| 10|    60|         2|               0.00e+00|              0.0e+00|                0.000e+00|              0.000e+00|
+|  2|    80|         2|               0.00e+00|              0.0e+00|                0.000e+00|              0.000e+00|
+|  5|    80|         2|               0.00e+00|              0.0e+00|                0.000e+00|              0.000e+00|
+| 10|    80|         2|               0.00e+00|              0.0e+00|                0.000e+00|              0.000e+00|
+|  2|   100|         2|               0.00e+00|              0.0e+00|                0.000e+00|              0.000e+00|
+|  5|   100|         2|               0.00e+00|              0.0e+00|                0.000e+00|              0.000e+00|
+| 10|   100|         2|               0.00e+00|              0.0e+00|                0.000e+00|              0.000e+00|
+|  2|     0|        10|               8.40e-09|              0.0e+00|                6.590e-08|              3.000e-10|
+|  5|     0|        10|               2.00e-10|              0.0e+00|                1.100e-09|              0.000e+00|
+| 10|     0|        10|               0.00e+00|              0.0e+00|                0.000e+00|              0.000e+00|
+|  2|    20|        10|               3.20e-09|              7.0e-10|                1.263e-07|              2.780e-08|
+|  5|    20|        10|               0.00e+00|              0.0e+00|                0.000e+00|              0.000e+00|
+| 10|    20|        10|               0.00e+00|              0.0e+00|                0.000e+00|              0.000e+00|
+|  2|    40|        10|               0.00e+00|              0.0e+00|                0.000e+00|              0.000e+00|
+|  5|    40|        10|               0.00e+00|              0.0e+00|                0.000e+00|              0.000e+00|
+| 10|    40|        10|               0.00e+00|              0.0e+00|                0.000e+00|              0.000e+00|
+|  2|    60|        10|               0.00e+00|              0.0e+00|                0.000e+00|              0.000e+00|
+|  5|    60|        10|               0.00e+00|              0.0e+00|                0.000e+00|              0.000e+00|
+| 10|    60|        10|               0.00e+00|              0.0e+00|                0.000e+00|              0.000e+00|
+|  2|    80|        10|               0.00e+00|              0.0e+00|                0.000e+00|              0.000e+00|
+|  5|    80|        10|               0.00e+00|              0.0e+00|                0.000e+00|              0.000e+00|
+| 10|    80|        10|               0.00e+00|              0.0e+00|                0.000e+00|              0.000e+00|
+|  2|   100|        10|               0.00e+00|              0.0e+00|                0.000e+00|              0.000e+00|
+|  5|   100|        10|               0.00e+00|              0.0e+00|                0.000e+00|              0.000e+00|
+| 10|   100|        10|               0.00e+00|              0.0e+00|                0.000e+00|              0.000e+00|
+|  2|     0|        50|               8.00e-10|              0.0e+00|                6.300e-09|              0.000e+00|
+|  5|     0|        50|               6.00e-10|              0.0e+00|                3.000e-09|              0.000e+00|
+| 10|     0|        50|               0.00e+00|              0.0e+00|                0.000e+00|              0.000e+00|
+|  2|    20|        50|               3.00e-10|              0.0e+00|                9.600e-09|              1.000e-10|
+|  5|    20|        50|               0.00e+00|              0.0e+00|                0.000e+00|              0.000e+00|
+| 10|    20|        50|               0.00e+00|              0.0e+00|                0.000e+00|              0.000e+00|
+|  2|    40|        50|               0.00e+00|              0.0e+00|                0.000e+00|              0.000e+00|
+|  5|    40|        50|               0.00e+00|              0.0e+00|                0.000e+00|              0.000e+00|
+| 10|    40|        50|               0.00e+00|              0.0e+00|                0.000e+00|              0.000e+00|
+|  2|    60|        50|               0.00e+00|              0.0e+00|                0.000e+00|              0.000e+00|
+|  5|    60|        50|               0.00e+00|              0.0e+00|                0.000e+00|              0.000e+00|
+| 10|    60|        50|               0.00e+00|              0.0e+00|                0.000e+00|              0.000e+00|
+|  2|    80|        50|               0.00e+00|              0.0e+00|                0.000e+00|              0.000e+00|
+|  5|    80|        50|               0.00e+00|              0.0e+00|                0.000e+00|              0.000e+00|
+| 10|    80|        50|               0.00e+00|              0.0e+00|                0.000e+00|              0.000e+00|
+|  2|   100|        50|               0.00e+00|              0.0e+00|                0.000e+00|              0.000e+00|
+|  5|   100|        50|               0.00e+00|              0.0e+00|                0.000e+00|              0.000e+00|
+| 10|   100|        50|               0.00e+00|              0.0e+00|                0.000e+00|              0.000e+00|
+
+
+``` r
+writeLines(capture.output(sessionInfo()), file.path(output_dir, 'session.txt'))
+sessionInfo()
+```
+
+```
+## R version 4.5.2 (2025-10-31)
+## Platform: aarch64-apple-darwin20
+## Running under: macOS Sequoia 15.6.1
+##
+## Matrix products: default
+## BLAS:   /System/Library/Frameworks/Accelerate.framework/Versions/A/Frameworks/vecLib.framework/Versions/A/libBLAS.dylib
+## LAPACK: /Library/Frameworks/R.framework/Versions/4.5-arm64/Resources/lib/libRlapack.dylib;  LAPACK version 3.12.1
+##
+## locale:
+## [1] C.UTF-8/C.UTF-8/C.UTF-8/C/C.UTF-8/C.UTF-8
+##
+## time zone: America/New_York
+## tzcode source: internal
+##
+## attached base packages:
+## [1] stats     graphics  grDevices utils     datasets  methods   base
+##
+## other attached packages:
+## [1] rstan_2.32.7       StanHeaders_2.39.1 flocker_1.1-1      testthat_3.3.2
+##
+## loaded via a namespace (and not attached):
+##  [1] gtable_0.3.6         tensorA_0.36.2.1     xfun_0.56
+##  [4] ggplot2_4.0.3        QuickJSR_1.11.0      processx_3.9.0
+##  [7] inline_0.3.21        lattice_0.22-7       callr_3.8.0
+## [10] vctrs_0.7.3          tools_4.5.2          generics_0.1.4
+## [13] stats4_4.5.2         curl_7.0.0           parallel_4.5.2
+## [16] tibble_3.3.1         pkgconfig_2.0.3      brms_2.23.0
+## [19] Matrix_1.7-4         checkmate_2.3.4      RColorBrewer_1.1-3
+## [22] S7_0.2.2             desc_1.4.3           distributional_0.8.1
+## [25] RcppParallel_6.2.1   assertthat_0.2.1     lifecycle_1.0.5
+## [28] compiler_4.5.2       farver_2.1.2         stringr_1.6.0
+## [31] Brobdingnag_1.2-9    brio_1.1.5           terra_1.8-93
+## [34] codetools_0.2-20     bayesplot_1.15.0     yaml_2.3.12
+## [37] pillar_1.11.1        MASS_7.3-65          bridgesampling_1.2-1
+## [40] boot_1.3-32          abind_1.4-8          nlme_3.1-168
+## [43] posterior_1.7.0      tidyselect_1.2.1     mvtnorm_1.4-2
+## [46] stringi_1.8.9        dplyr_1.2.1          rprojroot_2.1.1
+## [49] grid_4.5.2           cli_3.6.6            magrittr_2.0.5
+## [52] loo_2.10.1           pkgbuild_1.4.8       withr_3.0.3
+## [55] scales_1.4.0         backports_1.5.1      timechange_0.4.0
+## [58] lubridate_1.9.5      matrixStats_1.5.0    otel_0.2.0
+## [61] gridExtra_2.3.1      coda_0.19-4.1        evaluate_1.0.5
+## [64] knitr_1.51           V8_8.2.0             rstantools_2.7.1
+## [67] rlang_1.3.0          Rcpp_1.1.2           glue_1.8.1
+## [70] pkgload_1.5.0        jsonlite_2.0.0       R6_2.6.1
+```
+
+``` r
+output_dir
+```
+
+```
+## [1] "/private/var/folders/52/5l_0lt6d73j_p9p24drhyly00000gn/T/RtmpklHdK5/flocker-nmix-bb-checkpoints-719e85ec93a"
+```

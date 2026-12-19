@@ -1,16 +1,53 @@
 # flocker 2.0 (development)
 
+* Added exact NB2-binomial N-mixture likelihoods using the Haines
+  falling-factorial marginalization, with inverse shape `alpha = 1 / phi` and
+  `f_alpha` distributional regression. Post-processing and simulation support
+  are included; the default prior on baseline alpha is half-t(3, 0, 1).
+
 * Occupancy likelihoods now use local block lengths, allowing contiguous slices
   of complete units, series, or second-level groups to be evaluated independently.
   This prepares for block-based threading; threading is not enabled here.
   The rep-constant `single_C` format is unchanged.
 
+* Added adaptively truncated Poisson beta-binomial N-mixture fitting via
+  `nmix(..., family = "poisson_betabinomial")`, with an `f_rho` formula for
+  the logit beta-binomial overdispersion and a triangular prior on baseline rho
+  when `f_rho` is omitted. Supplying `f_rho` uses brms regression prior defaults.
+  `fitted_nmix()`, `predict_nmix()`, `get_N()`, `log_lik_nmix()`, and the LOO
+  helpers support this family.
+
+* Added `simulate_nmix_data()` and an explicitly cached N-mixture SBC article
+  source (`sbc_nmix`) with visit-varying detection and ragged visit histories.
+
+* Added `log_lik_nmix()`, `loo_nmix()`, and `loo_compare_nmix()` for exact
+  marginal unit likelihoods and leave-one-unit-out model comparison.
+
+* Added `predict_nmix()` for replicated visit counts, sharing latent abundance
+  within units and optionally conditioning abundance on observed histories.
 * Anecdotal results suggest significant efficiency gains for multiseason and
   data-augmented models under the new data format and likelihood implementations.
   The full SBC workflow completed in approximately half its previous wall time;
   this was not a controlled performance benchmark.
 
 # flocker 1.1-1
+
+* Added `get_N()` for exact conditional mean abundance or latent abundance draws
+  from Poisson-binomial N-mixture models, including formatted new data.
+
+* Construct occupancy and N-mixture formulas directly from R expressions,
+  preserving formula environments, nested formulas, and brms formula settings.
+
+* Added `fitted_nmix()` for unit-level expected abundance and visit-level
+  detection probabilities, including formatted new data and posterior summaries.
+
+* Added `nmix()` for exact Poisson-binomial N-mixture fitting, with
+  `nmix_stancode()`, `nmix_standata()`, and `get_nmix_prior()` inspection helpers.
+
+* For 2.0, removed the model-specific public data formatters
+  `make_flocker_data_static()`, `make_flocker_data_dynamic()`,
+  `make_flocker_data_augmented()`, and `make_flocker_data_twolevel_single()`.
+  Use `make_flocker_data()` with the appropriate `type` instead.
 
 * Fixed single-visit event formatting dropping the dimensions of its index table.
 * Added deterministic characterization tests for packing and reconstruction ahead
