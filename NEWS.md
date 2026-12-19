@@ -1,12 +1,19 @@
 # flocker 2.0 (development)
 
+* Added exact NB2-binomial N-mixture likelihoods using the Haines
+  falling-factorial marginalization, with inverse shape `alpha = 1 / phi` and
+  `f_alpha` distributional regression. Post-processing and simulation support
+  are included; the default prior on baseline alpha is half-t(3, 0, 1).
+
 * Occupancy likelihoods now use local block lengths, allowing contiguous slices
   of complete units, series, or second-level groups to be evaluated independently.
   This prepares for block-based threading; threading is not enabled here.
   The rep-constant `single_C` format is unchanged.
 
 * Added adaptively truncated Poisson beta-binomial N-mixture fitting via
-  `nmix(..., family = "poisson_betabinomial")`, with a log-`kappa` formula.
+  `nmix(..., family = "poisson_betabinomial")`, with an `f_rho` formula for
+  the logit beta-binomial overdispersion and a triangular prior on baseline rho
+  when `f_rho` is omitted. Supplying `f_rho` uses brms regression prior defaults.
   `fitted_nmix()`, `predict_nmix()`, `get_N()`, `log_lik_nmix()`, and the LOO
   helpers support this family.
 

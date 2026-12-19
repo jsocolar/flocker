@@ -33,8 +33,9 @@ to \code{brms::prepare_predictions()}.}
 \value{
 A draw-by-unit matrix, retaining draw and unit names and singleton
   dimensions. Each column is the joint likelihood of all observed visits
-  within that unit, with abundance marginalized. Beta-binomial likelihoods
-  use the same adaptive truncation tolerance and term cap as the fitted model.
+  within that unit, with abundance marginalized. NB2-binomial likelihoods
+  use exact finite-sum marginalization; beta-binomial likelihoods use the
+  same adaptive truncation tolerance and term cap as the fitted model.
 }
 \description{
 Marginal log likelihoods for N-mixture models

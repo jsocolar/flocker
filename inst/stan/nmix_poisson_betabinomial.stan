@@ -111,7 +111,7 @@ vector nmix_betabinomial_log_terms_block(int start, int block_len,
 }
 
 real nmix_poisson_betabinomial_unit_lpmf(
-    array[] int y, vector mu, vector lp_kappa, real log_lambda,
+    array[] int y, vector mu, vector lp_rho, real log_lambda,
     int max_count, real log_factorial, int nunit,
     int max_terms) {
   real log_total_tolerance = log(1e-6);
@@ -131,7 +131,9 @@ real nmix_poisson_betabinomial_unit_lpmf(
     reject("Non-finite Poisson abundance mean in unit ", nunit);
   }
   for (t in 1:n_visit) {
-    real log_kappa = lp_kappa[t];
+    // rho is the beta-binomial intraclass correlation, rho = 1 / (1 + kappa).
+    // Since lp_rho is logit(rho), log(kappa) = -lp_rho exactly.
+    real log_kappa = -lp_rho[t];
     real log_alpha = log_inv_logit(mu[t]) + log_kappa;
     real log_beta = log1m_inv_logit(mu[t]) + log_kappa;
     alpha[t] = exp(log_alpha);
@@ -187,7 +189,7 @@ real nmix_poisson_betabinomial_unit_lpmf(
 }
 
 real nmix_poisson_betabinomial_lpmf(
-    array[] int y, vector mu, vector lp_kappa, vector lp_abund,
+    array[] int y, vector mu, vector lp_rho, vector lp_abund,
     array[] int unit_offsets, array[] int max_count,
     array[] int sum_count, vector log_factorial, int max_terms) {
   real total_lp = 0;
@@ -197,7 +199,7 @@ real nmix_poisson_betabinomial_lpmf(
     int unit_end = unit_offsets[u + 1] - 1;
     total_lp += nmix_poisson_betabinomial_unit_lpmf(
       y[unit_start:unit_end] | mu[unit_start:unit_end],
-      lp_kappa[unit_start:unit_end], lp_abund[unit_start], max_count[u],
+      lp_rho[unit_start:unit_end], lp_abund[unit_start], max_count[u],
       log_factorial[u], nunit, max_terms);
   }
   return total_lp;

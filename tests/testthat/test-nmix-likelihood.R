@@ -149,19 +149,19 @@ test_that("compiled beta-binomial likelihood agrees with independent sums", {
     parameters {
       vector[ff_nunit] lp_abund;
       vector[T] mu;
-      vector[T] lp_kappa;
+      vector[T] lp_rho;
     }
     model {
-      target += nmix_poisson_betabinomial_lpmf(y | mu, lp_kappa,
+      target += nmix_poisson_betabinomial_lpmf(y | mu, lp_rho,
         lp_abund, ff_unit_offsets, ff_max_count, ff_sum_count,
         ff_log_factorial, ff_max_terms);
     }")
   model <- rstan::stan_model(model_code = code)
   cases <- list(
     list(counts = list(c(2, 1, 3)), mu = qlogis(c(.25, .7, .45)),
-         log_kappa = log(c(2, 5, 10)), log_abund = log(8)),
+         rho_lp = -log(c(2, 5, 10)), log_abund = log(8)),
     list(counts = list(0, c(0, 2)), mu = qlogis(c(.4, .35, .8)),
-         log_kappa = log(c(4, 3, 7)), log_abund = log(c(1.5, 6)))
+         rho_lp = -log(c(4, 3, 7)), log_abund = log(c(1.5, 6)))
   )
   evaluate <- function(case) {
     auxiliary <- nmix_binomial_auxiliary_data(case$counts)
@@ -177,10 +177,10 @@ test_that("compiled beta-binomial likelihood agrees with independent sums", {
     )
     init <- list(lp_abund = as.array(case$log_abund),
                  mu = as.array(case$mu),
-                 lp_kappa = as.array(case$log_kappa))
+                 lp_rho = as.array(case$rho_lp))
     fit <- rstan::sampling(model, data = data, algorithm = "Fixed_param",
       chains = 1, iter = 1, warmup = 0, init = list(init), refresh = 0)
-    pars <- c(case$log_abund, case$mu, case$log_kappa)
+    pars <- c(case$log_abund, case$mu, case$rho_lp)
     list(lp = rstan::log_prob(fit, pars),
          grad = rstan::grad_log_prob(fit, pars))
   }
@@ -189,14 +189,14 @@ test_that("compiled beta-binomial likelihood agrees with independent sums", {
     nvisit <- length(case$mu)
     log_abund <- pars[seq_len(nunit)]
     mu <- pars[nunit + seq_len(nvisit)]
-    log_kappa <- pars[nunit + nvisit + seq_len(nvisit)]
+    rho_lp <- pars[nunit + nvisit + seq_len(nvisit)]
     sum(vapply(seq_len(nunit), function(u) {
       start <- if (u == 1L) 1L else sum(lengths(case$counts[seq_len(u - 1L)])) + 1L
       idx <- seq.int(start, length.out = length(case$counts[[u]]))
       y <- case$counts[[u]]
       n <- seq.int(max(y), 1000L)
-      alpha <- plogis(mu[idx]) * exp(log_kappa[idx])
-      beta <- (1 - plogis(mu[idx])) * exp(log_kappa[idx])
+      alpha <- plogis(mu[idx]) * exp(-rho_lp[idx])
+      beta <- (1 - plogis(mu[idx])) * exp(-rho_lp[idx])
       terms <- stats::dpois(n, exp(log_abund[u]), log = TRUE)
       for (j in seq_along(y)) {
         terms <- terms + lchoose(n, y[j]) +
@@ -208,7 +208,7 @@ test_that("compiled beta-binomial likelihood agrees with independent sums", {
   }
   for (case in cases) {
     actual <- evaluate(case)
-    pars <- c(case$log_abund, case$mu, case$log_kappa)
+    pars <- c(case$log_abund, case$mu, case$rho_lp)
     expect_equal(actual$lp, reference(case, pars), tolerance = 2e-6)
     gradient <- vapply(seq_along(pars), function(i) {
       up <- down <- pars

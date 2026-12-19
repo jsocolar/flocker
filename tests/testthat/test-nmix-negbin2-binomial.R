@@ -1,0 +1,118 @@
+nmix_negbin2_direct <- function(y, eta, log_lambda, log_alpha) {
+  lambda <- exp(log_lambda)
+  alpha <- exp(log_alpha)
+  n <- seq.int(max(y), max(max(y) + 1000L, ceiling(lambda + 100 * sqrt(lambda) + 100)))
+  terms <- stats::dnbinom(n, size = 1 / alpha, mu = lambda, log = TRUE)
+  for (t in seq_along(y)) {
+    terms <- terms + stats::dbinom(y[t], n, stats::plogis(eta[t]), log = TRUE)
+  }
+  matrixStats::logSumExp(terms)
+}
+
+test_that("NB2-binomial R likelihood matches direct abundance sums", {
+  cases <- list(
+    list(y = c(2, 1, 3), eta = qlogis(c(.25, .7, .45)),
+         log_lambda = log(8), log_alpha = log(.4)),
+    list(y = c(0, 0), eta = qlogis(c(.2, .7)),
+         log_lambda = log(4), log_alpha = log(1.5)),
+    list(y = 3, eta = qlogis(.4), log_lambda = log(5),
+         log_alpha = log(.2)),
+    list(y = c(0, 2, 1), eta = qlogis(c(.1, .8, .4)),
+         log_lambda = log(12), log_alpha = log(3))
+  )
+  for (case in cases) {
+    actual <- nmix_negbin2_binomial_log_lik(
+      case$y, case$log_lambda, matrix(case$eta, ncol = 1), case$log_alpha)
+    expected <- do.call(nmix_negbin2_direct, case)
+    expect_equal(actual, expected, tolerance = 1e-10)
+  }
+  poisson <- nmix_poisson_binomial_log_lik(c(2, 1), log(6),
+    matrix(qlogis(c(.3, .7)), ncol = 1))
+  nb_limit <- nmix_negbin2_binomial_log_lik(c(2, 1), log(6),
+    matrix(qlogis(c(.3, .7)), ncol = 1), log(1e-12))
+  expect_equal(nb_limit, poisson, tolerance = 1e-8)
+  y <- 3
+  lambda <- 5
+  p <- .4
+  alpha <- .2
+  shape <- 1 / alpha
+  expected_mean <- y + (shape + y) * lambda * (1 - p) /
+    (shape + lambda * p)
+  actual_mean <- nmix_negbin2_binomial_abundance(
+    y, log(lambda), matrix(qlogis(p)), log(alpha), sample = FALSE)
+  expect_equal(actual_mean, expected_mean, tolerance = 1e-10)
+})
+
+test_that("NB2 Stan family uses alpha and the half-t prior", {
+  d <- make_nmix_data(rbind(c(1, 0, 1), c(0, 1, NA)),
+    data.frame(x = c(-1, 1)), quiet = TRUE)
+  code <- nmix_stancode(~ x, ~ 1, d, family = "negbin2_binomial")
+  expect_match(code, "nmix_negbin2_binomial_lpmf(Y | mu, alpha, abund,", fixed = TRUE)
+  expect_match(code,
+    "student_t_lpdf(exp(Intercept_alpha) | 3, 0, 1) + Intercept_alpha + log(2)",
+    fixed = TRUE)
+  expect_true(rstan::stanc(model_code = code)$status)
+  standata <- nmix_standata(~ x, ~ 1, d, family = "negbin2_binomial")
+  expect_equal(as.vector(standata$ff_log_coef), d$auxiliary$ff_log_coef)
+  slope_code <- nmix_stancode(~ x, ~ 1, d, family = "negbin2_binomial",
+                              f_alpha = ~ x)
+  expect_true(rstan::stanc(model_code = slope_code)$status)
+  prior_table <- get_nmix_prior(~ x, ~ 1, d, family = "negbin2_binomial")
+  expect_identical(attr(prior_table, "flocker_custom_prior"),
+    "half-t(3, 0, 1) on baseline alpha = exp(Intercept_alpha)")
+  grouped <- make_nmix_data(rbind(c(0, 1), c(1, 0), c(2, 1), c(0, 0)),
+    data.frame(g = factor(c("a", "a", "b", "b"))), quiet = TRUE)
+  grouped_code <- nmix_stancode(~ 1, ~ 1, grouped,
+    family = "negbin2_binomial", f_alpha = ~ 1 + (1 | g))
+  expect_true(rstan::stanc(model_code = grouped_code)$status)
+  expect_error(nmix_standata(~ x, ~ 1, d, family = "negbin2_binomial",
+                             f_alpha = ~ 0 + x), "must include an intercept")
+})
+
+test_that("compiled NB2-binomial likelihood matches direct sums", {
+  skip_on_cran()
+  skip_on_os("windows")
+  source <- paste(readLines(system.file("stan", "nmix_negbin2_binomial.stan",
+    package = "flocker", mustWork = TRUE)), collapse = "\n")
+  code <- paste0("functions {", source, "}
+    data {
+      int<lower=1> T; array[T] int<lower=0> y;
+      int<lower=1> ff_nunit; int<lower=1> ff_ncoef;
+      array[ff_nunit + 1] int<lower=1> ff_unit_offsets;
+      array[ff_nunit + 1] int<lower=1> ff_coef_offsets;
+      array[ff_nunit] int<lower=0> ff_max_count;
+      vector[ff_nunit] ff_log_factorial; vector[ff_ncoef] ff_log_coef;
+    }
+    parameters { real lp_alpha; real lp_abund; vector[T] mu; }
+    model {
+      target += nmix_negbin2_binomial_lpmf(y | mu,
+        rep_vector(exp(lp_alpha), T), rep_vector(lp_abund, T),
+        ff_unit_offsets, ff_coef_offsets, ff_max_count,
+        ff_log_factorial, ff_log_coef);
+    }")
+  model <- rstan::stan_model(model_code = code)
+  cases <- list(
+    list(y = c(2L, 1L, 3L), eta = qlogis(c(.25, .7, .45)),
+         log_lambda = log(8), log_alpha = log(.4)),
+    list(y = c(0L, 0L), eta = qlogis(c(.2, .7)),
+         log_lambda = log(4), log_alpha = log(1.5)),
+    list(y = 3L, eta = qlogis(.4), log_lambda = log(5),
+         log_alpha = log(.2)))
+  for (case in cases) {
+    auxiliary <- nmix_binomial_auxiliary_data(list(case$y))
+    data <- list(T = length(case$y), y = as.array(case$y),
+      ff_nunit = 1L, ff_ncoef = auxiliary$ff_ncoef,
+      ff_unit_offsets = as.array(auxiliary$ff_unit_offsets),
+      ff_coef_offsets = as.array(auxiliary$ff_coef_offsets),
+      ff_max_count = as.array(auxiliary$ff_max_count),
+      ff_log_factorial = as.array(auxiliary$ff_log_factorial),
+      ff_log_coef = as.array(auxiliary$ff_log_coef))
+    init <- list(lp_alpha = case$log_alpha, lp_abund = case$log_lambda,
+                 mu = as.array(case$eta))
+    fit <- rstan::sampling(model, data = data, algorithm = "Fixed_param",
+      chains = 1, iter = 1, warmup = 0, init = list(init), refresh = 0)
+    actual <- rstan::log_prob(fit, c(case$log_alpha, case$log_lambda, case$eta))
+    expected <- do.call(nmix_negbin2_direct, case)
+    expect_equal(actual, expected, tolerance = 1e-8)
+  }
+})

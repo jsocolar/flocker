@@ -20,7 +20,7 @@ predict_nmix(
 \item{draw_ids}{Optional indices of posterior draws to use.}
 
 \item{history_condition}{Condition on the observed visit history (TRUE), or
-use the fitted Poisson abundance distribution without directly conditioning
+use the fitted abundance distribution without directly conditioning
 on that history (FALSE). Model parameters always come from the fitted
 posterior, including when this argument is FALSE.}
 
@@ -41,11 +41,12 @@ A unit-by-visit-by-draw array of counts, retaining original names,
   singleton dimensions, and NA at unsampled visits.
 }
 \description{
-Generate replicated visit counts from a fitted Poisson N-mixture model,
+Generate replicated visit counts from a fitted N-mixture model,
 sharing one sampled abundance across all visits within each unit.
 }
 \details{
-By default, abundance is drawn from its fitted Poisson distribution.
+By default, abundance is drawn from its fitted Poisson or NB2
+  distribution, according to the model family.
   With \code{history_condition = TRUE}, abundance is instead drawn from its
   exact conditional distribution given the observed visit counts. In either
   case, new binomial counts are drawn: conditioning does not reproduce the
