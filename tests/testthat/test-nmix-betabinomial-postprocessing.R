@@ -48,7 +48,7 @@ test_that("beta-binomial likelihood reconstruction agrees with finite sums", {
   rho_lp <- -matrix(log(c(2, 5, 10)), nrow = 3L, ncol = 3L)
   rho_lp[, 2] <- -log(c(5, 10, 2))
   rho_lp[, 3] <- -log(c(20, 3, 50))
-  actual <- nmix_poisson_betabinomial_log_lik(
+  actual <- nmix_betabinomial_log_lik(
     y, log(lambda), det_lp, rho_lp, max_terms = 3000L, nunit = 4L
   )
   expected <- vapply(seq_along(lambda), function(d) {
@@ -69,7 +69,7 @@ test_that("beta-binomial conditional abundance means and draws use the tail boun
     nmix_betabinomial_reference(y, exp(log_lambda[d]), det_values,
                                 rho_lp_values)$mean
   }, numeric(1))
-  actual <- nmix_poisson_betabinomial_abundance(
+  actual <- nmix_betabinomial_abundance(
     y, log_lambda, det_lp, rho_lp, max_terms = 3000L, nunit = 2L
   )
   expect_equal(actual, expected, tolerance = 2e-5)
@@ -77,7 +77,7 @@ test_that("beta-binomial conditional abundance means and draws use the tail boun
 
   set.seed(491)
   n_draw <- 10000L
-  sampled <- nmix_poisson_betabinomial_abundance(
+  sampled <- nmix_betabinomial_abundance(
     y, rep(log(8), n_draw),
     matrix(rep(det_values, n_draw), nrow = 2L),
     matrix(rep(rho_lp_values, n_draw), nrow = 2L),
@@ -87,7 +87,7 @@ test_that("beta-binomial conditional abundance means and draws use the tail boun
                                             rho_lp_values)
   expect_true(all(sampled >= max(y) & sampled == floor(sampled)))
   expect_equal(mean(sampled), reference$mean, tolerance = .12)
-  expect_error(nmix_poisson_betabinomial_abundance(
+  expect_error(nmix_betabinomial_abundance(
     y, log(8), det_lp[, 1, drop = FALSE], rho_lp[, 1, drop = FALSE],
     max_terms = 1L), "exceeded max_terms")
 })

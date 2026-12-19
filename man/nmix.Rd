@@ -15,7 +15,8 @@ nmix(
   prior = NULL,
   threads = NULL,
   ...,
-  family = c("poisson_binomial", "poisson_betabinomial", "negbin2_binomial"),
+  family = c("poisson_binomial", "poisson_betabinomial", "negbin2_binomial",
+    "negbin2_betabinomial"),
   f_rho = ~1,
   f_alpha = ~1,
   max_terms = NULL
@@ -29,7 +30,8 @@ nmix_stancode(
   prior = NULL,
   threads = NULL,
   ...,
-  family = c("poisson_binomial", "poisson_betabinomial", "negbin2_binomial"),
+  family = c("poisson_binomial", "poisson_betabinomial", "negbin2_binomial",
+    "negbin2_betabinomial"),
   f_rho = ~1,
   f_alpha = ~1,
   max_terms = NULL
@@ -43,7 +45,8 @@ nmix_standata(
   prior = NULL,
   threads = NULL,
   ...,
-  family = c("poisson_binomial", "poisson_betabinomial", "negbin2_binomial"),
+  family = c("poisson_binomial", "poisson_betabinomial", "negbin2_binomial",
+    "negbin2_betabinomial"),
   f_rho = ~1,
   f_alpha = ~1,
   max_terms = NULL
@@ -57,7 +60,8 @@ get_nmix_prior(
   prior = NULL,
   threads = NULL,
   ...,
-  family = c("poisson_binomial", "poisson_betabinomial", "negbin2_binomial"),
+  family = c("poisson_binomial", "poisson_betabinomial", "negbin2_binomial",
+    "negbin2_betabinomial"),
   f_rho = ~1,
   f_alpha = ~1,
   max_terms = NULL
@@ -88,12 +92,12 @@ priors for this parameter act on its log-link scale.}
 corresponding brms function for code, data, or prior inspection.}
 
 \item{family}{The likelihood family: \code{"poisson_binomial"} (the
-default), \code{"poisson_betabinomial"}, or \code{"negbin2_binomial"}.
-The latter uses NB2 abundance mixing with binomial detection.}
+default), \code{"poisson_betabinomial"}, \code{"negbin2_binomial"}, or
+\code{"negbin2_betabinomial"}.}
 
 \item{f_rho}{An optional one-sided formula for the logit of beta-binomial
 overdispersion \code{rho = 1 / (1 + kappa)}. It is used only with
-\code{family = "poisson_betabinomial"} and defaults to an intercept-only
+a beta-binomial detection family and defaults to an intercept-only
 model. When omitted, baseline rho gets a triangular prior; when supplied,
 brms regression prior defaults apply. Detection shapes are
 \code{alpha = p * (1 - rho) / rho} and
@@ -102,12 +106,14 @@ brms regression prior defaults apply. Detection shapes are
 
 \item{f_alpha}{A one-sided formula for log NB2 inverse shape
 (\code{alpha = 1 / phi}). It is used only with
-\code{family = "negbin2_binomial"} and defaults to an intercept-only model.}
+an NB2 abundance family and defaults to an intercept-only model.}
 
 \item{max_terms}{Maximum number of abundance values summed per unit for the
-beta-binomial family. If the requested error bound is not met before this
+beta-binomial detection families. If the requested error bound is not met before this
 limit, the likelihood rejects the parameter state. By default this is
-100 times the largest observed count in the data, with a minimum of 100.}
+100 times the largest observed count in the data, with a minimum of 100.
+For NB2 abundance the multiplier and minimum are 1000 to accommodate
+its longer tails.}
 }
 \value{
 \code{nmix()} returns a \code{brmsfit} with additional class

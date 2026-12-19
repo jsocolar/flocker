@@ -1,5 +1,10 @@
 # flocker 2.0 (development)
 
+* Added `negbin2_betabinomial` N-mixtures, combining NB2 abundance with
+  visit-specific beta-binomial detection. Fitting, simulation, and
+  post-processing use the existing `f_alpha` and `f_rho` formulas. The
+  adaptive sum uses a bound for the NB2 tail and accepts `max_terms`.
+
 * Added exact NB2-binomial N-mixture likelihoods using the Haines
   falling-factorial marginalization, with inverse shape `alpha = 1 / phi` and
   `f_alpha` distributional regression. Post-processing and simulation support

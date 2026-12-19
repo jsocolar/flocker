@@ -636,6 +636,13 @@ baseline prior, used when `f_rho` is omitted, is triangular on `(0, 1)`, with
 density `2 * (1 - rho)` and mode at the binomial boundary `rho = 0`. An explicit
 `f_rho` formula uses brms regression prior defaults.
 
+The `negbin2_betabinomial` family combines these two distributional formulas.
+Its adaptive sum uses the NB2 abundance ratio and the same beta-binomial
+detection recurrence. The tail bound uses the larger of the NB2 ratio's limit
+and its value at the current abundance, together with the count factors that
+decrease with abundance. The default term cap is 1000 times the largest count,
+with a minimum of 1000. Users can set `max_terms` explicitly.
+
 ### N-mixture function boundaries
 
 `simulate_nmix_data()` generates single-season Poisson-binomial, Poisson
