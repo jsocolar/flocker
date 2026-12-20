@@ -40,12 +40,14 @@
 #'  to use per chain in within chain parallelization. Currently available only
 #'  with single-season rep-constant models, and must be set to NULL otherwise.
 #' @param ... additional arguments passed to \code{brms::brm()}
-#' @details The centered detection intercept has a \code{logistic(0, 1)}
-#'   default prior on the logit scale in all occupancy models. This induces
-#'   a uniform prior on detection probability at the centered predictor
-#'   values, with offsets and group-level deviations set to zero. Pass a
-#'   \code{brms::set_prior()} specification with \code{class = "Intercept"}
-#'   and no \code{dpar} to override it.
+#' @details Centered intercepts for detection, occupancy, colonization,
+#'   extinction, and meta-occupancy (species inclusion in augmented models)
+#'   default to \code{logistic(0, 1)} on the logit scale. This gives each
+#'   baseline probability a uniform prior at the centered predictor values,
+#'   with offsets and group-level deviations set to zero. Use
+#'   \code{brms::set_prior()} with \code{class = "Intercept"} to override
+#'   a default. Omit \code{dpar} for detection, or set it to \code{"occ"},
+#'   \code{"colo"}, \code{"ex"}, or \code{"Omega"} for the other components.
 #' @return a \code{brmsfit} containing the fitted occupancy model. 
 #' @examples
 #' \donttest{
@@ -324,25 +326,25 @@ flock_ <- function(output, f_occ, f_det, flocker_data, data2 = NULL,
 
   available <- flocker_fit_code_util("prior", f_use, data = flocker_data$data,
     data2 = data2, family = family, stanvars = stanvars, threads = threads, ...)
-  # Let brms identify the centered intercept. Nonlinear and uncentered
-  # detection formulas can use different coefficient classes.
-  detection_intercept <- with(available,
-    class == "Intercept" & dpar == "" & nlpar == "")
-  detection_default <- "logistic(0, 1)"
+  # Use brms' parameter table to find centered probability intercepts.
+  probability_intercepts <- with(available,
+    class == "Intercept" & dpar %in% c("", "occ", "colo", "ex", "Omega") & nlpar == "")
+  intercept_default <- "logistic(0, 1)"
   if (output == "prior") {
-    available$prior[detection_intercept] <- detection_default
+    available$prior[probability_intercepts] <- intercept_default
     return(available)
   }
 
-  if (any(detection_intercept)) {
-    default <- brms::set_prior(detection_default, class = "Intercept")
+  if (any(probability_intercepts)) {
+    defaults <- brms::set_prior(intercept_default, class = "Intercept",
+                               dpar = available$dpar[probability_intercepts])
     if (is.null(prior)) {
-      prior <- default
+      prior <- defaults
     } else if (inherits(prior, "brmsprior")) {
       # Use brms' prior keys to detect an override and leave any duplicate
       # user specifications for brms to validate.
-      combined <- rbind(prior, default)
-      if (!duplicated(combined)[nrow(combined)]) prior <- combined
+      overridden <- utils::tail(duplicated(rbind(prior, defaults)), nrow(defaults))
+      prior <- rbind(prior, defaults[!overridden, , drop = FALSE])
     }
   }
   out <- flocker_fit_code_util(output, f_use, data = flocker_data$data,

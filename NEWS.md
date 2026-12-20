@@ -1,7 +1,8 @@
 # flocker 2.0 (development)
 
-* The centered detection intercept in occupancy models now defaults to
-  `logistic(0, 1)` on the logit scale, independently of the packed response.
+* Centered intercepts for detection, occupancy, colonization, extinction, and
+  meta-occupancy now default to `logistic(0, 1)` on the logit scale,
+  independently of the packed response.
 
 * Added `negbin2_betabinomial` N-mixtures, combining NB2 abundance with
   visit-specific beta-binomial detection. Fitting, simulation, and

@@ -82,12 +82,14 @@ a \code{brmsfit} containing the fitted occupancy model.
 Fit an occupancy model
 }
 \details{
-The centered detection intercept has a \code{logistic(0, 1)}
-  default prior on the logit scale in all occupancy models. This induces
-  a uniform prior on detection probability at the centered predictor
-  values, with offsets and group-level deviations set to zero. Pass a
-  \code{brms::set_prior()} specification with \code{class = "Intercept"}
-  and no \code{dpar} to override it.
+Centered intercepts for detection, occupancy, colonization,
+  extinction, and meta-occupancy (species inclusion in augmented models)
+  default to \code{logistic(0, 1)} on the logit scale. This gives each
+  baseline probability a uniform prior at the centered predictor values,
+  with offsets and group-level deviations set to zero. Use
+  \code{brms::set_prior()} with \code{class = "Intercept"} to override
+  a default. Omit \code{dpar} for detection, or set it to \code{"occ"},
+  \code{"colo"}, \code{"ex"}, or \code{"Omega"} for the other components.
 }
 \examples{
 \donttest{
