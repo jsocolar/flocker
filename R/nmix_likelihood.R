@@ -72,6 +72,16 @@ nmix_negbin2_binomial <- function() {
              "ff_log_factorial", "ff_log_coef"))
 }
 
+nmix_negbin2_betabinomial <- function() {
+  brms::custom_family("nmix_negbin2_betabinomial",
+    dpars = c("mu", "rho", "alpha", "abund"),
+    # Transform log-alpha inside Stan to avoid an Eigen vector exp assignment
+    # that fails with some Linux RcppEigen and StanHeaders combinations.
+    links = c("identity", "identity", "identity", "identity"), type = "int",
+    loop = FALSE,
+    vars = c("ff_unit_offsets", "ff_max_count", "ff_max_terms"))
+}
+
 nmix_negbin2_binomial_stanvars <- function(auxiliary) {
   source <- paste(readLines(system.file("stan", "nmix_negbin2_binomial.stan",
     package = "flocker", mustWork = TRUE)), collapse = "\n")
@@ -94,9 +104,14 @@ nmix_negbin2_binomial_stanvars <- function(auxiliary) {
   vars
 }
 
-nmix_poisson_betabinomial_stanvars <- function(auxiliary, max_terms) {
+nmix_betabinomial_stanvars <- function(auxiliary, max_terms, nb2 = FALSE) {
   source <- paste(readLines(system.file("stan", "nmix_poisson_betabinomial.stan",
     package = "flocker", mustWork = TRUE)), collapse = "\n")
+  if (nb2) {
+    source <- paste(source, paste(readLines(system.file("stan",
+      "nmix_negbin2_betabinomial.stan", package = "flocker", mustWork = TRUE)),
+      collapse = "\n"), sep = "\n")
+  }
   declarations <- c(
     ff_nunit = "int<lower=1> ff_nunit;",
     ff_unit_offsets = "array[ff_nunit + 1] int<lower=1> ff_unit_offsets;",

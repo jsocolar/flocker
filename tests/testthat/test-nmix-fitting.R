@@ -59,7 +59,7 @@ test_that("N-mixture fitting rejects incompatible data and formulas", {
   expect_error(nmix(~ 1, ~ arma(time = x), d), "Autoregressive")
   expect_error(nmix(~ 1, ~ 1, d, autocor = ~ ar(time = x)), "Autoregressive")
   expect_error(nmix(~ 1, ~ 1, d, family = poisson()),
-               "supports 'poisson_binomial', 'poisson_betabinomial', and 'negbin2_binomial'")
+               "supports 'poisson_binomial'.*'negbin2_betabinomial'")
   expect_error(nmix(~ 1, ~ 1, d, prior = "normal(0, 1)"), "brmsprior")
   expect_error(suppressWarnings(nmix_standata(~ 1, ~ log(x), d)),
                "packed visits|infinite|NA|finite")

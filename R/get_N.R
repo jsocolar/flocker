@@ -27,18 +27,13 @@ get_N <- function(nmix_fit, draw_ids = NULL, history_condition = TRUE,
     stop("history_condition must be TRUE or FALSE.")
   }
   if (!is_one_logical(sample)) stop("sample must be TRUE or FALSE.")
-  beta_binomial <- identical(attr(nmix_fit, "flocker_nmix_family"),
-                             "poisson_betabinomial")
-  negbin2 <- identical(attr(nmix_fit, "flocker_nmix_family"),
-                       "negbin2_binomial")
+  family <- attr(nmix_fit, "flocker_nmix_family")
+  beta_binomial <- any(family %in% c("poisson_betabinomial", "negbin2_betabinomial"))
+  negbin2 <- any(family %in% c("negbin2_binomial", "negbin2_betabinomial"))
   components <- if (!history_condition) {
     if (negbin2) c("abund", "alpha") else "abund"
-  } else if (beta_binomial) {
-    c("abund", "det", "rho")
-  } else if (negbin2) {
-    c("abund", "det", "alpha")
   } else {
-    c("abund", "det")
+    c("abund", "det", if (beta_binomial) "rho", if (negbin2) "alpha")
   }
   lps <- fitted_nmix(
     nmix_fit, components = components,
@@ -54,8 +49,8 @@ get_N <- function(nmix_fit, draw_ids = NULL, history_condition = TRUE,
 nmix_abundance_from_predictors <- function(nmix_fit, lps, history_condition,
                                            sample, new_data) {
   out <- lps$abund
-  negbin2 <- identical(attr(nmix_fit, "flocker_nmix_family"),
-                       "negbin2_binomial")
+  family <- attr(nmix_fit, "flocker_nmix_family")
+  negbin2 <- any(family %in% c("negbin2_binomial", "negbin2_betabinomial"))
   if (!history_condition) {
     if (negbin2) {
       alpha <- exp(lps$alpha)
@@ -73,8 +68,7 @@ nmix_abundance_from_predictors <- function(nmix_fit, lps, history_condition,
     }
     return(out)
   }
-  beta_binomial <- identical(attr(nmix_fit, "flocker_nmix_family"),
-                             "poisson_betabinomial")
+  beta_binomial <- any(family %in% c("poisson_betabinomial", "negbin2_betabinomial"))
   object <- if (is.null(new_data)) nmix_fit else new_data
   metadata <- get_flocker_metadata(object)
   # brms retains the data supplied by stanvars; new data carry their own
@@ -89,10 +83,11 @@ nmix_abundance_from_predictors <- function(nmix_fit, lps, history_condition,
     if (beta_binomial) {
       rho <- matrix(lps$rho[u, visited, , drop = FALSE],
                     nrow = length(y))
-      out[u, ] <- nmix_poisson_betabinomial_abundance(
+      out[u, ] <- nmix_betabinomial_abundance(
         y, lps$abund[u, ], det, rho,
         max_terms = fit_auxiliary$ff_max_terms,
-        nunit = nrow(out), sample = sample
+        nunit = nrow(out), sample = sample,
+        log_alpha = if (negbin2) lps$alpha[u, ] else NULL
       )
       next
     }

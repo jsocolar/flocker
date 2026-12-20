@@ -11,7 +11,8 @@ simulate_nmix_data(
   covariates = NULL,
   ragged_rep = FALSE,
   seed = 1,
-  family = c("poisson_binomial", "poisson_betabinomial", "negbin2_binomial")
+  family = c("poisson_binomial", "poisson_betabinomial", "negbin2_binomial",
+    "negbin2_betabinomial")
 )
 }
 \arguments{
@@ -21,10 +22,10 @@ simulate_nmix_data(
 
 \item{params}{Named numeric vector with coefficients \code{abund_intercept},
 \code{abund_slope_unit}, \code{det_intercept}, \code{det_slope_unit}, and
-\code{det_slope_visit}. For \code{family = "poisson_betabinomial"}, also
+\code{det_slope_visit}. For beta-binomial detection, also
 supply \code{rho_intercept}, \code{rho_slope_unit}, and
 \code{rho_slope_visit}. These are coefficients for logit overdispersion
-\code{rho = 1 / (1 + kappa)}. For NB2, also supply \code{alpha_intercept}
+\code{rho = 1 / (1 + kappa)}. For NB2 abundance, also supply \code{alpha_intercept}
 and \code{alpha_slope_unit}; these are coefficients for log inverse
 shape. Abundance uses a log link, detection mean and beta-binomial rho use
 logit links, and alpha uses a log link. Defaults are fixed coefficients, not draws from
@@ -45,7 +46,8 @@ and \code{n_rep} columns. Omitted covariates are independent standard normals.}
 seed leaves the caller's RNG state unchanged.}
 
 \item{family}{\code{"poisson_binomial"} (the default),
-\code{"poisson_betabinomial"}, or \code{"negbin2_binomial"}. For the
+\code{"poisson_betabinomial"}, \code{"negbin2_binomial"}, or
+\code{"negbin2_betabinomial"}. For the
 beta-binomial family, each visit's detection
 probability is independently drawn from a beta distribution with mean given
 by the detection formula and overdispersion \code{rho}. For NB2, abundance

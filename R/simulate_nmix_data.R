@@ -8,10 +8,10 @@
 #' @param n_rep Positive integer maximum number of visits per unit.
 #' @param params Named numeric vector with coefficients \code{abund_intercept},
 #'   \code{abund_slope_unit}, \code{det_intercept}, \code{det_slope_unit}, and
-#'   \code{det_slope_visit}. For \code{family = "poisson_betabinomial"}, also
+#'   \code{det_slope_visit}. For beta-binomial detection, also
 #'   supply \code{rho_intercept}, \code{rho_slope_unit}, and
 #'   \code{rho_slope_visit}. These are coefficients for logit overdispersion
-#'   \code{rho = 1 / (1 + kappa)}. For NB2, also supply \code{alpha_intercept}
+#'   \code{rho = 1 / (1 + kappa)}. For NB2 abundance, also supply \code{alpha_intercept}
 #'   and \code{alpha_slope_unit}; these are coefficients for log inverse
 #'   shape. Abundance uses a log link, detection mean and beta-binomial rho use
 #'   logit links, and alpha uses a log link. Defaults are fixed coefficients, not draws from
@@ -28,7 +28,8 @@
 #' @param seed Random seed; NULL uses and updates the current RNG state. A supplied
 #'   seed leaves the caller's RNG state unchanged.
 #' @param family \code{"poisson_binomial"} (the default),
-#'   \code{"poisson_betabinomial"}, or \code{"negbin2_binomial"}. For the
+#'   \code{"poisson_betabinomial"}, \code{"negbin2_binomial"}, or
+#'   \code{"negbin2_betabinomial"}. For the
 #'   beta-binomial family, each visit's detection
 #'   probability is independently drawn from a beta distribution with mean given
 #'   by the detection formula and overdispersion \code{rho}. For NB2, abundance
@@ -49,7 +50,8 @@
 #' data <- make_nmix_data(sim$obs, sim$unit_covs, sim$event_covs, quiet = TRUE)
 simulate_nmix_data <- function(n_pt = 200, n_rep = 3,
     params = NULL, covariates = NULL, ragged_rep = FALSE, seed = 1,
-    family = c("poisson_binomial", "poisson_betabinomial", "negbin2_binomial")) {
+    family = c("poisson_binomial", "poisson_betabinomial", "negbin2_binomial",
+               "negbin2_betabinomial")) {
   for (name in c("n_pt", "n_rep")) {
     value <- get(name)
     if (!is.numeric(value) || length(value) != 1L || is.na(value) ||
@@ -57,16 +59,17 @@ simulate_nmix_data <- function(n_pt = 200, n_rep = 3,
       stop(name, " must be a positive integer.")
     }
   }
-  family_choices <- c("poisson_binomial", "poisson_betabinomial", "negbin2_binomial")
+  family_choices <- c("poisson_binomial", "poisson_betabinomial", "negbin2_binomial",
+                      "negbin2_betabinomial")
   if (!is.character(family)) {
-    stop("family must be 'poisson_binomial', 'poisson_betabinomial', or 'negbin2_binomial'.")
+    stop("family must be one of the supported N-mixture families.")
   }
   family <- tryCatch(match.arg(family, family_choices), error = function(e) {
-    stop("family must be 'poisson_binomial', 'poisson_betabinomial', or 'negbin2_binomial'.",
+    stop("family must be one of the supported N-mixture families.",
          call. = FALSE)
   })
-  beta_binomial <- identical(family, "poisson_betabinomial")
-  negbin2_binomial <- identical(family, "negbin2_binomial")
+  beta_binomial <- family %in% c("poisson_betabinomial", "negbin2_betabinomial")
+  negbin2_binomial <- family %in% c("negbin2_binomial", "negbin2_betabinomial")
   required <- c("abund_intercept", "abund_slope_unit", "det_intercept",
                 "det_slope_unit", "det_slope_visit",
                 if (beta_binomial) c("rho_intercept", "rho_slope_unit",
@@ -138,14 +141,14 @@ simulate_nmix_data <- function(n_pt = 200, n_rep = 3,
         stop("Beta-binomial rho values must be finite and strictly between zero and one; reduce coefficients or covariate magnitudes.")
       }
       kappa <- exp(-rho_lp)
-      alpha <- detection_mean * kappa
-      beta <- (1 - detection_mean) * kappa
-      if (any(!is.finite(alpha) | alpha <= 0 |
-              !is.finite(beta) | beta <= 0)) {
+      shape_a <- detection_mean * kappa
+      shape_b <- (1 - detection_mean) * kappa
+      if (any(!is.finite(shape_a) | shape_a <= 0 |
+              !is.finite(shape_b) | shape_b <= 0)) {
         stop("Beta-binomial shapes must be finite and positive; reduce coefficient or covariate magnitudes.")
       }
       detection <- matrix(stats::rbeta(n_pt * n_rep,
-        shape1 = as.vector(alpha), shape2 = as.vector(beta)), n_pt, n_rep,
+        shape1 = as.vector(shape_a), shape2 = as.vector(shape_b)), n_pt, n_rep,
         dimnames = list(units, visits))
     } else {
       detection <- detection_mean

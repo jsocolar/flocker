@@ -42,8 +42,8 @@ predict_nmix <- function(nmix_fit, draw_ids = NULL, history_condition = FALSE,
   # abundances for every visit in the corresponding array slice.
   sizes <- abundance[, rep(seq_len(ncol(abundance)), each = dim(out)[2]), drop = FALSE]
   visited <- !is.na(out)
-  beta_binomial <- identical(attr(nmix_fit, "flocker_nmix_family"),
-                             "poisson_betabinomial")
+  beta_binomial <- any(attr(nmix_fit, "flocker_nmix_family") %in%
+    c("poisson_betabinomial", "negbin2_betabinomial"))
   if (beta_binomial) {
     shapes <- nmix_betabinomial_shapes(out[visited], lps$rho[visited])
     det_prob <- stats::rbeta(sum(visited), shapes$alpha, shapes$beta)

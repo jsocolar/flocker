@@ -21,10 +21,9 @@ log_lik_nmix <- function(nmix_fit, new_data = NULL, draw_ids = NULL,
   auxiliary <- if (is.null(new_data)) {
     fit_auxiliary
   } else new_data$auxiliary
-  beta_binomial <- identical(attr(nmix_fit, "flocker_nmix_family"),
-                             "poisson_betabinomial")
-  negbin2 <- identical(attr(nmix_fit, "flocker_nmix_family"),
-                       "negbin2_binomial")
+  family <- attr(nmix_fit, "flocker_nmix_family")
+  beta_binomial <- any(family %in% c("poisson_betabinomial", "negbin2_betabinomial"))
+  negbin2 <- any(family %in% c("negbin2_binomial", "negbin2_betabinomial"))
   out <- t(lps$abund)
   for (u in seq_len(ncol(out))) {
     positions <- metadata$original_to_packed[u, ]
@@ -34,10 +33,10 @@ log_lik_nmix <- function(nmix_fit, new_data = NULL, draw_ids = NULL,
     if (beta_binomial) {
       rho <- matrix(lps$rho[u, visited, , drop = FALSE],
                     nrow = length(y))
-      out[, u] <- nmix_poisson_betabinomial_log_lik(
+      out[, u] <- nmix_betabinomial_log_lik(
         y, lps$abund[u, ], det, rho,
         max_terms = fit_auxiliary$ff_max_terms,
-        nunit = ncol(out)
+        nunit = ncol(out), log_alpha = if (negbin2) lps$alpha[u, ] else NULL
       )
       next
     }

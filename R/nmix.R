@@ -1,5 +1,5 @@
 nmix_family_error <- function() {
-  stop("nmix() supports 'poisson_binomial', 'poisson_betabinomial', and 'negbin2_binomial'.")
+  stop("nmix() supports 'poisson_binomial', 'poisson_betabinomial', 'negbin2_binomial', and 'negbin2_betabinomial'.")
 }
 
 #' Fit a single-season N-mixture model
@@ -22,11 +22,11 @@ nmix_family_error <- function() {
 #' @param ... Additional arguments passed to \code{brms::brm()}, or the
 #'   corresponding brms function for code, data, or prior inspection.
 #' @param family The likelihood family: \code{"poisson_binomial"} (the
-#'   default), \code{"poisson_betabinomial"}, or \code{"negbin2_binomial"}.
-#'   The latter uses NB2 abundance mixing with binomial detection.
+#'   default), \code{"poisson_betabinomial"}, \code{"negbin2_binomial"}, or
+#'   \code{"negbin2_betabinomial"}.
 #' @param f_rho An optional one-sided formula for the logit of beta-binomial
 #'   overdispersion \code{rho = 1 / (1 + kappa)}. It is used only with
-#'   \code{family = "poisson_betabinomial"} and defaults to an intercept-only
+#'   a beta-binomial detection family and defaults to an intercept-only
 #'   model. When omitted, baseline rho gets a triangular prior; when supplied,
 #'   brms regression prior defaults apply. Detection shapes are
 #'   \code{alpha = p * (1 - rho) / rho} and
@@ -34,11 +34,13 @@ nmix_family_error <- function() {
 #'   \code{p = plogis(f_det)}.
 #' @param f_alpha A one-sided formula for log NB2 inverse shape
 #'   (\code{alpha = 1 / phi}). It is used only with
-#'   \code{family = "negbin2_binomial"} and defaults to an intercept-only model.
+#'   an NB2 abundance family and defaults to an intercept-only model.
 #' @param max_terms Maximum number of abundance values summed per unit for the
-#'   beta-binomial family. If the requested error bound is not met before this
+#'   beta-binomial detection families. If the requested error bound is not met before this
 #'   limit, the likelihood rejects the parameter state. By default this is
 #'   100 times the largest observed count in the data, with a minimum of 100.
+#'   For NB2 abundance the multiplier and minimum are 1000 to accommodate
+#'   its longer tails.
 #' @details Autoregressive terms are not supported.
 #'
 #'   Detection intercepts and group/spline standard deviations default to
@@ -62,7 +64,8 @@ nmix_family_error <- function() {
 #'   attribute.
 #'
 #'   The custom families use identity links internally for detection, logit-rho,
-#'   and abundance predictors; NB2 alpha uses a log link. Native brms
+#'   and abundance predictors. NB2 alpha uses a log link, with the combined
+#'   beta-binomial family transforming it inside the likelihood. Native brms
 #'   linear-predictor output therefore remains on those scales. Use
 #'   \code{fitted_nmix()} for
 #'   fitted parameters, \code{get_N()} for latent abundance, and
@@ -83,7 +86,7 @@ nmix_family_error <- function() {
 #' }
 nmix <- function(f_abund, f_det, data, data2 = NULL, prior = NULL,
                  threads = NULL, ..., family = c("poisson_binomial",
-                   "poisson_betabinomial", "negbin2_binomial"),
+                   "poisson_betabinomial", "negbin2_binomial", "negbin2_betabinomial"),
                  f_rho = ~1, f_alpha = ~1, max_terms = NULL) {
   if (!is.character(family)) {
     nmix_family_error()
@@ -99,7 +102,7 @@ nmix <- function(f_abund, f_det, data, data2 = NULL, prior = NULL,
 #' @export
 nmix_stancode <- function(f_abund, f_det, data, data2 = NULL, prior = NULL,
                            threads = NULL, ..., family = c("poisson_binomial",
-                             "poisson_betabinomial", "negbin2_binomial"),
+                             "poisson_betabinomial", "negbin2_binomial", "negbin2_betabinomial"),
                            f_rho = ~1, f_alpha = ~1, max_terms = NULL) {
   if (!is.character(family)) {
     nmix_family_error()
@@ -115,7 +118,7 @@ nmix_stancode <- function(f_abund, f_det, data, data2 = NULL, prior = NULL,
 #' @export
 nmix_standata <- function(f_abund, f_det, data, data2 = NULL, prior = NULL,
                            threads = NULL, ..., family = c("poisson_binomial",
-                             "poisson_betabinomial", "negbin2_binomial"),
+                             "poisson_betabinomial", "negbin2_binomial", "negbin2_betabinomial"),
                            f_rho = ~1, f_alpha = ~1, max_terms = NULL) {
   if (!is.character(family)) {
     nmix_family_error()
@@ -131,7 +134,7 @@ nmix_standata <- function(f_abund, f_det, data, data2 = NULL, prior = NULL,
 #' @export
 get_nmix_prior <- function(f_abund, f_det, data, data2 = NULL, prior = NULL,
                             threads = NULL, ..., family = c("poisson_binomial",
-                              "poisson_betabinomial", "negbin2_binomial"),
+                              "poisson_betabinomial", "negbin2_binomial", "negbin2_betabinomial"),
                             f_rho = ~1, f_alpha = ~1, max_terms = NULL) {
   if (!is.character(family)) {
     nmix_family_error()
@@ -149,18 +152,18 @@ nmix_ <- function(output, f_abund, f_det, data, data2, prior, threads,
   dots <- list(...)
   if (!is.character(family) || length(family) != 1L ||
       !family %in% c("poisson_binomial", "poisson_betabinomial",
-                     "negbin2_binomial")) {
+                     "negbin2_binomial", "negbin2_betabinomial")) {
     nmix_family_error()
   }
-  beta_binomial <- identical(family, "poisson_betabinomial")
-  negbin2_binomial <- identical(family, "negbin2_binomial")
+  beta_binomial <- family %in% c("poisson_betabinomial", "negbin2_betabinomial")
+  negbin2_binomial <- family %in% c("negbin2_binomial", "negbin2_betabinomial")
   if (!is.null(max_terms) && (length(max_terms) != 1L || is.na(max_terms) ||
       !is.finite(max_terms) || max_terms < 1 || max_terms != floor(max_terms) ||
       max_terms > .Machine$integer.max)) {
     stop("max_terms must be NULL or a positive integer no larger than .Machine$integer.max.")
   }
   if (!beta_binomial && !is.null(max_terms)) {
-    stop("max_terms is only used with family = 'poisson_betabinomial'.")
+    stop("max_terms is only used with beta-binomial detection families.")
   }
   validate_no_time_series_terms(list(f_abund, f_det, f_rho, f_alpha, dots$autocor))
   if (!is.null(threads)) {
@@ -186,11 +189,11 @@ nmix_ <- function(output, f_abund, f_det, data, data2, prior, threads,
   }
   if (!negbin2_binomial && !is.null(f_alpha) &&
       inherits(f_alpha, "formula") && length(all.vars(f_alpha)) > 0L) {
-    stop("f_alpha is only used with family = 'negbin2_binomial'.")
+    stop("f_alpha is only used with NB2 abundance families.")
   }
   if (!beta_binomial && !is.null(f_rho) &&
       inherits(f_rho, "formula") && length(all.vars(f_rho)) > 0L) {
-    stop("f_rho is only used with family = 'poisson_betabinomial'.")
+    stop("f_rho is only used with beta-binomial detection families.")
   }
   if (!is_nmix_data(data)) {
     stop("nmix() requires N-mixture data from make_nmix_data().")
@@ -248,7 +251,8 @@ nmix_ <- function(output, f_abund, f_det, data, data2, prior, threads,
   }
   if (beta_binomial && is.null(max_terms)) {
     max_count <- max(auxiliary$ff_max_count)
-    max_terms <- min(100 * max(1, max_count),
+    multiplier <- if (negbin2_binomial) 1000 else 100
+    max_terms <- min(multiplier * max(1, max_count),
                      .Machine$integer.max - max_count + 1)
   }
   if (beta_binomial && max_terms - 1L >
@@ -262,9 +266,16 @@ nmix_ <- function(output, f_abund, f_det, data, data2, prior, threads,
   stanvars <- NULL
   if (beta_binomial) {
     rho <- set_formula_response(f_rho, quote(rho))
-    formula <- brms::bf(det, rho, abund)
-    brms_family <- nmix_poisson_betabinomial()
-    stanvars <- nmix_poisson_betabinomial_stanvars(auxiliary, max_terms)
+    if (negbin2_binomial) {
+      alpha <- set_formula_response(f_alpha, quote(alpha))
+      formula <- brms::bf(det, rho, alpha, abund)
+      brms_family <- nmix_negbin2_betabinomial()
+    } else {
+      formula <- brms::bf(det, rho, abund)
+      brms_family <- nmix_poisson_betabinomial()
+    }
+    stanvars <- nmix_betabinomial_stanvars(auxiliary, max_terms,
+      nb2 = negbin2_binomial)
   } else if (negbin2_binomial) {
     alpha <- set_formula_response(f_alpha, quote(alpha))
     formula <- brms::bf(det, alpha, abund)
@@ -337,15 +348,17 @@ nmix_ <- function(output, f_abund, f_det, data, data2, prior, threads,
   if (output == "prior") {
     out <- brms::validate_prior(prior, formula, data = data$data, data2 = data2,
                                 family = brms_family, ...)
+    custom_priors <- character()
     if (negbin2_binomial && (is.null(alpha_prior) || nrow(alpha_prior) == 0L)) {
-      attr(out, "flocker_custom_prior") <-
-        "half-t(3, 0, 1) on baseline alpha = exp(Intercept_alpha)"
+      custom_priors <- c(custom_priors,
+        "half-t(3, 0, 1) on baseline alpha = exp(Intercept_alpha)")
     }
     if (beta_binomial && default_rho_prior &&
         (is.null(rho_intercept_prior) || nrow(rho_intercept_prior) == 0L)) {
-      attr(out, "flocker_custom_prior") <-
-        "triangular(0, 1, 0) on baseline rho = inv_logit(Intercept_rho)"
+      custom_priors <- c(custom_priors,
+        "triangular(0, 1, 0) on baseline rho = inv_logit(Intercept_rho)")
     }
+    if (length(custom_priors)) attr(out, "flocker_custom_prior") <- custom_priors
     return(out)
   }
   out <- do.call(flocker_fit_code_util, c(list(output = output), args))

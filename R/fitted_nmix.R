@@ -39,10 +39,9 @@ fitted_nmix <- function(nmix_fit, components = c("abund", "det"),
   if (!is_nmix_fit(nmix_fit)) {
     stop("nmix_fit must be a fitted model returned by nmix().")
   }
-  beta_binomial <- identical(attr(nmix_fit, "flocker_nmix_family"),
-                             "poisson_betabinomial")
-  negbin2 <- identical(attr(nmix_fit, "flocker_nmix_family"),
-                       "negbin2_binomial")
+  family <- attr(nmix_fit, "flocker_nmix_family")
+  beta_binomial <- any(family %in% c("poisson_betabinomial", "negbin2_betabinomial"))
+  negbin2 <- any(family %in% c("negbin2_binomial", "negbin2_betabinomial"))
   available_components <- c("abund", "det", if (beta_binomial) "rho",
                             if (negbin2) "alpha")
   if (missing(components) && (beta_binomial || negbin2)) components <- available_components
