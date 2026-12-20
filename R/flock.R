@@ -316,6 +316,12 @@ flock_ <- function(output, f_occ, f_det, flocker_data, data2 = NULL,
   }
 
   stanvars <- brms::stanvar(scode = code, block = "functions")
+  if (output == "data") {
+    return(flocker_fit_code_util(output, f_use, data = flocker_data$data,
+      data2 = data2, family = family, stanvars = stanvars, threads = threads,
+      prior = prior, ...))
+  }
+
   available <- flocker_fit_code_util("prior", f_use, data = flocker_data$data,
     data2 = data2, family = family, stanvars = stanvars, threads = threads, ...)
   # Let brms identify the centered intercept. Nonlinear and uncentered
