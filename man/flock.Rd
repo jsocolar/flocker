@@ -81,6 +81,14 @@ a \code{brmsfit} containing the fitted occupancy model.
 \description{
 Fit an occupancy model
 }
+\details{
+The centered detection intercept has a \code{logistic(0, 1)}
+  default prior on the logit scale in all occupancy models. This induces
+  a uniform prior on detection probability at the centered predictor
+  values, with offsets and group-level deviations set to zero. Pass a
+  \code{brms::set_prior()} specification with \code{class = "Intercept"}
+  and no \code{dpar} to override it.
+}
 \examples{
 \donttest{
 sfd <- simulate_flocker_data()

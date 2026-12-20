@@ -524,6 +524,11 @@ names of the parameters and their default priors can be displayed prior to
 model fitting using `get_flocker_prior()` which is a drop-in replacement for 
 `brms::get_prior()`.
 
+All occupancy models default to `logistic(0, 1)` for the centered detection
+intercept. This gives a uniform prior on baseline detection probability
+when offsets and group-level deviations are zero. To override it, set a
+prior with `class = "Intercept"` and omit `dpar`.
+
 
 ``` r
 get_flocker_prior(
@@ -537,7 +542,7 @@ get_flocker_prior(
 #>                (flat)         b       uc1                                   (vectorized)
 #>                lkj(1)       cor                                                  default
 #>                lkj(1)       cor           species                           (vectorized)
-#>  student_t(3, 0, 2.5) Intercept                                                  default
+#>        logistic(0, 1) Intercept                                                  default
 #>  student_t(3, 0, 2.5)        sd                                    0             default
 #>  student_t(3, 0, 2.5)        sd           species                  0        (vectorized)
 #>  student_t(3, 0, 2.5)        sd       ec1 species                  0        (vectorized)
@@ -557,7 +562,7 @@ brms::prior_summary(rep_varying)
 #>                (flat)         b       uc1                                   (vectorized)
 #>                (flat)         b                         occ                      default
 #>                (flat)         b       uc1               occ                 (vectorized)
-#>  student_t(3, 0, 2.5) Intercept                                                  default
+#>        logistic(0, 1) Intercept                                                     user
 #>                (flat) Intercept                         occ                      default
 #>  lkj_corr_cholesky(1)         L                                                  default
 #>  lkj_corr_cholesky(1)         L           species                           (vectorized)

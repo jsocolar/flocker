@@ -50,8 +50,12 @@ test_that("all occupancy families retain local transformations and nested formul
                                               n_aug = 2, quiet = TRUE),
                       combined = "augmented", dpars = "occ", augmented = TRUE)
   )
-  fd <- make_flocker_data(multi, list(unit, unit),
-                          list(w = array(1, dim(multi))), type = "multi", quiet = TRUE)
+  # Missing middle seasons outnumber observed visits in the packed response.
+  dynamic <- array(NA_real_, c(3, 2, 7))
+  dynamic[, , 1] <- dynamic[, , 7] <- obs
+  fd <- make_flocker_data(dynamic, rep(list(unit), 7),
+                          list(w = array(1, dim(dynamic))), type = "multi", quiet = TRUE)
+  expect_equal(stats::median(fd$data$ff_y), -99)
   for (kind in c("colex", "autologistic")) {
     for (init in c("explicit", "equilibrium")) {
       key <- paste(kind, init)
@@ -71,6 +75,11 @@ test_that("all occupancy families retain local transformations and nested formul
       args[[arg_names[[dp]]]] <- if (dp == "Omega") specs$meta else specs$process
     }
     actual <- do.call(flocker_standata, args)
+    priors <- do.call(get_flocker_prior, args)
+    det_intercept <- with(priors, class == "Intercept" & dpar == "")
+    expect_identical(priors$prior[det_intercept], "logistic(0, 1)")
+    expect_match(do.call(flocker_stancode, args),
+                 "logistic_lpdf(Intercept | 0, 1)", fixed = TRUE)
     expect_equal(unname(actual$X[, 2]), as.numeric(case$data$data$x))
     for (dp in case$dpars) {
       expect_equal(unname(actual[[paste0("X_", dp)]][, 2]),
@@ -79,7 +88,29 @@ test_that("all occupancy families retain local transformations and nested formul
     args[names(args) %in% arg_names] <- NULL
     args$f_det <- specs[[case$combined]]
     expect_equal(do.call(flocker_standata, args), actual)
+    expect_equal(do.call(get_flocker_prior, args), priors)
   }
+})
+
+test_that("the occupancy detection default leaves other priors and user overrides intact", {
+  d <- make_flocker_data(matrix(1, 3, 10), quiet = TRUE)
+  prior_occ <- brms::set_prior("normal(1, 2)", class = "Intercept", dpar = "occ")
+  code <- flocker_stancode(~ 1, ~ 1, d, prior = prior_occ)
+  expect_match(code, "logistic_lpdf(Intercept | 0, 1)", fixed = TRUE)
+  expect_match(code, "normal_lpdf(Intercept_occ | 1, 2)", fixed = TRUE)
+
+  prior_det <- brms::set_prior("normal(-2, 1)", class = "Intercept", dpar = "mu")
+  fit <- flock(~ 1, ~ 1, d, prior = prior_det + prior_occ, empty = TRUE)
+  code <- brms::stancode(fit)
+  expect_match(code, "normal_lpdf(Intercept | -2, 1)", fixed = TRUE)
+  expect_match(code, "normal_lpdf(Intercept_occ | 1, 2)", fixed = TRUE)
+  expect_false(grepl("logistic_lpdf", code, fixed = TRUE))
+
+  priors <- get_flocker_prior(~ 1, ~ 0 + Intercept, d)
+  expect_identical(with(priors, prior[class == "b" & coef == "Intercept" & dpar == ""]),
+                   "")
+  code <- flocker_stancode(~ 1, ~ 0 + Intercept, d)
+  expect_false(grepl("logistic_lpdf", code, fixed = TRUE))
 })
 
 test_that("combined formulas still require an unmodified det response", {

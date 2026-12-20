@@ -1,5 +1,8 @@
 # flocker 2.0 (development)
 
+* The centered detection intercept in occupancy models now defaults to
+  `logistic(0, 1)` on the logit scale, independently of the packed response.
+
 * Added `negbin2_betabinomial` N-mixtures, combining NB2 abundance with
   visit-specific beta-binomial detection. Fitting, simulation, and
   post-processing use the existing `f_alpha` and `f_rho` formulas. The
