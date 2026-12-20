@@ -48,6 +48,10 @@
 #'   \code{brms::set_prior()} with \code{class = "Intercept"} to override
 #'   a default. Omit \code{dpar} for detection, or set it to \code{"occ"},
 #'   \code{"colo"}, \code{"ex"}, or \code{"Omega"} for the other components.
+#'   The centered autologistic intercept defaults to
+#'   \code{student_t(3, 3, 2)} on the log odds-ratio scale relating
+#'   persistence to colonization. Use \code{dpar = "autologistic"} to
+#'   override it.
 #' @return a \code{brmsfit} containing the fitted occupancy model. 
 #' @examples
 #' \donttest{
@@ -326,18 +330,20 @@ flock_ <- function(output, f_occ, f_det, flocker_data, data2 = NULL,
 
   available <- flocker_fit_code_util("prior", f_use, data = flocker_data$data,
     data2 = data2, family = family, stanvars = stanvars, threads = threads, ...)
-  # Use brms' parameter table to find centered probability intercepts.
-  probability_intercepts <- with(available,
-    class == "Intercept" & dpar %in% c("", "occ", "colo", "ex", "Omega") & nlpar == "")
-  intercept_default <- "logistic(0, 1)"
+  # Use brms' parameter table to find the modeled centered intercepts.
+  intercepts <- with(available, class == "Intercept" & nlpar == "" &
+    dpar %in% c("", "occ", "colo", "ex", "Omega", "autologistic"))
+  intercept_dpars <- available$dpar[intercepts]
+  intercept_priors <- ifelse(intercept_dpars == "autologistic",
+                             "student_t(3, 3, 2)", "logistic(0, 1)")
   if (output == "prior") {
-    available$prior[probability_intercepts] <- intercept_default
+    available$prior[intercepts] <- intercept_priors
     return(available)
   }
 
-  if (any(probability_intercepts)) {
-    defaults <- brms::set_prior(intercept_default, class = "Intercept",
-                               dpar = available$dpar[probability_intercepts])
+  if (length(intercept_dpars)) {
+    defaults <- brms::set_prior(intercept_priors, class = "Intercept",
+                               dpar = intercept_dpars)
     if (is.null(prior)) {
       prior <- defaults
     } else if (inherits(prior, "brmsprior")) {

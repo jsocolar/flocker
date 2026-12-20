@@ -88,8 +88,16 @@ test_that("all occupancy families retain local transformations and nested formul
                    fixed = TRUE)
     }
     if ("autologistic" %in% case$dpars) {
-      expect_identical(intercepts$prior[intercepts$dpar == "autologistic"], "")
-      expect_false(grepl("logistic_lpdf(Intercept_autologistic", code, fixed = TRUE))
+      expect_identical(intercepts$prior[intercepts$dpar == "autologistic"],
+                       "student_t(3, 3, 2)")
+      expect_match(code, "student_t_lpdf(Intercept_autologistic | 3, 3, 2)",
+                   fixed = TRUE)
+      auto_prior <- brms::set_prior("normal(2, 1)", class = "Intercept",
+                                    dpar = "autologistic")
+      auto_code <- do.call(flocker_stancode, c(args, list(prior = auto_prior)))
+      expect_match(auto_code, "normal_lpdf(Intercept_autologistic | 2, 1)", fixed = TRUE)
+      expect_match(auto_code, "logistic_lpdf(Intercept_colo | 0, 1)", fixed = TRUE)
+      expect_false(grepl("student_t_lpdf(Intercept_autologistic", auto_code, fixed = TRUE))
     }
     if ("Omega" %in% probability_dpars) {
       omega_prior <- brms::set_prior("normal(1, 2)", class = "Intercept", dpar = "Omega")

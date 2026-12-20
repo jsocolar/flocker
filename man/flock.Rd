@@ -90,6 +90,10 @@ Centered intercepts for detection, occupancy, colonization,
   \code{brms::set_prior()} with \code{class = "Intercept"} to override
   a default. Omit \code{dpar} for detection, or set it to \code{"occ"},
   \code{"colo"}, \code{"ex"}, or \code{"Omega"} for the other components.
+  The centered autologistic intercept defaults to
+  \code{student_t(3, 3, 2)} on the log odds-ratio scale relating
+  persistence to colonization. Use \code{dpar = "autologistic"} to
+  override it.
 }
 \examples{
 \donttest{
