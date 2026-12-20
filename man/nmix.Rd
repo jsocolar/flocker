@@ -147,7 +147,8 @@ Autoregressive terms are not supported.
   attribute.
 
   The custom families use identity links internally for detection, logit-rho,
-  and abundance predictors; NB2 alpha uses a log link. Native brms
+  and abundance predictors. NB2 alpha uses a log link, with the combined
+  beta-binomial family transforming it inside the likelihood. Native brms
   linear-predictor output therefore remains on those scales. Use
   \code{fitted_nmix()} for
   fitted parameters, \code{get_N()} for latent abundance, and

@@ -27,22 +27,21 @@ real nmix_negbin2_betabinomial_log_tail_ratio(int n, array[] int y,
 }
 
 real nmix_negbin2_betabinomial_unit_lpmf(
-    array[] int y, vector mu, vector lp_rho, real log_lambda, real nb_alpha,
+    array[] int y, vector mu, vector lp_rho, real log_lambda, real log_alpha,
     int max_count, int nunit, int max_terms) {
   int n_visit = num_elements(y);
   vector[n_visit] a;
   vector[n_visit] b;
-  real log_alpha;
   real log_sum = negative_infinity();
   real log_last = negative_infinity();
   int n = max_count;
   int terms_done = 0;
   real log_tolerance = log(1e-6) - log(nunit);
-  if (is_nan(nb_alpha) || is_inf(nb_alpha) || nb_alpha <= 0 ||
+  if (is_nan(log_alpha) || is_inf(log_alpha) ||
+      is_inf(exp(-log_alpha)) || exp(-log_alpha) <= 0 ||
       is_nan(log_lambda) || is_inf(log_lambda)) {
     reject("Invalid NB2 abundance parameters in unit ", nunit);
   }
-  log_alpha = log(nb_alpha);
   for (t in 1:n_visit) {
     a[t] = exp(log_inv_logit(mu[t]) - lp_rho[t]);
     b[t] = exp(log1m_inv_logit(mu[t]) - lp_rho[t]);
@@ -54,7 +53,7 @@ real nmix_negbin2_betabinomial_unit_lpmf(
   while (terms_done < max_terms) {
     real log_next;
     if (terms_done == 0) {
-      log_next = neg_binomial_2_log_lpmf(n | log_lambda, inv(nb_alpha));
+      log_next = neg_binomial_2_log_lpmf(n | log_lambda, exp(-log_alpha));
       for (t in 1:n_visit) {
         log_next += lchoose(n, y[t]) + lbeta(y[t] + a[t], n - y[t] + b[t])
                     - lbeta(a[t], b[t]);
@@ -89,7 +88,7 @@ real nmix_negbin2_betabinomial_unit_lpmf(
 }
 
 real nmix_negbin2_betabinomial_lpmf(
-    array[] int y, vector mu, vector lp_rho, vector alpha, vector lp_abund,
+    array[] int y, vector mu, vector lp_rho, vector lp_alpha, vector lp_abund,
     array[] int unit_offsets, array[] int max_count, int max_terms) {
   real lp = 0;
   int nunit = num_elements(max_count);
@@ -97,7 +96,7 @@ real nmix_negbin2_betabinomial_lpmf(
     int first = unit_offsets[u];
     int last = unit_offsets[u + 1] - 1;
     lp += nmix_negbin2_betabinomial_unit_lpmf(y[first:last] | mu[first:last],
-      lp_rho[first:last], lp_abund[first], alpha[first], max_count[u], nunit,
+      lp_rho[first:last], lp_abund[first], lp_alpha[first], max_count[u], nunit,
       max_terms);
   }
   return lp;

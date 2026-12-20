@@ -62,7 +62,7 @@ test_that("compiled NB2 beta-binomial likelihood matches direct sums", {
     parameters { real log_lambda; real log_alpha; vector[T] mu; vector[T] rho; }
     model {
       target += nmix_negbin2_betabinomial_lpmf(y | mu, rho,
-        rep_vector(exp(log_alpha), T), rep_vector(log_lambda, T),
+        rep_vector(log_alpha, T), rep_vector(log_lambda, T),
         offsets, max_count, 20000);
     }")
   model <- rstan::stan_model(model_code = code)
