@@ -1,5 +1,9 @@
 # flocker 2.0 (development)
 
+* Fixed native brms posterior draws and expected detection counts for
+  single-season rep-constant models. `predict_flocker()` now marks unsampled
+  visits as missing for these models.
+
 * Added `negbin2_betabinomial` N-mixtures, combining NB2 abundance with
   visit-specific beta-binomial detection. Fitting, simulation, and
   post-processing use the existing `f_alpha` and `f_rho` formulas. The
