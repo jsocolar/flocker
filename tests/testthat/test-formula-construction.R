@@ -140,6 +140,57 @@ test_that("centered probability intercept defaults preserve user overrides", {
   expect_false(grepl("logistic_lpdf", code, fixed = TRUE))
 })
 
+test_that("occupancy scale priors are independent of missing-season placeholders", {
+  obs <- array(NA_real_, c(4, 2, 6))
+  obs[, , 1] <- obs[, , 6] <- matrix(rep(c(0, 1), 4), 4)
+  site <- data.frame(g = factor(letters[1:4]), x = 1:4)
+  w <- array(seq_along(obs), dim(obs))
+  args <- list(f_occ = ~ x + (1 | g), f_det = ~ (1 | g) + s(w, k = 4) + gp(w),
+               f_col = ~ 1 + (1 | g), f_ex = ~ 1 + (1 | g),
+               multiseason = "colex", multi_init = "explicit")
+  classes <- c("sd", "sds", "sdgp")
+  scale_rows <- function(priors) {
+    priors[with(priors, class %in% classes & coef == "" & group == ""), ]
+  }
+
+  for (seasons in list(c(1, 6), 1:6)) {
+    args$flocker_data <- make_flocker_data(obs[, , seasons, drop = FALSE],
+      rep(list(site), length(seasons)), list(w = w[, , seasons, drop = FALSE]),
+      type = "multi", quiet = TRUE)
+    scales <- scale_rows(do.call(get_flocker_prior, args))
+    expect_setequal(scales$class, classes)
+    expect_setequal(scales$dpar, c("", "occ", "colo", "ex"))
+    expect_identical(scales$prior, rep("student_t(3, 0, 2.5)", 6))
+  }
+  # With all six seasons, brms' response heuristic would use a scale of 73.4.
+  expect_equal(round(stats::mad(args$flocker_data$data$ff_y), 1), 73.4)
+  fit <- do.call(flock, c(args, list(empty = TRUE)))
+  expect_identical(scale_rows(brms::prior_summary(fit))$prior,
+                   rep("student_t(3, 0, 2.5)", 6))
+  expect_false(grepl("73.4", brms::stancode(fit), fixed = TRUE))
+
+  custom <- brms::set_prior("normal(0, 0.75)", class = classes,
+                            dpar = c("occ", "", ""))
+  fit <- do.call(flock, c(args, list(prior = custom, empty = TRUE)))
+  scales <- scale_rows(brms::prior_summary(fit))
+  overridden <- with(scales, (class == "sd" & dpar == "occ") | class %in% c("sds", "sdgp"))
+  expect_identical(scales$prior[overridden], rep("normal(0, 0.75)", 3))
+  expect_identical(scales$prior[!overridden], rep("student_t(3, 0, 2.5)", 3))
+
+  args$multiseason <- "autologistic"
+  args$f_ex <- NULL
+  args$f_auto <- ~ 1 + (1 | g)
+  scales <- scale_rows(do.call(get_flocker_prior, args))
+  expect_identical(scales$prior[scales$dpar == "autologistic"], "student_t(3, 0, 2.5)")
+
+  level2 <- data.frame(g = site$g, region = factor(rep(letters[1:2], each = 2)))
+  fd <- make_flocker_data(rbind(obs[, , 1], obs[, , 6]), rbind(site, site),
+    list(w = rbind(w[, , 1], w[, , 6])),
+    type = "twolevel_single", level2_group = "g", level2_covs = level2, quiet = TRUE)
+  priors <- get_flocker_prior(~ 1, ~ 1, fd, f_meta = ~ 1 + (1 | region))
+  expect_identical(with(scale_rows(priors), prior[dpar == "Omega"]), "student_t(3, 0, 2.5)")
+})
+
 test_that("combined formulas still require an unmodified det response", {
   d <- make_flocker_data(matrix(0, 2, 2), quiet = TRUE)
   expect_error(flocker_standata(f_det = brms::bf(y ~ 1, occ ~ 1), flocker_data = d),

@@ -52,6 +52,12 @@
 #'   \code{student_t(3, 3, 2)} on the log odds-ratio scale relating
 #'   persistence to colonization. Use \code{dpar = "autologistic"} to
 #'   override it.
+#'
+#'   Group-level, spline, and Gaussian-process standard deviations
+#'   (\code{sd}, \code{sds}, and \code{sdgp}) default to a half-Student-t
+#'   prior with 3 degrees of freedom and scale 2.5 on the linear predictor
+#'   scale for all occupancy model components, independently of the packed
+#'   response.
 #' @return a \code{brmsfit} containing the fitted occupancy model. 
 #' @examples
 #' \donttest{
@@ -331,19 +337,22 @@ flock_ <- function(output, f_occ, f_det, flocker_data, data2 = NULL,
   available <- flocker_fit_code_util("prior", f_use, data = flocker_data$data,
     data2 = data2, family = family, stanvars = stanvars, threads = threads, ...)
   # Use brms' parameter table to find the modeled centered intercepts.
-  intercepts <- with(available, class == "Intercept" & nlpar == "" &
-    dpar %in% c("", "occ", "colo", "ex", "Omega", "autologistic"))
-  intercept_dpars <- available$dpar[intercepts]
-  intercept_priors <- ifelse(intercept_dpars == "autologistic",
-                             "student_t(3, 3, 2)", "logistic(0, 1)")
-  if (output == "prior") {
-    available$prior[intercepts] <- intercept_priors
-    return(available)
-  }
+  intercepts <- available$class == "Intercept" & available$nlpar == "" &
+    available$dpar %in% c("", "occ", "colo", "ex", "Omega", "autologistic")
+  available$prior[intercepts] <- ifelse(available$dpar[intercepts] == "autologistic",
+                                        "student_t(3, 3, 2)", "logistic(0, 1)")
+  # Retain the brms default when it already matches the fixed scale.
+  sd_prior <- "student_t(3, 0, 2.5)"
+  sd_rows <- available$class %in% c("sd", "sds", "sdgp") &
+    available$coef == "" & available$group == "" & available$prior != sd_prior
+  available$prior[sd_rows] <- sd_prior
+  if (output == "prior") return(available)
 
-  if (length(intercept_dpars)) {
-    defaults <- brms::set_prior(intercept_priors, class = "Intercept",
-                               dpar = intercept_dpars)
+  defaults <- available[intercepts | sd_rows, ]
+  if (nrow(defaults)) {
+    defaults <- brms::set_prior(defaults$prior, class = defaults$class,
+                               resp = defaults$resp, dpar = defaults$dpar,
+                               nlpar = defaults$nlpar)
     if (is.null(prior)) {
       prior <- defaults
     } else if (inherits(prior, "brmsprior")) {

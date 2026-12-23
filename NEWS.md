@@ -7,6 +7,10 @@
 * The centered autologistic intercept now defaults to `student_t(3, 3, 2)`
   with 3 degrees of freedom, location 3, and scale 2 on the log odds-ratio scale.
 
+* Occupancy group-level, spline, and Gaussian-process standard deviations
+  (`sd`, `sds`, and `sdgp`) use a half-Student-t prior with 3 degrees of
+  freedom and a fixed scale of 2.5, independently of the packed response.
+
 * Added `negbin2_betabinomial` N-mixtures, combining NB2 abundance with
   visit-specific beta-binomial detection. Fitting, simulation, and
   post-processing use the existing `f_alpha` and `f_rho` formulas. The

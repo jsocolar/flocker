@@ -94,6 +94,12 @@ Centered intercepts for detection, occupancy, colonization,
   \code{student_t(3, 3, 2)} on the log odds-ratio scale relating
   persistence to colonization. Use \code{dpar = "autologistic"} to
   override it.
+
+  Group-level, spline, and Gaussian-process standard deviations
+  (\code{sd}, \code{sds}, and \code{sdgp}) default to a half-Student-t
+  prior with 3 degrees of freedom and scale 2.5 on the linear predictor
+  scale for all occupancy model components, independently of the packed
+  response.
 }
 \examples{
 \donttest{
