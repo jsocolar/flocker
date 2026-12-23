@@ -98,8 +98,8 @@ default), \code{"poisson_betabinomial"}, \code{"negbin2_binomial"}, or
 \item{f_rho}{An optional one-sided formula for the logit of beta-binomial
 overdispersion \code{rho = 1 / (1 + kappa)}. It is used only with
 a beta-binomial detection family and defaults to an intercept-only
-model. When omitted, baseline rho gets a triangular prior; when supplied,
-brms regression prior defaults apply. Detection shapes are
+model. The ordinary intercept receives the same default prior with an
+omitted or explicit formula. Detection shapes are
 \code{alpha = p * (1 - rho) / rho} and
 \code{beta = (1 - p) * (1 - rho) / rho}, where
 \code{p = plogis(f_det)}.}
@@ -129,11 +129,13 @@ Autoregressive terms are not supported.
   The centered detection intercept defaults to \code{logistic(0, 1)}
   on the logit scale. Detection group, spline, and Gaussian-process
   standard deviations default to a half-Student-t with 3 degrees of
-  freedom and scale 2.5, as in brms logistic regression. For the
-  beta-binomial family, the omitted \code{f_rho} formula gives baseline
-  \code{rho} a triangular prior on (0, 1), with mode at zero and density
-  \code{2 * (1 - rho)}. If \code{f_rho} is supplied, its intercept,
-  coefficients, and group/spline standard deviations use brms defaults.
+  freedom and scale 2.5, as in brms logistic regression. For beta-binomial
+  families, the inverse-logit of the ordinary \code{f_rho} intercept has
+  a triangular (Beta(1, 2)) prior with density \code{2 * (1 - rho)}.
+  The numerical prior is the same with or without centering. With
+  \code{0 + Intercept}, specify a prior on that explicit coefficient
+  using \code{class = "b"}, \code{coef = "Intercept"}, and
+  \code{dpar = "rho"}. Other rho regression priors use brms defaults.
   Standard deviations are positive.
   NB2 inverse shape \code{alpha} has a half-\emph{t}(3, 0, 1) prior on its
   baseline value, favoring the Poisson boundary \code{alpha = 0} while

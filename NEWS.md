@@ -40,8 +40,9 @@
 
 * Added adaptively truncated Poisson beta-binomial N-mixture fitting via
   `nmix(..., family = "poisson_betabinomial")`, with an `f_rho` formula for
-  the logit beta-binomial overdispersion and a triangular prior on baseline rho
-  when `f_rho` is omitted. Supplying `f_rho` uses brms regression prior defaults.
+  the logit beta-binomial overdispersion and a triangular prior on the
+  inverse-logit of its ordinary intercept, whether the formula is omitted
+  or supplied and with or without centering.
   `fitted_nmix()`, `predict_nmix()`, `get_N()`, `log_lik_nmix()`, and the LOO
   helpers support this family.
 
