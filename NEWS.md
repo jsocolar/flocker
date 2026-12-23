@@ -14,6 +14,11 @@
 * Occupancy Gaussian-process length scales use brms distance calibration on
   the predictor rows used by each likelihood component.
 
+* N-mixture centered detection intercepts default to `logistic(0, 1)`.
+  Baseline mean abundance has a lognormal prior with log-scale SD 2 and
+  median `max(0.7, 2 * mean count)`. Each closure unit contributes equally
+  to the mean count regardless of its number of visits.
+
 * Added `negbin2_betabinomial` N-mixtures, combining NB2 abundance with
   visit-specific beta-binomial detection. Fitting, simulation, and
   post-processing use the existing `f_alpha` and `f_rho` formulas. The

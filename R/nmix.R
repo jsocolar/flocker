@@ -43,8 +43,9 @@ nmix_family_error <- function() {
 #'   its longer tails.
 #' @details Autoregressive terms are not supported.
 #'
-#'   Detection intercepts and group/spline standard deviations default to
-#'   \code{student_t(3, 0, 2.5)}, independently of observed counts. For the
+#'   The centered detection intercept defaults to \code{logistic(0, 1)}
+#'   on the logit scale. Detection group/spline standard deviations default
+#'   to \code{student_t(3, 0, 2.5)} on their positive support. For the
 #'   beta-binomial family, the omitted \code{f_rho} formula gives baseline
 #'   \code{rho} a triangular prior on (0, 1), with mode at zero and density
 #'   \code{2 * (1 - rho)}. If \code{f_rho} is supplied, its intercept,
@@ -57,9 +58,15 @@ nmix_family_error <- function() {
 #'   The formula must
 #'   include an intercept; the half-t applies to baseline alpha at centered
 #'   covariate values.
-#'   Other defaults come from brms; in particular, the abundance intercept has
-#'   a flat prior. Supply \code{prior} to override brms priors and inspect them
-#'   with \code{get_nmix_prior()}. That helper attaches descriptions of the
+#'   The centered abundance intercept has a normal prior on the log scale
+#'   with standard deviation 2 and location equal to the log of the larger
+#'   of 0.7 and twice the mean observed count. The count mean weights each
+#'   observed visit by the inverse of its unit's number of observed visits,
+#'   so each closure unit contributes equally. This gives baseline mean
+#'   abundance a lognormal prior at centered covariate values, with any
+#'   offsets and group-level deviations set to zero.
+#'   Supply \code{prior} to override defaults and inspect them with
+#'   \code{get_nmix_prior()}. That helper attaches descriptions of the
 #'   custom rho and alpha baseline priors as the \code{flocker_custom_prior}
 #'   attribute.
 #'
@@ -288,14 +295,23 @@ nmix_ <- function(output, f_abund, f_det, data, data2, prior, threads,
   }
   available <- brms::get_prior(formula, data = data$data, data2 = data2,
                                family = brms_family, ...)
-  # Provisional defaults pending a package-wide prior review. The identity
-  # link is internal: count-derived locations/scales are wrong for detection.
+  # The identity link is internal. Detection defaults are on the logit scale.
   detection <- available[available$dpar == "" & available$nlpar == "" &
                            available$coef == "" & available$group == "" &
                            available$class %in% c("Intercept", "sd", "sds"), ]
   defaults <- NULL
   for (class in detection$class) {
-    p <- brms::set_prior("student_t(3, 0, 2.5)", class = class)
+    p <- brms::set_prior(
+      if (class == "Intercept") "logistic(0, 1)" else "student_t(3, 0, 2.5)",
+      class = class)
+    defaults <- if (is.null(defaults)) p else c(defaults, p)
+  }
+  if (any(available$class == "Intercept" & available$dpar == "abund")) {
+    visits <- diff(auxiliary$ff_unit_offsets)
+    mean_count <- stats::weighted.mean(data$data$ff_y, rep.int(1 / visits, visits))
+    location <- log(max(0.7, 2 * mean_count))
+    p <- brms::set_prior(sprintf("normal(%.17g, 2)", location),
+                         class = "Intercept", dpar = "abund")
     defaults <- if (is.null(defaults)) p else c(defaults, p)
   }
   if (beta_binomial) {

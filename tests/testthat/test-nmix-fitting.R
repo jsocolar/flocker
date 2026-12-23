@@ -174,9 +174,8 @@ test_that("detection defaults are independent of counts and user priors override
                           data.frame(g = factor(c("a", "a", "b", "b"))), quiet = TRUE)
   p <- get_nmix_prior(~ 1, ~ 1 + (1 | g), d)
   q <- get_nmix_prior(~ 1, ~ 1 + (1 | g), large)
-  expect_identical(p, q)
-  expect_equal(p$prior[p$class == "Intercept" & p$dpar == ""], "student_t(3, 0, 2.5)")
-  expect_equal(p$prior[p$class == "Intercept" & p$dpar == "abund"], "")
+  expect_identical(p[p$dpar == "", ], q[q$dpar == "", ])
+  expect_equal(p$prior[p$class == "Intercept" & p$dpar == ""], "logistic(0, 1)")
   expect_true(all(p$prior[p$class == "sd" & p$group == ""] == "student_t(3, 0, 2.5)"))
   expect_match(nmix_stancode(~ 1, ~ 1 + (1 | g), large),
                "student_t_lpdf(sd_1 | 3, 0, 2.5)", fixed = TRUE)
@@ -189,6 +188,31 @@ test_that("detection defaults are independent of counts and user priors override
   spline <- get_nmix_prior(~ 1, ~ s(x, k = 3), d)
   expect_equal(spline$prior[spline$class == "sds" & spline$coef == ""],
                 "student_t(3, 0, 2.5)")
-  # With intercept defaults fixed, data sizes/counts do not alter Stan source.
-  expect_identical(nmix_stancode(~ 1, ~ 1, d), nmix_stancode(~ 1, ~ 1, large))
+  # Fix the count-dependent abundance prior for the Stan-source comparison.
+  expect_identical(nmix_stancode(~ 1, ~ 1, d, prior = custom),
+                   nmix_stancode(~ 1, ~ 1, large, prior = custom))
+})
+
+test_that("N-mixture intercept defaults use a unit-balanced count mean and a floor", {
+  counts <- rbind(c(10, NA, NA), c(0, 0, 0), c(2, 2, NA))
+  ragged <- make_nmix_data(counts, quiet = TRUE)
+  zeros <- make_nmix_data(matrix(0, 2, 3), quiet = TRUE)
+  families <- c("poisson_binomial", "poisson_betabinomial", "negbin2_binomial",
+                "negbin2_betabinomial")
+  abundance_prior <- function(median) sprintf("normal(%.17g, 2)", log(median))
+  for (family in families) {
+    priors <- get_nmix_prior(~ 1, ~ 1, ragged, family = family)
+    expect_identical(with(priors, prior[class == "Intercept" & dpar == ""]),
+                     "logistic(0, 1)")
+    # The unit means are 10, 0, and 2, so the prior median is 8.
+    expect_identical(with(priors, prior[class == "Intercept" & dpar == "abund"]),
+                     abundance_prior(8))
+    code <- nmix_stancode(~ 1, ~ 1, ragged, family = family)
+    expect_match(code, "logistic_lpdf(Intercept | 0, 1)", fixed = TRUE)
+    expect_match(code, sprintf("normal_lpdf(Intercept_abund | %.17g, 2)", log(8)),
+                 fixed = TRUE)
+    zero_priors <- get_nmix_prior(~ 1, ~ 1, zeros, family = family)
+    expect_identical(with(zero_priors, prior[class == "Intercept" & dpar == "abund"]),
+                     abundance_prior(0.7))
+  }
 })
