@@ -25,15 +25,15 @@ simulate_nmix_data(
 \code{det_slope_visit}. For beta-binomial detection, also
 supply \code{rho_intercept}, \code{rho_slope_unit}, and
 \code{rho_slope_visit}. These are coefficients for logit overdispersion
-\code{rho = 1 / (1 + kappa)}. For NB2 abundance, also supply \code{alpha_intercept}
-and \code{alpha_slope_unit}; these are coefficients for log inverse
-shape. Abundance uses a log link, detection mean and beta-binomial rho use
-logit links, and alpha uses a log link. Defaults are fixed coefficients, not draws from
+\code{rho = 1 / (1 + kappa)}. For NB2 abundance, also supply \code{shape_intercept}
+and \code{shape_slope_unit}; these are coefficients for log NB2 shape.
+Abundance and NB2 shape use log links; detection mean and beta-binomial
+rho use logit links. Defaults are fixed coefficients, not draws from
 the fitting priors. If omitted, abundance intercept is \code{log(5)},
 abundance slope is 0.3, detection intercept is 0, detection slopes are 0.3,
 beta-binomial rho is \code{logit(1/11)} with zero slopes (equivalent to
-concentration 10), and NB2
-inverse shape is \code{log(0.2)} with zero slope.}
+concentration 10), and the NB2 log-shape intercept is \code{log(5)}
+with zero slope.}
 
 \item{covariates}{Optional list containing \code{uc1}, a numeric vector of
 length \code{n_pt}, and/or \code{ec1}, a numeric matrix with \code{n_pt} rows
@@ -52,15 +52,15 @@ beta-binomial family, each visit's detection
 probability is independently drawn from a beta distribution with mean given
 by the detection formula and overdispersion \code{rho}. For NB2, abundance
 follows a negative-binomial distribution with mean \code{lambda} and
-inverse shape \code{alpha}.}
+shape \code{shape}.}
 }
 \value{
 A list with \code{obs}, \code{unit_covs}, and \code{event_covs} ready
   for \code{make_nmix_data()}, plus realized \code{abundance}, expected
   abundance \code{lambda}, visit detection probabilities \code{detection},
   detection means \code{detection_mean}, beta-binomial overdispersion
-  \code{rho} (NULL for other families), NB2 inverse shapes
-  \code{alpha} (NULL for other families), coefficients \code{params}, and
+  \code{rho} (NULL for other families), NB2 shapes
+  \code{shape} (NULL for other families), coefficients \code{params}, and
   complete generated \code{covariates}. For beta-binomial simulation,
   \code{detection} contains the realized visit-specific beta draws;
   \code{detection_mean} contains their formula-based means.

@@ -18,7 +18,7 @@ nmix(
   family = c("poisson_binomial", "poisson_betabinomial", "negbin2_binomial",
     "negbin2_betabinomial"),
   f_rho = ~1,
-  f_alpha = ~1,
+  f_shape = ~1,
   max_terms = NULL
 )
 
@@ -33,7 +33,7 @@ nmix_stancode(
   family = c("poisson_binomial", "poisson_betabinomial", "negbin2_binomial",
     "negbin2_betabinomial"),
   f_rho = ~1,
-  f_alpha = ~1,
+  f_shape = ~1,
   max_terms = NULL
 )
 
@@ -48,7 +48,7 @@ nmix_standata(
   family = c("poisson_binomial", "poisson_betabinomial", "negbin2_binomial",
     "negbin2_betabinomial"),
   f_rho = ~1,
-  f_alpha = ~1,
+  f_shape = ~1,
   max_terms = NULL
 )
 
@@ -63,7 +63,7 @@ get_nmix_prior(
   family = c("poisson_binomial", "poisson_betabinomial", "negbin2_binomial",
     "negbin2_betabinomial"),
   f_rho = ~1,
-  f_alpha = ~1,
+  f_shape = ~1,
   max_terms = NULL
 )
 }
@@ -83,7 +83,7 @@ not currently supported.}
 parameter (omit \code{dpar}); abundance uses \code{dpar = "abund"};
 beta-binomial overdispersion uses \code{dpar = "rho"}. User-supplied
 priors for \code{rho} act on its logit predictor.
-The NB2 inverse shape uses \code{dpar = "alpha"}; user-supplied brms
+The NB2 shape uses \code{dpar = "shape"}; user-supplied brms
 priors for this parameter act on its log-link scale.}
 
 \item{threads}{Must be NULL; threading is not currently supported.}
@@ -104,8 +104,7 @@ omitted or explicit formula. Detection shapes are
 \code{beta = (1 - p) * (1 - rho) / rho}, where
 \code{p = plogis(f_det)}.}
 
-\item{f_alpha}{A one-sided formula for log NB2 inverse shape
-(\code{alpha = 1 / phi}). It is used only with
+\item{f_shape}{A one-sided formula for log NB2 shape. It is used only with
 an NB2 abundance family and defaults to an intercept-only model.}
 
 \item{max_terms}{Maximum number of abundance values summed per unit for the
@@ -134,12 +133,13 @@ Autoregressive terms are not supported.
   a triangular (Beta(1, 2)) prior with density \code{2 * (1 - rho)}.
   Other rho regression priors use brms defaults.
   Standard deviations are positive.
-  NB2 inverse shape \code{alpha} has a half-\emph{t}(3, 0, 1) prior on its
-  baseline value when the formula has a centered intercept, favoring the
-  Poisson boundary \code{alpha = 0} while allowing substantial
-  overdispersion. Its formula uses a log link. Slopes
-  and group/spline standard deviations use brms defaults unless overridden.
-  For rho and alpha, the intercept defaults apply to brms's
+  NB2 abundance has variance \code{lambda + lambda^2 / shape} and
+  approaches Poisson abundance as shape increases. The exponential of
+  the centered \code{f_shape} intercept has an inverse-gamma(0.4, 0.3)
+  prior, matching the brms default for constant NB2 shape. This applies
+  whether the formula is omitted or supplied explicitly. Other shape
+  regression priors use brms defaults.
+  For rho and shape, the intercept defaults apply to brms's
   \code{Intercept} class. With \code{center = FALSE} or
   \code{0 + Intercept}, set a prior on the intercept coefficient using
   \code{class = "b"}, \code{coef = "Intercept"}, and the corresponding
@@ -159,13 +159,12 @@ Autoregressive terms are not supported.
   replaced by 0.1 before taking the log for this calculation.
   Supply \code{prior} to override defaults and inspect them with
   \code{get_nmix_prior()}. That helper attaches descriptions of the
-  custom rho and alpha baseline priors as the \code{flocker_custom_prior}
+  custom rho and shape baseline priors as the \code{flocker_custom_prior}
   attribute.
 
-  The custom families use identity links internally for detection, logit-rho,
-  and abundance predictors. NB2 alpha uses a log link, with the combined
-  beta-binomial family transforming it inside the likelihood. Native brms
-  linear-predictor output therefore remains on those scales. Use
+  The custom families pass linear predictors to the likelihood on the
+  logit scale for detection and rho, and on the log scale for abundance
+  and NB2 shape. Use
   \code{fitted_nmix()} for
   fitted parameters, \code{get_N()} for latent abundance, and
   \code{predict_nmix()} for replicated visit counts. Use

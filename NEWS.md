@@ -25,14 +25,14 @@
 
 * Added `negbin2_betabinomial` N-mixtures, combining NB2 abundance with
   visit-specific beta-binomial detection. Fitting, simulation, and
-  post-processing use the existing `f_alpha` and `f_rho` formulas. The
+  post-processing use the existing `f_shape` and `f_rho` formulas. The
   adaptive sum uses a bound for the NB2 tail and accepts `max_terms`.
 
 * Added exact NB2-binomial N-mixture likelihoods using the Haines
-  falling-factorial marginalization, with inverse shape `alpha = 1 / phi` and
-  `f_alpha` distributional regression. Post-processing and simulation support
-  are included; the default prior on baseline alpha is half-t(3, 0, 1)
-  when the formula has a centered intercept.
+  falling-factorial marginalization, with `f_shape` distributional regression
+  for log NB2 shape. Both NB2 variants use an inverse-gamma(0.4, 0.3) prior
+  on baseline shape when the formula has a centered intercept, matching the
+  brms prior for constant NB2 shape.
 
 * Occupancy likelihoods now use local block lengths, allowing contiguous slices
   of complete units, series, or second-level groups to be evaluated independently.

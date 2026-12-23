@@ -36,14 +36,14 @@ log_lik_nmix <- function(nmix_fit, new_data = NULL, draw_ids = NULL,
       out[, u] <- nmix_betabinomial_log_lik(
         y, lps$abund[u, ], det, rho,
         max_terms = fit_auxiliary$ff_max_terms,
-        nunit = ncol(out), log_alpha = if (negbin2) lps$alpha[u, ] else NULL
+        nunit = ncol(out), log_alpha = if (negbin2) -lps$shape[u, ] else NULL
       )
       next
     }
     rows <- seq.int(auxiliary$ff_coef_offsets[u], auxiliary$ff_coef_offsets[u + 1L] - 1L)
     if (negbin2) {
       out[, u] <- nmix_negbin2_binomial_log_lik(
-        y, lps$abund[u, ], det, lps$alpha[u, ], auxiliary$ff_log_coef[rows])
+        y, lps$abund[u, ], det, -lps$shape[u, ], auxiliary$ff_log_coef[rows])
     } else {
       out[, u] <- nmix_poisson_binomial_log_lik(
         y, lps$abund[u, ], det, auxiliary$ff_log_coef[rows])

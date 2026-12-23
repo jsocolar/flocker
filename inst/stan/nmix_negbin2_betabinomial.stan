@@ -1,6 +1,6 @@
 // NB2 abundance with independent visit-specific beta-binomial detection.
 // The Poisson beta-binomial source supplies the shared detection recurrence.
-// Here alpha is the NB2 inverse shape, with variance lambda + alpha * lambda^2.
+// NB2 abundance has variance lambda + lambda^2 / shape.
 
 real nmix_negbin2_betabinomial_log_ratio_base(int n, real log_lambda,
                                                real log_alpha) {
@@ -27,7 +27,7 @@ real nmix_negbin2_betabinomial_log_tail_ratio(int n, array[] int y,
 }
 
 real nmix_negbin2_betabinomial_unit_lpmf(
-    array[] int y, vector mu, vector lp_rho, real log_lambda, real log_alpha,
+    array[] int y, vector mu, vector lp_rho, real log_lambda, real log_shape,
     int max_count, int nunit, int max_terms) {
   int n_visit = num_elements(y);
   vector[n_visit] a;
@@ -37,8 +37,9 @@ real nmix_negbin2_betabinomial_unit_lpmf(
   int n = max_count;
   int terms_done = 0;
   real log_tolerance = log(1e-6) - log(nunit);
-  if (is_nan(log_alpha) || is_inf(log_alpha) ||
-      is_inf(exp(-log_alpha)) || exp(-log_alpha) <= 0 ||
+  real log_alpha = -log_shape;
+  real shape = exp(log_shape);
+  if (is_nan(log_shape) || is_inf(shape) || shape <= 0 ||
       is_nan(log_lambda) || is_inf(log_lambda)) {
     reject("Invalid NB2 abundance parameters in unit ", nunit);
   }
@@ -53,7 +54,7 @@ real nmix_negbin2_betabinomial_unit_lpmf(
   while (terms_done < max_terms) {
     real log_next;
     if (terms_done == 0) {
-      log_next = neg_binomial_2_log_lpmf(n | log_lambda, exp(-log_alpha));
+      log_next = neg_binomial_2_log_lpmf(n | log_lambda, shape);
       for (t in 1:n_visit) {
         log_next += lchoose(n, y[t]) + lbeta(y[t] + a[t], n - y[t] + b[t])
                     - lbeta(a[t], b[t]);
@@ -88,7 +89,7 @@ real nmix_negbin2_betabinomial_unit_lpmf(
 }
 
 real nmix_negbin2_betabinomial_lpmf(
-    array[] int y, vector mu, vector lp_rho, vector lp_alpha, vector lp_abund,
+    array[] int y, vector mu, vector lp_rho, vector lp_shape, vector lp_abund,
     array[] int unit_offsets, array[] int max_count, int max_terms) {
   real lp = 0;
   int nunit = num_elements(max_count);
@@ -96,7 +97,7 @@ real nmix_negbin2_betabinomial_lpmf(
     int first = unit_offsets[u];
     int last = unit_offsets[u + 1] - 1;
     lp += nmix_negbin2_betabinomial_unit_lpmf(y[first:last] | mu[first:last],
-      lp_rho[first:last], lp_abund[first], lp_alpha[first], max_count[u], nunit,
+      lp_rho[first:last], lp_abund[first], lp_shape[first], max_count[u], nunit,
       max_terms);
   }
   return lp;
