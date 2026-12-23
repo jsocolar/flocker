@@ -98,7 +98,7 @@ default), \code{"poisson_betabinomial"}, \code{"negbin2_binomial"}, or
 \item{f_rho}{An optional one-sided formula for the logit of beta-binomial
 overdispersion \code{rho = 1 / (1 + kappa)}. It is used only with
 a beta-binomial detection family and defaults to an intercept-only
-model. The ordinary intercept receives the same default prior with an
+model. The centered intercept receives the same default prior with an
 omitted or explicit formula. Detection shapes are
 \code{alpha = p * (1 - rho) / rho} and
 \code{beta = (1 - p) * (1 - rho) / rho}, where
@@ -130,20 +130,20 @@ Autoregressive terms are not supported.
   on the logit scale. Detection group, spline, and Gaussian-process
   standard deviations default to a half-Student-t with 3 degrees of
   freedom and scale 2.5, as in brms logistic regression. For beta-binomial
-  families, the inverse-logit of the ordinary \code{f_rho} intercept has
+  families, the inverse-logit of the centered \code{f_rho} intercept has
   a triangular (Beta(1, 2)) prior with density \code{2 * (1 - rho)}.
-  The numerical prior is the same with or without centering. With
-  \code{0 + Intercept}, specify a prior on that explicit coefficient
-  using \code{class = "b"}, \code{coef = "Intercept"}, and
-  \code{dpar = "rho"}. Other rho regression priors use brms defaults.
+  Other rho regression priors use brms defaults.
   Standard deviations are positive.
   NB2 inverse shape \code{alpha} has a half-\emph{t}(3, 0, 1) prior on its
-  baseline value, favoring the Poisson boundary \code{alpha = 0} while
-  allowing substantial overdispersion. Its formula uses a log link. Slopes
+  baseline value when the formula has a centered intercept, favoring the
+  Poisson boundary \code{alpha = 0} while allowing substantial
+  overdispersion. Its formula uses a log link. Slopes
   and group/spline standard deviations use brms defaults unless overridden.
-  The formula must
-  include an intercept; the half-t applies to baseline alpha at centered
-  covariate values.
+  For rho and alpha, the intercept defaults apply to brms's
+  \code{Intercept} class. With \code{center = FALSE} or
+  \code{0 + Intercept}, set a prior on the intercept coefficient using
+  \code{class = "b"}, \code{coef = "Intercept"}, and the corresponding
+  \code{dpar}.
   The centered abundance intercept has a normal prior on the log scale
   with standard deviation 2 and location equal to the log of the larger
   of 0.7 and twice the mean observed count. The count mean weights each

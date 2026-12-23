@@ -27,7 +27,7 @@ nmix_family_error <- function() {
 #' @param f_rho An optional one-sided formula for the logit of beta-binomial
 #'   overdispersion \code{rho = 1 / (1 + kappa)}. It is used only with
 #'   a beta-binomial detection family and defaults to an intercept-only
-#'   model. The ordinary intercept receives the same default prior with an
+#'   model. The centered intercept receives the same default prior with an
 #'   omitted or explicit formula. Detection shapes are
 #'   \code{alpha = p * (1 - rho) / rho} and
 #'   \code{beta = (1 - p) * (1 - rho) / rho}, where
@@ -47,20 +47,20 @@ nmix_family_error <- function() {
 #'   on the logit scale. Detection group, spline, and Gaussian-process
 #'   standard deviations default to a half-Student-t with 3 degrees of
 #'   freedom and scale 2.5, as in brms logistic regression. For beta-binomial
-#'   families, the inverse-logit of the ordinary \code{f_rho} intercept has
+#'   families, the inverse-logit of the centered \code{f_rho} intercept has
 #'   a triangular (Beta(1, 2)) prior with density \code{2 * (1 - rho)}.
-#'   The numerical prior is the same with or without centering. With
-#'   \code{0 + Intercept}, specify a prior on that explicit coefficient
-#'   using \code{class = "b"}, \code{coef = "Intercept"}, and
-#'   \code{dpar = "rho"}. Other rho regression priors use brms defaults.
+#'   Other rho regression priors use brms defaults.
 #'   Standard deviations are positive.
 #'   NB2 inverse shape \code{alpha} has a half-\emph{t}(3, 0, 1) prior on its
-#'   baseline value, favoring the Poisson boundary \code{alpha = 0} while
-#'   allowing substantial overdispersion. Its formula uses a log link. Slopes
+#'   baseline value when the formula has a centered intercept, favoring the
+#'   Poisson boundary \code{alpha = 0} while allowing substantial
+#'   overdispersion. Its formula uses a log link. Slopes
 #'   and group/spline standard deviations use brms defaults unless overridden.
-#'   The formula must
-#'   include an intercept; the half-t applies to baseline alpha at centered
-#'   covariate values.
+#'   For rho and alpha, the intercept defaults apply to brms's
+#'   \code{Intercept} class. With \code{center = FALSE} or
+#'   \code{0 + Intercept}, set a prior on the intercept coefficient using
+#'   \code{class = "b"}, \code{coef = "Intercept"}, and the corresponding
+#'   \code{dpar}.
 #'   The centered abundance intercept has a normal prior on the log scale
 #'   with standard deviation 2 and location equal to the log of the larger
 #'   of 0.7 and twice the mean observed count. The count mean weights each
@@ -190,10 +190,6 @@ nmix_ <- function(output, f_abund, f_det, data, data2, prior, threads,
       (!inherits(f_alpha, "formula") || length(f_alpha) != 2L)) {
     stop("f_alpha must be a one-sided formula beginning with ~.")
   }
-  if (negbin2_binomial && inherits(f_alpha, "formula") &&
-      attr(stats::terms(f_alpha), "intercept") != 1L) {
-    stop("f_alpha must include an intercept so its default half-t prior is defined.")
-  }
   if (!negbin2_binomial && !is.null(f_alpha) &&
       inherits(f_alpha, "formula") && length(all.vars(f_alpha)) > 0L) {
     stop("f_alpha is only used with NB2 abundance families.")
@@ -321,45 +317,32 @@ nmix_ <- function(output, f_abund, f_det, data, data2, prior, threads,
     defaults <- brms::set_prior(baseline$prior, class = baseline$class,
                                dpar = baseline$dpar)
   }
-  default_rho_prior <- FALSE
-  if (beta_binomial && attr(stats::terms(f_rho), "intercept") == 1L) {
-    # Without centering, brms puts an ordinary intercept in the b vector.
-    centered <- any(available$dpar == "rho" & available$class == "Intercept")
-    rho_class <- if (centered) "Intercept" else "b"
-    rho_coef <- if (centered) "" else "Intercept"
-    override <- !is.null(prior) && any(prior$dpar == "rho" &
-      prior$class == rho_class & prior$coef %in% c("", rho_coef))
-    if (!override) {
-      default_rho_prior <- TRUE
-      p <- brms::set_prior("flocker_logit_beta(1, 2)", class = rho_class,
-                           coef = rho_coef, dpar = "rho")
-      defaults <- if (is.null(defaults)) p else c(defaults, p)
-      # Include the inverse-logit Jacobian in the logit-scale beta density.
-      stanvars <- stanvars + brms::stanvar(
-        scode = "
+  intercept_defaults <- available$dpar[available$class == "Intercept"]
+  if (!is.null(prior)) {
+    intercept_defaults <- setdiff(intercept_defaults, prior$dpar[prior$class == "Intercept"])
+  }
+  if ("rho" %in% intercept_defaults) {
+    p <- brms::set_prior("flocker_logit_beta(1, 2)", class = "Intercept", dpar = "rho")
+    defaults <- if (is.null(defaults)) p else c(defaults, p)
+    # Include the inverse-logit Jacobian in the logit-scale beta density.
+    stanvars <- stanvars + brms::stanvar(
+      scode = "
 real flocker_logit_beta_lpdf(real eta, real a, real b) {
   return a * log_inv_logit(eta) + b * log1m_inv_logit(eta) - lbeta(a, b);
 }
 real flocker_logit_beta_rng(real a, real b) {
   return logit(beta_rng(a, b));
 }",
-        block = "functions")
-    }
+      block = "functions")
   }
-  if (negbin2_binomial) {
+  if ("alpha" %in% intercept_defaults) {
     # A half-t prior on alpha is specified on the response scale. Since alpha
     # has a log link, add the change-of-variables term for the baseline.
-    alpha_prior <- if (is.null(prior)) prior else
-      prior[prior$dpar == "alpha" & prior$class == "Intercept", , drop = FALSE]
-    if (is.null(alpha_prior) || nrow(alpha_prior) == 0L) {
-      defaults <- if (is.null(defaults)) {
-        brms::set_prior("", class = "Intercept", dpar = "alpha")
-      } else c(defaults,
-        brms::set_prior("", class = "Intercept", dpar = "alpha"))
-      stanvars <- stanvars + brms::stanvar(
-        scode = "target += student_t_lpdf(exp(Intercept_alpha) | 3, 0, 1) + Intercept_alpha + log(2);",
-        block = "model")
-    }
+    p <- brms::set_prior("", class = "Intercept", dpar = "alpha")
+    defaults <- if (is.null(defaults)) p else c(defaults, p)
+    stanvars <- stanvars + brms::stanvar(
+      scode = "target += student_t_lpdf(exp(Intercept_alpha) | 3, 0, 1) + Intercept_alpha + log(2);",
+      block = "model")
   }
   # brms treats mu as an alias for the main parameter when specifying priors.
   if (!is.null(prior)) prior$dpar[prior$dpar == "mu"] <- ""
@@ -380,11 +363,11 @@ real flocker_logit_beta_rng(real a, real b) {
     out <- brms::validate_prior(prior, formula, data = data$data, data2 = data2,
                                 family = brms_family, ...)
     custom_priors <- character()
-    if (negbin2_binomial && (is.null(alpha_prior) || nrow(alpha_prior) == 0L)) {
+    if ("alpha" %in% intercept_defaults) {
       custom_priors <- c(custom_priors,
         "half-t(3, 0, 1) on baseline alpha = exp(Intercept_alpha)")
     }
-    if (default_rho_prior) {
+    if ("rho" %in% intercept_defaults) {
       custom_priors <- c(custom_priors,
         "triangular(0, 1, 0) on the inverse-logit of the rho intercept")
     }

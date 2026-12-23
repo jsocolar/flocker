@@ -31,7 +31,8 @@
 * Added exact NB2-binomial N-mixture likelihoods using the Haines
   falling-factorial marginalization, with inverse shape `alpha = 1 / phi` and
   `f_alpha` distributional regression. Post-processing and simulation support
-  are included; the default prior on baseline alpha is half-t(3, 0, 1).
+  are included; the default prior on baseline alpha is half-t(3, 0, 1)
+  when the formula has a centered intercept.
 
 * Occupancy likelihoods now use local block lengths, allowing contiguous slices
   of complete units, series, or second-level groups to be evaluated independently.
@@ -41,8 +42,8 @@
 * Added adaptively truncated Poisson beta-binomial N-mixture fitting via
   `nmix(..., family = "poisson_betabinomial")`, with an `f_rho` formula for
   the logit beta-binomial overdispersion and a triangular prior on the
-  inverse-logit of its ordinary intercept, whether the formula is omitted
-  or supplied and with or without centering.
+  inverse-logit of its centered intercept, whether the formula is omitted
+  or supplied.
   `fitted_nmix()`, `predict_nmix()`, `get_N()`, `log_lik_nmix()`, and the LOO
   helpers support this family.
 

@@ -65,8 +65,37 @@ test_that("NB2 Stan family uses alpha and the half-t prior", {
   grouped_code <- nmix_stancode(~ 1, ~ 1, grouped,
     family = "negbin2_binomial", f_alpha = ~ 1 + (1 | g))
   expect_true(rstan::stanc(model_code = grouped_code)$status)
-  expect_error(nmix_standata(~ x, ~ 1, d, family = "negbin2_binomial",
-                             f_alpha = ~ 0 + x), "must include an intercept")
+})
+
+test_that("the half-t alpha default applies only to the brms Intercept class", {
+  d <- make_nmix_data(rbind(c(1, 0, 1), c(0, 1, NA)),
+    data.frame(x = c(-1, 1)), quiet = TRUE)
+  uncentered <- ~ x
+  attr(uncentered, "center") <- FALSE
+  half_t <- "student_t_lpdf(exp(Intercept_alpha)"
+  for (family in c("negbin2_binomial", "negbin2_betabinomial")) {
+    code <- nmix_stancode(~ x, ~ 1, d, family = family)
+    expect_identical(nmix_stancode(~ x, ~ 1, d, family = family, f_alpha = ~ 1), code)
+    expect_match(nmix_stancode(~ x, ~ 1, d, family = family, f_alpha = ~ x),
+                 half_t, fixed = TRUE)
+    code <- nmix_stancode(~ x, ~ 1, d, family = family, f_alpha = ~ 0 + x)
+    expect_false(grepl(half_t, code, fixed = TRUE))
+    alpha <- brms::set_prior("normal(0, 1)", class = "Intercept", dpar = "alpha")
+    code <- nmix_stancode(~ x, ~ 1, d, family = family, f_alpha = ~ x, prior = alpha)
+    expect_false(grepl(half_t, code, fixed = TRUE))
+    expect_match(code, "normal_lpdf(Intercept_alpha | 0, 1)", fixed = TRUE)
+    alpha <- brms::set_prior("normal(0, 1)", class = "b", coef = "Intercept", dpar = "alpha")
+    for (f in list(uncentered, ~ 0 + Intercept + x)) {
+      p <- get_nmix_prior(~ x, ~ 1, d, family = family, f_alpha = f)
+      expect_identical(with(p, prior[dpar == "alpha" & class == "b" & coef == "Intercept"]),
+                       "")
+      expect_false(any(grepl("half-t", attr(p, "flocker_custom_prior"), fixed = TRUE)))
+      code <- nmix_stancode(~ x, ~ 1, d, family = family, f_alpha = f, prior = alpha)
+      expect_false(grepl(half_t, code, fixed = TRUE))
+      expect_match(code, "normal_lpdf(b_alpha[1] | 0, 1)", fixed = TRUE)
+      expect_true(rstan::stanc(model_code = code)$status)
+    }
+  }
 })
 
 test_that("compiled NB2-binomial likelihood matches direct sums", {

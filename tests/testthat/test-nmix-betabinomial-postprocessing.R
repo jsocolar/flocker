@@ -41,7 +41,7 @@ test_that("beta-binomial N-mixture uses rho and its triangular prior", {
                               sample_prior = "only"))
 })
 
-test_that("rho uses the same prior on centered and uncentered ordinary intercepts", {
+test_that("the triangular rho default applies only to the brms Intercept class", {
   data <- make_nmix_data(rbind(c(2, 1), c(0, 3)),
     data.frame(x = c(-1, 2)), quiet = TRUE)
   uncentered <- ~ x
@@ -52,15 +52,7 @@ test_that("rho uses the same prior on centered and uncentered ordinary intercept
     expect_identical(nmix_stancode(~ 1, ~ 1, data, family = family, f_rho = ~ 1), code)
     centered <- get_nmix_prior(~ 1, ~ 1, data, family = family, f_rho = ~ x)
     expect_identical(with(centered, prior[dpar == "rho" & class == "Intercept"]), default)
-    ordinary <- get_nmix_prior(~ 1, ~ 1, data, family = family, f_rho = uncentered)
-    expect_identical(with(ordinary, prior[dpar == "rho" & class == "b" & coef == "Intercept"]),
-                     default)
-    expect_identical(with(ordinary, prior[dpar == "rho" & class == "b" & coef == "x"]), "")
-    code <- nmix_stancode(~ 1, ~ 1, data, family = family, f_rho = uncentered)
-    expect_match(code, "flocker_logit_beta_lpdf(b_rho[1] | 1, 2)", fixed = TRUE)
-    expect_true(rstan::stanc(model_code = code)$status)
-
-    for (f in list(~ 0 + x, ~ 0 + Intercept + x)) {
+    for (f in list(uncentered, ~ 0 + x, ~ 0 + Intercept + x)) {
       code <- nmix_stancode(~ 1, ~ 1, data, family = family, f_rho = f)
       expect_false(grepl("flocker_logit_beta", code, fixed = TRUE))
       p <- get_nmix_prior(~ 1, ~ 1, data, family = family, f_rho = f)
@@ -71,12 +63,12 @@ test_that("rho uses the same prior on centered and uncentered ordinary intercept
     code <- nmix_stancode(~ 1, ~ 1, data, family = family, f_rho = ~ x, prior = rho)
     expect_false(grepl("flocker_logit_beta", code, fixed = TRUE))
     expect_match(code, "normal_lpdf(Intercept_rho | 0, 1)", fixed = TRUE)
-    for (coef in c("", "Intercept")) {
-      rho <- brms::set_prior("normal(0, 1)", class = "b", coef = coef, dpar = "rho")
-      code <- nmix_stancode(~ 1, ~ 1, data, family = family, f_rho = uncentered, prior = rho)
+    rho <- brms::set_prior("normal(0, 1)", class = "b", coef = "Intercept", dpar = "rho")
+    for (f in list(uncentered, ~ 0 + Intercept + x)) {
+      code <- nmix_stancode(~ 1, ~ 1, data, family = family, f_rho = f, prior = rho)
       expect_false(grepl("flocker_logit_beta", code, fixed = TRUE))
-      expect_match(code, if (coef == "") "normal_lpdf(b_rho | 0, 1)" else
-        "normal_lpdf(b_rho[1] | 0, 1)", fixed = TRUE)
+      expect_match(code, "normal_lpdf(b_rho[1] | 0, 1)", fixed = TRUE)
+      expect_true(rstan::stanc(model_code = code)$status)
     }
   }
 })
