@@ -111,6 +111,13 @@ relationship between $\mathcal{P}$ and $\mathcal{C}$, but tends to retain the
 idea that these probabilities ought to be related to one another and ought to 
 tend to move in tandem.
 
+Gaussian-process length-scale priors use brms's predictor-distance calibration
+on the rows used by the corresponding model component. Unvisited seasons
+contribute to colonization, extinction, or autologistic processes when their
+transitions enter the likelihood. Detection uses surveyed visits.
+With explicit initialization, the initial occupancy process uses the first
+modeled season of each series.
+
 #### Initial occupancy
 Most examples of multiseason occupancy models in the literature include an
 explicit model for the initial occupancy probability $\mathcal{O}$ via its own

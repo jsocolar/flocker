@@ -58,6 +58,11 @@
 #'   prior with 3 degrees of freedom and scale 2.5 on the linear predictor
 #'   scale for all occupancy model components, independently of the packed
 #'   response.
+#'
+#'   Gaussian-process length-scale priors (\code{lscale}) use brms's
+#'   distance calibration at the predictor rows used by each likelihood
+#'   component. Unsurveyed seasons still contribute where their state
+#'   transitions enter the likelihood.
 #' @return a \code{brmsfit} containing the fitted occupancy model. 
 #' @examples
 #' \donttest{
@@ -346,11 +351,16 @@ flock_ <- function(output, f_occ, f_det, flocker_data, data2 = NULL,
   sd_rows <- available$class %in% c("sd", "sds", "sdgp") &
     available$coef == "" & available$group == "" & available$prior != sd_prior
   available$prior[sd_rows] <- sd_prior
+  lscale <- occupancy_lscale_priors(available, f_use, flocker_data$data, family,
+    metadata, multi_init, data2 = data2, ...)
+  lscale_rows <- lscale != available$prior
+  available$prior <- lscale
   if (output == "prior") return(available)
 
-  defaults <- available[intercepts | sd_rows, ]
+  defaults <- available[intercepts | sd_rows | lscale_rows, ]
   if (nrow(defaults)) {
     defaults <- brms::set_prior(defaults$prior, class = defaults$class,
+                               coef = defaults$coef,
                                resp = defaults$resp, dpar = defaults$dpar,
                                nlpar = defaults$nlpar)
     if (is.null(prior)) {

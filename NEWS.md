@@ -11,6 +11,9 @@
   (`sd`, `sds`, and `sdgp`) use a half-Student-t prior with 3 degrees of
   freedom and a fixed scale of 2.5, independently of the packed response.
 
+* Occupancy Gaussian-process length scales use brms distance calibration on
+  the predictor rows used by each likelihood component.
+
 * Added `negbin2_betabinomial` N-mixtures, combining NB2 abundance with
   visit-specific beta-binomial detection. Fitting, simulation, and
   post-processing use the existing `f_alpha` and `f_rho` formulas. The

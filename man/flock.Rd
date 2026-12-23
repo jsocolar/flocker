@@ -100,6 +100,11 @@ Centered intercepts for detection, occupancy, colonization,
   prior with 3 degrees of freedom and scale 2.5 on the linear predictor
   scale for all occupancy model components, independently of the packed
   response.
+
+  Gaussian-process length-scale priors (\code{lscale}) use brms's
+  distance calibration at the predictor rows used by each likelihood
+  component. Unsurveyed seasons still contribute where their state
+  transitions enter the likelihood.
 }
 \examples{
 \donttest{
