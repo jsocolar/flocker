@@ -40,6 +40,18 @@
 #'  to use per chain in within chain parallelization. Currently available only
 #'  with single-season rep-constant models, and must be set to NULL otherwise.
 #' @param ... additional arguments passed to \code{brms::brm()}
+#' @details Centered intercepts for occupancy, colonization, extinction,
+#'   and meta-occupancy (species inclusion in augmented models)
+#'   default to \code{logistic(0, 1)} on the logit scale. This gives each
+#'   baseline probability a uniform prior at the centered predictor values,
+#'   with offsets and group-level deviations set to zero. Use
+#'   \code{brms::set_prior()} with \code{class = "Intercept"} and
+#'   \code{dpar = "occ"}, \code{"colo"}, \code{"ex"}, or \code{"Omega"}
+#'   to override the corresponding prior.
+#'   The centered autologistic intercept defaults to
+#'   \code{student_t(3, 3, 2)} on the log odds-ratio scale relating
+#'   persistence to colonization. Use \code{dpar = "autologistic"} to
+#'   override it.
 #' @return a \code{brmsfit} containing the fitted occupancy model. 
 #' @examples
 #' \donttest{
@@ -199,7 +211,7 @@ get_flocker_prior <- function(f_occ=NULL, f_det, flocker_data, data2 = NULL,
 flock_ <- function(output, f_occ, f_det, flocker_data, data2 = NULL, 
                   multiseason = NULL, f_col = NULL, f_ex = NULL, multi_init = NULL, f_auto = NULL,
                   augmented = FALSE, threads = NULL, f_meta = NULL,
-                  ...) {
+                  ..., prior = NULL) {
   validate_no_time_series_terms(list(...)$autocor)
   metadata <- get_flocker_metadata(flocker_data)
   validate_packed_schema(flocker_data)
@@ -257,13 +269,8 @@ flock_ <- function(output, f_occ, f_det, flocker_data, data2 = NULL,
     } else {
       f_use <- brms::bf(f_det_use, f_occ_use)
     }
-    stanvars <- brms::stanvar(
-      scode = make_occupancy_single_lpmf(), block = "functions"
-    )
-    out <- flocker_fit_code_util(
-      output, f_use, data = flocker_data$data, data2 = data2,
-      family = occupancy_single(), stanvars = stanvars, ...
-    )
+    family <- occupancy_single()
+    code <- make_occupancy_single_lpmf()
 
   } else if (metadata$type == "single_C") {
     f_det_use <- set_formula_response(
@@ -274,17 +281,8 @@ flock_ <- function(output, f_occ, f_det, flocker_data, data2 = NULL,
     } else {
       f_use <- brms::bf(f_det_use, f_occ_use)
     }
-    stanvars <- brms::stanvar(
-      scode = make_occupancy_single_C_lpmf(), block = "functions"
-    )
-    out <- flocker_fit_code_util(output, 
-                                 f_use, 
-                                 data = flocker_data$data,
-                                 data2 = data2,
-                                 family = occupancy_single_C(), 
-                                 stanvars = stanvars,
-                                 threads = threads,
-                                 ...)
+    family <- occupancy_single_C()
+    code <- make_occupancy_single_C_lpmf()
   } else if (metadata$type %in% c("twolevel_single", "augmented")) {
     f_det_use <- set_formula_response(
       detection_formula,
@@ -299,9 +297,6 @@ flock_ <- function(output, f_occ, f_det, flocker_data, data2 = NULL,
     family <- if (metadata$type == "augmented") occupancy_augmented() else occupancy_twolevel_single()
     code <- if (metadata$type == "augmented") make_occupancy_augmented_lpmf() else
       make_occupancy_twolevel_single_lpmf()
-    out <- flocker_fit_code_util(output, f_use, data = flocker_data$data,
-      data2 = data2, family = family,
-      stanvars = brms::stanvar(scode = code, block = "functions"), ...)
   } else if (metadata$type == "multi") {
     f_det_use <- set_formula_response(
       detection_formula,
@@ -321,12 +316,46 @@ flock_ <- function(output, f_occ, f_det, flocker_data, data2 = NULL,
     } else {
       if (multi_init == "explicit") occupancy_multi_autologistic() else occupancy_multi_autologistic_eq()
     }
-    stanvars <- brms::stanvar(scode = make_occupancy_multi_lpmf(), block = "functions")
-    out <- flocker_fit_code_util(output, f_use, data = flocker_data$data,
-                                 data2 = data2, family = family, stanvars = stanvars, ...)
+    code <- make_occupancy_multi_lpmf()
   } else {
     stop("Error: unhandled type. This should not happen; please report a bug.")
   }
+
+  stanvars <- brms::stanvar(scode = code, block = "functions")
+  if (output == "data") {
+    return(flocker_fit_code_util(output, f_use, data = flocker_data$data,
+      data2 = data2, family = family, stanvars = stanvars, threads = threads,
+      prior = prior, ...))
+  }
+
+  available <- flocker_fit_code_util("prior", f_use, data = flocker_data$data,
+    data2 = data2, family = family, stanvars = stanvars, threads = threads, ...)
+  # Use brms' parameter table to find the modeled centered intercepts.
+  intercepts <- with(available, class == "Intercept" & nlpar == "" &
+    dpar %in% c("occ", "colo", "ex", "Omega", "autologistic"))
+  intercept_dpars <- available$dpar[intercepts]
+  intercept_priors <- ifelse(intercept_dpars == "autologistic",
+                             "student_t(3, 3, 2)", "logistic(0, 1)")
+  if (output == "prior") {
+    available$prior[intercepts] <- intercept_priors
+    return(available)
+  }
+
+  if (length(intercept_dpars)) {
+    defaults <- brms::set_prior(intercept_priors, class = "Intercept",
+                               dpar = intercept_dpars)
+    if (is.null(prior)) {
+      prior <- defaults
+    } else if (inherits(prior, "brmsprior")) {
+      # Use brms' prior keys to detect an override and leave any duplicate
+      # user specifications for brms to validate.
+      overridden <- utils::tail(duplicated(rbind(prior, defaults)), nrow(defaults))
+      prior <- rbind(prior, defaults[!overridden, , drop = FALSE])
+    }
+  }
+  out <- flocker_fit_code_util(output, f_use, data = flocker_data$data,
+    data2 = data2, family = family, stanvars = stanvars, threads = threads,
+    prior = prior, ...)
   if (output == "model") {
     attr(out, "class") <- c(attr(out, "class"), "flocker_fit")
     attr(out, "data_type") <- metadata$type

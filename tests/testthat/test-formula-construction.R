@@ -71,6 +71,36 @@ test_that("all occupancy families retain local transformations and nested formul
       args[[arg_names[[dp]]]] <- if (dp == "Omega") specs$meta else specs$process
     }
     actual <- do.call(flocker_standata, args)
+    priors <- do.call(get_flocker_prior, args)
+    probability_dpars <- c(setdiff(case$dpars, "autologistic"),
+                           if (isTRUE(case$augmented)) "Omega")
+    intercepts <- priors[priors$class == "Intercept", ]
+    expect_setequal(intercepts$dpar[intercepts$prior == "logistic(0, 1)"],
+                    probability_dpars)
+    code <- do.call(flocker_stancode, args)
+    for (dp in probability_dpars) {
+      expect_match(code, paste0("logistic_lpdf(Intercept_", dp, " | 0, 1)"),
+                   fixed = TRUE)
+    }
+    if ("autologistic" %in% case$dpars) {
+      expect_identical(intercepts$prior[intercepts$dpar == "autologistic"],
+                       "student_t(3, 3, 2)")
+      expect_match(code, "student_t_lpdf(Intercept_autologistic | 3, 3, 2)",
+                   fixed = TRUE)
+      auto_prior <- brms::set_prior("normal(2, 1)", class = "Intercept",
+                                    dpar = "autologistic")
+      auto_code <- do.call(flocker_stancode, c(args, list(prior = auto_prior)))
+      expect_match(auto_code, "normal_lpdf(Intercept_autologistic | 2, 1)", fixed = TRUE)
+      expect_match(auto_code, "logistic_lpdf(Intercept_colo | 0, 1)", fixed = TRUE)
+      expect_false(grepl("student_t_lpdf(Intercept_autologistic", auto_code, fixed = TRUE))
+    }
+    if ("Omega" %in% probability_dpars) {
+      omega_prior <- brms::set_prior("normal(1, 2)", class = "Intercept", dpar = "Omega")
+      omega_code <- do.call(flocker_stancode, c(args, list(prior = omega_prior)))
+      expect_match(omega_code, "normal_lpdf(Intercept_Omega | 1, 2)", fixed = TRUE)
+      expect_match(omega_code, "logistic_lpdf(Intercept_occ | 0, 1)", fixed = TRUE)
+      expect_false(grepl("logistic_lpdf(Intercept_Omega", omega_code, fixed = TRUE))
+    }
     expect_equal(unname(actual$X[, 2]), as.numeric(case$data$data$x))
     for (dp in case$dpars) {
       expect_equal(unname(actual[[paste0("X_", dp)]][, 2]),
@@ -79,7 +109,30 @@ test_that("all occupancy families retain local transformations and nested formul
     args[names(args) %in% arg_names] <- NULL
     args$f_det <- specs[[case$combined]]
     expect_equal(do.call(flocker_standata, args), actual)
+    expect_equal(do.call(get_flocker_prior, args), priors)
   }
+})
+
+test_that("centered probability intercept defaults preserve user overrides", {
+  d <- make_flocker_data(matrix(1, 3, 10), quiet = TRUE)
+  prior_occ <- brms::set_prior("normal(1, 2)", class = "Intercept", dpar = "occ")
+  code <- flocker_stancode(~ 1, ~ 1, d, prior = prior_occ)
+  expect_match(code, "student_t_lpdf(Intercept | 3, 10, 2.5)", fixed = TRUE)
+  expect_match(code, "normal_lpdf(Intercept_occ | 1, 2)", fixed = TRUE)
+  expect_false(grepl("logistic_lpdf(Intercept_occ", code, fixed = TRUE))
+
+  prior_det <- brms::set_prior("normal(-2, 1)", class = "Intercept", dpar = "mu")
+  fit <- flock(~ 1, ~ 1, d, prior = prior_det + prior_occ, empty = TRUE)
+  code <- brms::stancode(fit)
+  expect_match(code, "normal_lpdf(Intercept | -2, 1)", fixed = TRUE)
+  expect_match(code, "normal_lpdf(Intercept_occ | 1, 2)", fixed = TRUE)
+  expect_false(grepl("logistic_lpdf", code, fixed = TRUE))
+
+  priors <- get_flocker_prior(~ 0 + Intercept, ~ 0 + Intercept, d)
+  expect_identical(with(priors, prior[class == "b" & coef == "Intercept"]),
+                   c("", ""))
+  code <- flocker_stancode(~ 0 + Intercept, ~ 0 + Intercept, d)
+  expect_false(grepl("logistic_lpdf", code, fixed = TRUE))
 })
 
 test_that("combined formulas still require an unmodified det response", {

@@ -524,6 +524,12 @@ names of the parameters and their default priors can be displayed prior to
 model fitting using `get_flocker_prior()` which is a drop-in replacement for 
 `brms::get_prior()`.
 
+Centered intercepts for occupancy, colonization, extinction, and
+meta-occupancy (species inclusion in augmented models) default to
+`logistic(0, 1)`. This gives each baseline probability a uniform prior when
+offsets and group-level deviations are zero. To override a default, use
+`class = "Intercept"` with `dpar = "occ"`, `"colo"`, `"ex"`, or `"Omega"`.
+
 
 ``` r
 get_flocker_prior(
@@ -545,7 +551,7 @@ get_flocker_prior(
 #>  student_t(3, 0, 2.5)        sd       uc1 species                  0        (vectorized)
 #>                (flat)         b                         occ                      default
 #>                (flat)         b       uc1               occ                 (vectorized)
-#>                (flat) Intercept                         occ                      default
+#>        logistic(0, 1) Intercept                         occ                      default
 #>  student_t(3, 0, 2.5)        sd                         occ        0             default
 #>  student_t(3, 0, 2.5)        sd           species       occ        0        (vectorized)
 #>  student_t(3, 0, 2.5)        sd Intercept species       occ        0        (vectorized)
@@ -558,7 +564,7 @@ brms::prior_summary(rep_varying)
 #>                (flat)         b                         occ                      default
 #>                (flat)         b       uc1               occ                 (vectorized)
 #>  student_t(3, 0, 2.5) Intercept                                                  default
-#>                (flat) Intercept                         occ                      default
+#>        logistic(0, 1) Intercept                         occ                         user
 #>  lkj_corr_cholesky(1)         L                                                  default
 #>  lkj_corr_cholesky(1)         L           species                           (vectorized)
 #>  student_t(3, 0, 2.5)        sd                                    0             default

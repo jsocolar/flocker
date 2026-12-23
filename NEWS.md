@@ -1,5 +1,12 @@
 # flocker 2.0 (development)
 
+* Centered intercepts for occupancy, colonization, extinction, and
+  meta-occupancy now default to `logistic(0, 1)` on the logit scale,
+  independently of the packed response.
+
+* The centered autologistic intercept now defaults to `student_t(3, 3, 2)`
+  with 3 degrees of freedom, location 3, and scale 2 on the log odds-ratio scale.
+
 * Added `negbin2_betabinomial` N-mixtures, combining NB2 abundance with
   visit-specific beta-binomial detection. Fitting, simulation, and
   post-processing use the existing `f_alpha` and `f_rho` formulas. The

@@ -81,6 +81,20 @@ a \code{brmsfit} containing the fitted occupancy model.
 \description{
 Fit an occupancy model
 }
+\details{
+Centered intercepts for occupancy, colonization, extinction,
+  and meta-occupancy (species inclusion in augmented models)
+  default to \code{logistic(0, 1)} on the logit scale. This gives each
+  baseline probability a uniform prior at the centered predictor values,
+  with offsets and group-level deviations set to zero. Use
+  \code{brms::set_prior()} with \code{class = "Intercept"} and
+  \code{dpar = "occ"}, \code{"colo"}, \code{"ex"}, or \code{"Omega"}
+  to override the corresponding prior.
+  The centered autologistic intercept defaults to
+  \code{student_t(3, 3, 2)} on the log odds-ratio scale relating
+  persistence to colonization. Use \code{dpar = "autologistic"} to
+  override it.
+}
 \examples{
 \donttest{
 sfd <- simulate_flocker_data()
