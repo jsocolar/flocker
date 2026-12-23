@@ -120,13 +120,13 @@ loo_compare_nmix <- function(model_list, model_names = NULL, thin = NULL) {
   loo::loo_compare(results)
 }
 
-loo_from_fit <- function(x, thin, log_lik) {
+loo_from_fit <- function(x, thin, log_lik_function) {
   niter <- brms::niterations(x)
   nchains <- brms::nchains(x)
   keep <- seq(1L, niter, by = thin)
   chain_ids <- rep(seq_len(nchains), each = length(keep))
   draw_ids <- (chain_ids - 1L) * niter + rep(keep, times = nchains)
-  ll <- log_lik(x, draw_ids = draw_ids)
+  ll <- log_lik_function(x, draw_ids = draw_ids)
 
   # Scaling each likelihood column avoids underflow and preserves its relative ESS.
   likelihood <- exp(sweep(ll, 2L, apply(ll, 2L, max), "-"))
