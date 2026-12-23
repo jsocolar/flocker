@@ -44,8 +44,9 @@ nmix_family_error <- function() {
 #' @details Autoregressive terms are not supported.
 #'
 #'   The centered detection intercept defaults to \code{logistic(0, 1)}
-#'   on the logit scale. Detection group/spline standard deviations default
-#'   to \code{student_t(3, 0, 2.5)} on their positive support. For the
+#'   on the logit scale. Detection group, spline, and Gaussian-process
+#'   standard deviations default to a half-Student-t with 3 degrees of
+#'   freedom and scale 2.5, as in brms logistic regression. For the
 #'   beta-binomial family, the omitted \code{f_rho} formula gives baseline
 #'   \code{rho} a triangular prior on (0, 1), with mode at zero and density
 #'   \code{2 * (1 - rho)}. If \code{f_rho} is supplied, its intercept,
@@ -65,6 +66,12 @@ nmix_family_error <- function() {
 #'   so each closure unit contributes equally. This gives baseline mean
 #'   abundance a lognormal prior at centered covariate values, with any
 #'   offsets and group-level deviations set to zero.
+#'   Abundance group, spline, and Gaussian-process standard deviations
+#'   use the brms log-link scale rule on the mean observed count in each
+#'   closure unit. Their prior is half-Student-t with 3 degrees of freedom
+#'   and scale given by the median absolute deviation of the log unit means,
+#'   rounded to one decimal place with a lower bound of 2.5. Zero means are
+#'   replaced by 0.1 before taking the log for this calculation.
 #'   Supply \code{prior} to override defaults and inspect them with
 #'   \code{get_nmix_prior()}. That helper attaches descriptions of the
 #'   custom rho and alpha baseline priors as the \code{flocker_custom_prior}
@@ -295,24 +302,31 @@ nmix_ <- function(output, f_abund, f_det, data, data2, prior, threads,
   }
   available <- brms::get_prior(formula, data = data$data, data2 = data2,
                                family = brms_family, ...)
-  # The identity link is internal. Detection defaults are on the logit scale.
-  detection <- available[available$dpar == "" & available$nlpar == "" &
-                           available$coef == "" & available$group == "" &
-                           available$class %in% c("Intercept", "sd", "sds"), ]
-  defaults <- NULL
-  for (class in detection$class) {
-    p <- brms::set_prior(
-      if (class == "Intercept") "logistic(0, 1)" else "student_t(3, 0, 2.5)",
-      class = class)
-    defaults <- if (is.null(defaults)) p else c(defaults, p)
-  }
-  if (any(available$class == "Intercept" & available$dpar == "abund")) {
+  selected <- available$dpar %in% c("", "abund") & available$nlpar == "" &
+    available$coef == "" & available$group == "" &
+    available$class %in% c("Intercept", "sd", "sds", "sdgp")
+  baseline <- available[selected, ]
+  detection <- baseline$dpar == ""
+  intercept <- baseline$class == "Intercept"
+  # Match the brms logistic-regression scale for detection SDs.
+  baseline$prior[detection & intercept] <- "logistic(0, 1)"
+  baseline$prior[detection & !intercept] <- "student_t(3, 0, 2.5)"
+  if (any(!detection)) {
     visits <- diff(auxiliary$ff_unit_offsets)
-    mean_count <- stats::weighted.mean(data$data$ff_y, rep.int(1 / visits, visits))
-    location <- log(max(0.7, 2 * mean_count))
-    p <- brms::set_prior(sprintf("normal(%.17g, 2)", location),
-                         class = "Intercept", dpar = "abund")
-    defaults <- if (is.null(defaults)) p else c(defaults, p)
+    unit <- rep.int(seq_along(visits), visits)
+    unit_means <- rowsum(as.numeric(data$data$ff_y), unit, reorder = FALSE)[, 1L] / visits
+    location <- log(max(0.7, 2 * mean(unit_means)))
+    baseline$prior[!detection & intercept] <- sprintf("normal(%.17g, 2)", location)
+
+    # Apply the brms log-link heuristic to one count summary per unit.
+    log_means <- log(ifelse(unit_means == 0, 0.1, unit_means))
+    scale <- max(2.5, round(stats::mad(log_means), 1))
+    baseline$prior[!detection & !intercept] <- sprintf("student_t(3, 0, %.1f)", scale)
+  }
+  defaults <- NULL
+  if (nrow(baseline)) {
+    defaults <- brms::set_prior(baseline$prior, class = baseline$class,
+                               dpar = baseline$dpar)
   }
   if (beta_binomial) {
     rho_intercept_prior <- if (is.null(prior)) prior else

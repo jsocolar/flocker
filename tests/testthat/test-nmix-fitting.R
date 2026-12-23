@@ -216,3 +216,40 @@ test_that("N-mixture intercept defaults use a unit-balanced count mean and a flo
                      abundance_prior(0.7))
   }
 })
+
+test_that("N-mixture SD defaults match brms on the appropriate predictor scales", {
+  counts <- rbind(c(0, NA, NA, NA), c(0, NA, NA, NA),
+                  c(2, 18, 10, 10), rep(20, 4))
+  units <- data.frame(x = c(0, 1, 4, 10), g = factor(c("a", "a", "b", "b")))
+  ragged <- make_nmix_data(counts, units, quiet = TRUE)
+  zero <- make_nmix_data(matrix(0, 4, 2), units, quiet = TRUE)
+  f <- ~ x + (1 + x | g) + s(x, k = 3) + gp(x)
+  sd_rows <- function(p) {
+    p[p$class %in% c("sd", "sds", "sdgp") & p$group == "" & p$coef == "", ]
+  }
+  native <- brms::get_prior(update(f, y ~ .),
+    data = transform(units, y = rowMeans(counts, na.rm = TRUE)), family = stats::poisson())
+  expect_identical(sd_rows(native)$prior, rep("student_t(3, 0, 3.4)", 3))
+  expect_lt(round(stats::mad(log(ifelse(ragged$data$ff_y == 0, 0.1, ragged$data$ff_y))), 1),
+            2.5)
+
+  families <- c("poisson_binomial", "poisson_betabinomial", "negbin2_binomial",
+                "negbin2_betabinomial")
+  for (family in families) {
+    fit <- nmix(f, f, ragged, family = family, empty = TRUE)
+    scales <- sd_rows(brms::prior_summary(fit))
+    expect_identical(scales$prior[scales$dpar == ""], rep("student_t(3, 0, 2.5)", 3))
+    expect_identical(scales$prior[scales$dpar == "abund"], sd_rows(native)$prior)
+    zero_scales <- sd_rows(get_nmix_prior(f, f, zero, family = family))
+    expect_identical(zero_scales$prior, rep("student_t(3, 0, 2.5)", 6))
+  }
+
+  custom <- brms::set_prior("normal(0, 0.4)", class = "sd", group = "g",
+                            coef = "x", dpar = "abund") +
+    brms::set_prior("normal(0, 0.5)", class = "sdgp")
+  p <- get_nmix_prior(f, f, ragged, prior = custom)
+  expect_identical(with(p, prior[class == "sd" & group == "g" & coef == "x" & dpar == "abund"]),
+                   "normal(0, 0.4)")
+  expect_identical(with(sd_rows(p), prior[class == "sdgp" & dpar == ""]),
+                   "normal(0, 0.5)")
+})

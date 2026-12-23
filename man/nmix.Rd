@@ -127,8 +127,9 @@ Fit Poisson or negative-binomial abundance with binomial or beta-binomial detect
 Autoregressive terms are not supported.
 
   The centered detection intercept defaults to \code{logistic(0, 1)}
-  on the logit scale. Detection group/spline standard deviations default
-  to \code{student_t(3, 0, 2.5)} on their positive support. For the
+  on the logit scale. Detection group, spline, and Gaussian-process
+  standard deviations default to a half-Student-t with 3 degrees of
+  freedom and scale 2.5, as in brms logistic regression. For the
   beta-binomial family, the omitted \code{f_rho} formula gives baseline
   \code{rho} a triangular prior on (0, 1), with mode at zero and density
   \code{2 * (1 - rho)}. If \code{f_rho} is supplied, its intercept,
@@ -148,6 +149,12 @@ Autoregressive terms are not supported.
   so each closure unit contributes equally. This gives baseline mean
   abundance a lognormal prior at centered covariate values, with any
   offsets and group-level deviations set to zero.
+  Abundance group, spline, and Gaussian-process standard deviations
+  use the brms log-link scale rule on the mean observed count in each
+  closure unit. Their prior is half-Student-t with 3 degrees of freedom
+  and scale given by the median absolute deviation of the log unit means,
+  rounded to one decimal place with a lower bound of 2.5. Zero means are
+  replaced by 0.1 before taking the log for this calculation.
   Supply \code{prior} to override defaults and inspect them with
   \code{get_nmix_prior()}. That helper attaches descriptions of the
   custom rho and alpha baseline priors as the \code{flocker_custom_prior}

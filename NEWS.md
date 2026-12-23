@@ -19,6 +19,10 @@
   median `max(0.7, 2 * mean count)`. Each closure unit contributes equally
   to the mean count regardless of its number of visits.
 
+* N-mixture detection SD priors (`sd`, `sds`, and `sdgp`) match brms
+  logistic regression. Abundance SD priors use the brms log-link rule
+  applied to mean observed counts per closure unit.
+
 * Added `negbin2_betabinomial` N-mixtures, combining NB2 abundance with
   visit-specific beta-binomial detection. Fitting, simulation, and
   post-processing use the existing `f_alpha` and `f_rho` formulas. The
