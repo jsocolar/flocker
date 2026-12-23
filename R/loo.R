@@ -19,17 +19,11 @@ loo_flocker <- function(x, thin = NULL) {
       }
     }
   }
-  
+
   if (is_flocker_fit(x)) {
-    out <- loo_flocker_onefit(x, thin = thin)
-  } else {
-    out <- list()
-    for (i in 1:length(x)) {
-      out[[i]] <- loo_flocker_onefit(x[[i]], thin = thin)
-    }
-    names(out) <- names(x)
+    return(loo_flocker_onefit(x, thin = thin))
   }
-  out
+  lapply(x, loo_flocker_onefit, thin = thin)
 }
 
 #' Compute loo for a single flocker_fit object
