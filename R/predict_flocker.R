@@ -25,7 +25,8 @@
 #'     handled? Passed directly to brms::prepare_predictions, which see. 
 #' @return An array of posterior predictions in the same shape as the
 #'     observations passed to `make_flocker_data()` with posterior iterations
-#'     stacked along the final dimension.
+#'     stacked along the final dimension. For single-season rep-constant
+#'     models, entries beyond each unit's number of visits are `NA`.
 #' @export
 #' @examples 
 #' \dontrun{
@@ -130,6 +131,12 @@ predict_flocker <- function(flocker_fit, draw_ids = NULL,
   
   predictions <- new_array(theta_all, rbinom2(length(theta_all), 1, theta_all * Z_samp_array))
   
+  if (identical(attr(flocker_fit, "data_type"), "single_C")) {
+    data <- if (is.null(new_data)) flocker_fit$data else new_data$data
+    missing_visits <- outer(data$ff_n_trial, seq_len(dim(predictions)[2L]), "<")
+    predictions[rep(missing_visits, n_iter)] <- NA
+  }
+
   if (attr(flocker_fit, "data_type") %in% c("single", "multi", "augmented")) {
     dimnames(predictions) <- dimnames(theta_all)
   }

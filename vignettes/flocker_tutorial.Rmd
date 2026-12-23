@@ -439,12 +439,11 @@ then to set `history_condition = FALSE` in the call to `get_Z()`.
 ### Posterior prediction
 The function `predict_flocker()` provides posterior predictions. By default, 
 predictions are provided for the covariate data to which the model were fit, but predictions to new data are also possible via the `new_data` argument. The 
-output differs by model type. For single-season rep-constant models, the return 
-is a matrix where rows are iterations, columns are units, and values are the 
-number of detections. For single-season rep-varying models, the return is an 
-array whose first dimension is units, second dimension is sampling events, 
-third dimension is iterations, and values are `1`, `0`, or `NA`, representing 
-detection, nondetection, and no corresponding sampling event. For example:
+single-season return value is an array with units, visits, and posterior draws
+along its three dimensions. Values are `1` for detection, `0` for nondetection,
+and `NA` where no visit was made. For rep-constant models,
+`brms::posterior_predict()` instead returns a draw-by-unit matrix of detection
+counts. For example:
 
 
 ``` r
