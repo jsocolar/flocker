@@ -36,6 +36,37 @@ test_that("loo_flocker_onefit works correctly", {
   expect_identical(test_loo, test_loo_alt)
 })
 
+test_that("occupancy LOO uses scaled likelihoods and thins each chain", {
+  fit <- structure(list(), class = c("brmsfit", "flocker_fit"), data_type = "single")
+  niter <- 40L
+  nchains <- 2L
+  draw <- seq_len(niter * nchains)
+  signal <- cbind(a = 7 * sin(draw / 13), b = 4 * cos(draw / 10))
+  ll <- sweep(signal, 2L, c(1000, 1500), "-")
+  local_mocked_bindings(niterations = function(...) niter,
+                        nchains = function(...) nchains, .package = "brms")
+  selected <- NULL
+  local_mocked_bindings(log_lik_flocker = function(x, draw_ids) {
+    selected <<- draw_ids
+    ll[draw_ids, , drop = FALSE]
+  })
+
+  actual <- suppressWarnings(loo_flocker(fit, thin = 2L))
+  keep <- seq(1L, 80L, by = 2L)
+  expect_equal(selected, keep)
+  # exp(ll) underflows. exp(signal) is proportional to the same likelihood.
+  r_eff <- loo::relative_eff(exp(signal[keep, ]), chain_id = rep(1:2, each = 20L))
+  expected <- suppressWarnings(loo::loo(ll[keep, ], r_eff = r_eff))
+  expect_equal(actual$diagnostics$n_eff, expected$diagnostics$n_eff)
+  expect_equal(actual$pointwise, expected$pointwise)
+
+  niter <- 2L
+  nchains <- 4L
+  actual <- suppressWarnings(loo_flocker(fit, thin = 2L))
+  expect_equal(selected, c(1L, 3L, 5L, 7L))
+  expect_equal(attributes(actual)$dims, c(4L, 2L))
+})
+
 test_that("loo_flocker names two-level pointwise values by group", {
   testthat::skip_on_cran()
   suppressWarnings(

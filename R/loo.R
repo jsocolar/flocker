@@ -38,25 +38,27 @@ loo_flocker <- function(x, thin = NULL) {
 #' @return a loo object
 #' @noRd
 loo_flocker_onefit <- function(x, thin = NULL) {
-  type <- type_flocker_fit(x)
-  # do thinning 
-  # thin == 1 | thin == NULL: retain all
-  # thin == 2: retain every other 
-  # thin == 3 retain every third, etc. 
+  type_flocker_fit(x)
+  if (is.null(thin)) thin <- 1L
+  if (!is_one_pos_int(thin)) {
+    stop("thin must be a positive integer or NULL.")
+  }
+  loo_from_fit(x, thin, log_lik_flocker)
+}
+
+loo_from_fit <- function(x, thin, log_lik) {
   niter <- brms::niterations(x)
   nchains <- brms::nchains(x)
-  
-  if(is.null(thin)) {
-    draw_ids <- 1:(niter*nchains) 
-    chain_ids <- rep(c(1:nchains), each = niter)
-  } else {
-    iter_keep <- seq(1, niter, thin)
-    draw_ids <- rep(seq(0, (niter-1)*nchains, niter), each=length(iter_keep)) + iter_keep
-    chain_ids <- rep(1:nchains, each = length(iter_keep))
-  }
-  
-  ll <- log_lik_flocker(x, draw_ids = draw_ids)
-  loo::loo(ll, r_eff = loo::relative_eff(ll, chain_id = chain_ids))
+  keep <- seq(1L, niter, by = thin)
+  chain_ids <- rep(seq_len(nchains), each = length(keep))
+  draw_ids <- (chain_ids - 1L) * niter + rep(keep, times = nchains)
+  ll <- log_lik(x, draw_ids = draw_ids)
+
+  # Scaling each likelihood column avoids underflow and preserves its relative ESS.
+  likelihood <- exp(sweep(ll, 2L, apply(ll, 2L, max), "-"))
+  out <- loo::loo(ll, r_eff = loo::relative_eff(likelihood, chain_id = chain_ids))
+  rownames(out$pointwise) <- colnames(ll)
+  out
 }
 
 #' LOO comparisons for flocker models. 

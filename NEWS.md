@@ -1,5 +1,8 @@
 # flocker 2.0 (development)
 
+* Fixed occupancy PSIS-LOO to compute relative effective sample sizes on the
+  likelihood scale and retain draws from every chain when thinning.
+
 * Fixed native brms posterior draws and expected detection counts for
   single-season rep-constant models. `predict_flocker()` now marks unsampled
   visits as missing for these models.

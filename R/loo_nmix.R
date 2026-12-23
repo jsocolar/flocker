@@ -21,18 +21,7 @@ loo_nmix <- function(x, thin = NULL) {
 }
 
 loo_nmix_onefit <- function(x, thin) {
-  niter <- brms::niterations(x)
-  nchains <- brms::nchains(x)
-  keep <- seq(1L, niter, by = thin)
-  ids <- unlist(lapply(seq_len(nchains), function(chain) (chain - 1L) * niter + keep))
-  chains <- rep(seq_len(nchains), each = length(keep))
-  ll <- log_lik_nmix(x, draw_ids = ids)
-  # relative_eff needs likelihoods, not log likelihoods. Columnwise scaling
-  # avoids underflow without changing their autocorrelation or relative ESS.
-  likelihood <- exp(sweep(ll, 2L, apply(ll, 2L, max), "-"))
-  out <- loo::loo(ll, r_eff = loo::relative_eff(likelihood, chain_id = chains))
-  rownames(out$pointwise) <- colnames(ll)
-  out
+  loo_from_fit(x, thin, log_lik_nmix)
 }
 
 #' Compare N-mixture models using leave-one-unit-out cross-validation
