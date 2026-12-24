@@ -269,6 +269,17 @@ validate_flocker_draw_ids <- function(fit, draw_ids) {
   draw_ids
 }
 
+restore_prediction_intercept <- function(prediction_data, fitted_data) {
+  if ("Intercept" %in% names(fitted_data)) {
+    if (!all(prediction_data[["Intercept"]] %in% 1)) {
+      warning("Replacing supplied 'Intercept' values with 1 for the reserved brms intercept.",
+              call. = FALSE)
+    }
+    prediction_data$Intercept <- 1
+  }
+  prediction_data
+}
+
 # Check the schema even when prediction bypasses get_positions (e.g. a
 # plain data frame).
 validate_postprocessing_data <- function(flocker_fit, new_data = NULL) {

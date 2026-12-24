@@ -59,7 +59,13 @@ test_that("fitted_nmix restores the reserved brms intercept in new data", {
   )
 
   new_data <- make_nmix_data(obs, newdata_checks = TRUE, quiet = TRUE)
-  expected <- fitted_nmix(fit, new_data = new_data)
+  expect_warning(expected <- fitted_nmix(fit, new_data = new_data), NA)
+  new_data$data$Intercept <- 1
+  expect_warning(actual <- fitted_nmix(fit, new_data = new_data), NA)
+  expect_identical(actual, expected)
+
   new_data$data$Intercept <- seq_len(nrow(new_data$data)) + 1
-  expect_identical(fitted_nmix(fit, new_data = new_data), expected)
+  expect_warning(actual <- fitted_nmix(fit, new_data = new_data),
+                 "Replacing supplied 'Intercept' values with 1")
+  expect_identical(actual, expected)
 })

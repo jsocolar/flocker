@@ -106,9 +106,7 @@ occupancy_linear_predictors <- function(
   } else {
     new_data
   }
-  if ("Intercept" %in% names(flocker_fit$data)) {
-    prediction_data$Intercept <- 1
-  }
+  prediction_data <- restore_prediction_intercept(prediction_data, flocker_fit$data)
 
   formula <- flocker_fit$formula
   formulas <- c(list(mu = formula$formula), formula$pforms)
