@@ -198,7 +198,7 @@ test_that("generic two-level states remain in original unit order", {
     quiet = TRUE
   )
   components <- format_twolevel_postprocessing(
-    unit_lps, det_lps = NULL, obs = NULL, lik_type = "twolevel_single",
+    unit_lps, det_lp = NULL, obs = NULL, lik_type = "twolevel_single",
     flocker_data_data = packed$data, flocker_metadata = get_flocker_metadata(packed)
   )
   states <- get_twolevel_states_from_components(

@@ -255,6 +255,10 @@ validate_fitted_params <- function(fit, new_data, response, summarise, CI,
     })
   }
   validate_postprocessing_data(fit, new_data)
+  validate_flocker_draw_ids(fit, draw_ids)
+}
+
+validate_flocker_draw_ids <- function(fit, draw_ids) {
   n_draw <- brms::ndraws(fit)
   if (is.null(draw_ids)) return(seq_len(n_draw))
   if (!is.numeric(draw_ids) || !length(draw_ids) || anyNA(draw_ids) ||

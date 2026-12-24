@@ -50,14 +50,13 @@ predict_flocker <- function(flocker_fit, draw_ids = NULL,
   
   assertthat::assert_that(is.null(new_data) | is_flocker_data(new_data))
   
-  total_iter <- brms::ndraws(flocker_fit)
-  
-  if (is.null(draw_ids)) {
-    n_iter <- total_iter
-  } else {
-    n_iter <- length(draw_ids)
-  }
-  
+  assertthat::assert_that(
+    is_one_logical(history_condition),
+    msg = "history_condition must be a single logical value"
+  )
+  draw_ids <- validate_flocker_draw_ids(flocker_fit, draw_ids)
+  n_iter <- length(draw_ids)
+
   # rename all random effect levels so they show up as new levels
   if (mixed) {
     if (is.null(new_data)) {
@@ -100,20 +99,21 @@ predict_flocker <- function(flocker_fit, draw_ids = NULL,
   }
   
   
-  Z_samp <- get_Z(flocker_fit, draw_ids = draw_ids, history_condition = history_condition, 
-                  sample = TRUE, new_data = new_data, 
-                  allow_new_levels = allow_new_levels, sample_new_levels = sample_new_levels)
-  if(is.list(Z_samp)) {
-    Z_samp <- Z_samp$unit
-  }
-  
-  lps <- fitted_flocker(
-    flocker_fit, 
-    components = "det",
-    draw_ids = draw_ids, new_data = new_data, allow_new_levels = allow_new_levels, 
-    sample_new_levels = sample_new_levels, response = FALSE, unit_level = FALSE
+  lik_type <- type_flocker_fit(flocker_fit)
+  data_object <- if (is.null(new_data)) flocker_fit else new_data
+  predictors <- occupancy_linear_predictors(
+    flocker_fit, lik_type, new_data, draw_ids, allow_new_levels, sample_new_levels
   )
-  theta_all <- boot::inv.logit(lps$linpred_det)
+  det_lp <- format_occupancy_predictors(
+    predictors["linpred_det"], data_object, draw_ids, response = FALSE
+  )$linpred_det
+  Z_samp <- occupancy_states_from_predictors(
+    predictors, if (history_condition) det_lp, data_object, lik_type, draw_ids,
+    history_condition, sample = TRUE
+  )
+  if (is.list(Z_samp)) Z_samp <- Z_samp$unit
+
+  theta_all <- boot::inv.logit(det_lp)
   ndim <- length(dim(theta_all))
   
   assertthat::assert_that(
@@ -132,8 +132,7 @@ predict_flocker <- function(flocker_fit, draw_ids = NULL,
   predictions <- new_array(theta_all, rbinom2(length(theta_all), 1, theta_all * Z_samp_array))
   
   if (identical(attr(flocker_fit, "data_type"), "single_C")) {
-    data <- if (is.null(new_data)) flocker_fit$data else new_data$data
-    missing_visits <- outer(data$ff_n_trial, seq_len(dim(predictions)[2L]), "<")
+    missing_visits <- outer(data_object$data$ff_n_trial, seq_len(dim(predictions)[2L]), "<")
     predictions[rep(missing_visits, n_iter)] <- NA
   }
 

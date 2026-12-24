@@ -1,43 +1,31 @@
-#' Prepare linear predictors for two-level post-processing
-#' @noRd
-prepare_twolevel_postprocessing <- function(
-    flocker_fit, lik_type, draw_ids, new_data, allow_new_levels,
-    sample_new_levels, include_detection
-    ) {
-  data_object <- if(is.null(new_data)) flocker_fit else new_data
-  the_data <- data_object$data
-  metadata <- get_flocker_metadata(data_object)
+occupancy_observations <- function(data_object, lik_type) {
+  data <- data_object$data
+  if (lik_type == "single_C") return(data[c("ff_n_suc", "ff_n_trial")])
+  positions <- get_positions(data_object)
+  new_array(positions, data$ff_y[positions])
+}
 
-  unit_lps <- fitted_flocker(
-    flocker_fit, components = c("occ", "Omega"), draw_ids = draw_ids,
-    new_data = new_data, allow_new_levels = allow_new_levels,
-    sample_new_levels = sample_new_levels, response = FALSE,
-    unit_level = TRUE
-  )
-
-  if(include_detection) {
-    gp <- get_positions(data_object)
-    obs <- new_array(gp, the_data$ff_y[gp])
-    det_lps <- fitted_flocker(
-      flocker_fit, components = "det", draw_ids = draw_ids,
-      new_data = new_data, allow_new_levels = allow_new_levels,
-      sample_new_levels = sample_new_levels, response = FALSE,
-      unit_level = FALSE
-    )
+occupancy_transitions <- function(state_lps, lik_type) {
+  colo <- boot::inv.logit(state_lps$linpred_col)
+  ex <- if (startsWith(lik_type, "multi_colex")) {
+    boot::inv.logit(state_lps$linpred_ex)
   } else {
-    obs <- NULL
-    det_lps <- NULL
+    1 - boot::inv.logit(boot::logit(colo) + state_lps$linpred_auto)
   }
-
-  format_twolevel_postprocessing(
-    unit_lps, det_lps, obs, lik_type, the_data, metadata
-  )
+  init <- if (endsWith(lik_type, "_eq")) {
+    first_colo <- first_column_draw_matrix(colo)
+    first_ex <- first_column_draw_matrix(ex)
+    first_colo / (first_colo + first_ex)
+  } else {
+    first_column_draw_matrix(boot::inv.logit(state_lps$linpred_occ))
+  }
+  list(init = init, colo = colo, ex = ex)
 }
 
 #' Put two-level predictions in a common unit-by-draw representation
 #' @noRd
 format_twolevel_postprocessing <- function(
-    unit_lps, det_lps, obs, lik_type, flocker_data_data, flocker_metadata
+    unit_lps, det_lp, obs, lik_type, flocker_data_data, flocker_metadata
     ) {
   n_unit <- length(flocker_metadata$unit_order)
   unit_rows <- seq_len(n_unit)
@@ -50,7 +38,6 @@ format_twolevel_postprocessing <- function(
 
   if(lik_type == "twolevel_single") {
     occ_lp <- matrix(unit_lps$linpred_occ, nrow = n_unit)
-    det_lp <- if(is.null(det_lps)) NULL else det_lps$linpred_det
     obs_use <- obs
     packed_group_id <- get_unit_group(flocker_data_data)
     group_id <- integer(n_unit)
@@ -70,13 +57,11 @@ format_twolevel_postprocessing <- function(
       occ_lp[i, ] <- occ_lp_array[unit_site[i], group_id[i], ]
     }
 
-    if(is.null(det_lps)) {
-      det_lp <- NULL
-      obs_use <- NULL
-    } else {
+    obs_use <- NULL
+    if (!is.null(det_lp)) {
       n_visit <- dim(obs)[2]
       det_lp_array <- array(
-        det_lps$linpred_det, dim = c(n_site, n_visit, n_group, n_draw)
+        det_lp, dim = c(n_site, n_visit, n_group, n_draw)
       )
       det_lp <- array(NA_real_, dim = c(n_unit, n_visit, n_draw))
       obs_use <- matrix(NA_real_, nrow = n_unit, ncol = n_visit)

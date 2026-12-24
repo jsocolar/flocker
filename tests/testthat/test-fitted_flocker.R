@@ -48,6 +48,9 @@ test_that("fitted_flocker works correctly", {
   
   # check error for missing predictor column
   expect_error(fitted_flocker(fixture_fit("single"), new_data = newdat[,-1]))
+  partial <- fitted_flocker(fixture_fit("single"), components = "occ",
+                            new_data = newdat[c("uc1", "species")], summarise = TRUE)
+  expect_identical(partial$linpred_occ, test_out$linpred_occ)
   
   # check non-summary version: 
   test_out <- fitted_flocker(fixture_fit("single"))
