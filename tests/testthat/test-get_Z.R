@@ -198,7 +198,7 @@ test_that("generic two-level states remain in original unit order", {
     quiet = TRUE
   )
   components <- format_twolevel_postprocessing(
-    unit_lps, det_lps = NULL, obs = NULL, lik_type = "twolevel_single",
+    unit_lps, det_lp = NULL, obs = NULL, lik_type = "twolevel_single",
     flocker_data_data = packed$data, flocker_metadata = get_flocker_metadata(packed)
   )
   states <- get_twolevel_states_from_components(
@@ -268,6 +268,8 @@ test_that("new_data works as expected", {
   mfd1 <- make_flocker_data(fd1$obs, fd1$unit_covs, fd1$event_covs, quiet = TRUE)
   expect_silent(get_Z(fixture_fit("single"), new_data = mfd1))
   expect_silent(get_Z(fixture_fit("single"), history_condition = FALSE, new_data = fd1$unit_covs))
+  expect_error(get_Z(fixture_fit("single"), history_condition = FALSE, new_data = list()),
+               "new_data must be NULL, a dataframe, or a formatted data object")
   expect_error(get_Z(fixture_fit("single"), history_condition = TRUE, new_data = fd1$unit_covs))
 })
 

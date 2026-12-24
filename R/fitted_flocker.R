@@ -75,149 +75,76 @@ fitted_flocker <- function(
     allow_dataframe = TRUE
   )
 
-  model_type <- type_flocker_fit(flocker_fit)
-  dt <- attributes(flocker_fit)$data_type
-  relevant_components <- params_by_type[[model_type]]
-  if("col" %in% components){components[components == "col"] <- "colo"}
-  
-  use_components <- components[components %in% relevant_components]
-  
+  predictors <- occupancy_linear_predictors(
+    flocker_fit, type_flocker_fit(flocker_fit), new_data, draw_ids,
+    allow_new_levels, sample_new_levels, components, re_formula
+  )
+  data_object <- if (is.null(new_data)) flocker_fit else new_data
+  format_occupancy_predictors(
+    predictors, data_object, draw_ids, unit_level, response, summarise, CI
+  )
+}
+
+occupancy_linear_predictors <- function(
+    flocker_fit, likelihood_type, new_data, draw_ids, allow_new_levels,
+    sample_new_levels, components = params_by_type[[likelihood_type]],
+    re_formula = NULL
+    ) {
+  if ("col" %in% components) components[components == "col"] <- "colo"
+  dpars <- c(occ = "occ", colo = "colo", ex = "ex", auto = "autologistic",
+             det = "mu", Omega = "Omega")
+  dpars <- dpars[names(dpars) %in% intersect(components, params_by_type[[likelihood_type]])]
   assertthat::assert_that(
-    length(use_components) > 0,
+    length(dpars) > 0L,
     msg = "none of the requested components is relevant to the supplied model type"
   )
-  
-  old_data <- flocker_fit$data
-  
-  if(is.null(new_data)) { # new data not provided
-    new_data_fmtd <- old_data
-  } else if(is_flocker_data(new_data)) {
-    new_data_fmtd <- new_data$data
-  } else {
-    new_data_fmtd <- new_data
-  }
-  
-  # Handle models fitted via 0 + Intercept syntax with newdata
-  if(
-    ("Intercept" %in% names(flocker_fit$data)) &
-    !("Intercept" %in% names(new_data_fmtd))){
-    new_data_fmtd$Intercept <- 1
-  }
-  
-  f_form <- flocker_fit$formula
-  
-  component_list <- list()
-  
-  if("occ" %in% use_components) {
-    occ_covs <- all.vars(f_form[[2]]$occ[[3]])
-    linpred_occ <- t(
-      brms::posterior_linpred(
-        flocker_fit, dpar = "occ", draw_ids = draw_ids, newdata = new_data_fmtd, 
-        re_formula = re_formula, allow_new_levels = allow_new_levels, 
-        sample_new_levels = sample_new_levels,
-        req_vars = occ_covs
-        )
-      )
-    if(response){
-      linpred_occ <- boot::inv.logit(linpred_occ)
-    }
-    component_list$linpred_occ <- linpred_occ
-  }
-  if("colo" %in% use_components) {
-    colo_covs <- all.vars(f_form[[2]]$colo[[3]])
-    linpred_colo <- t(
-      brms::posterior_linpred(
-        flocker_fit, dpar = "colo", draw_ids = draw_ids, newdata = new_data_fmtd, 
-        re_formula = re_formula, allow_new_levels = allow_new_levels, 
-        sample_new_levels = sample_new_levels,
-        req_vars = colo_covs
-        )
-      )
-    if(response){
-      linpred_colo <- boot::inv.logit(linpred_colo)
-    }
-    component_list$linpred_col <- linpred_colo
-  }
-  if("ex" %in% use_components) {
-    ex_covs <- all.vars(f_form[[2]]$ex[[3]])
-    linpred_ex <- t(
-      brms::posterior_linpred(
-        flocker_fit, dpar = "ex", draw_ids = draw_ids, newdata = new_data_fmtd, 
-        re_formula = re_formula, allow_new_levels = allow_new_levels, 
-        sample_new_levels = sample_new_levels,
-        req_vars = ex_covs
-        )
-      )
-    if(response){
-      linpred_ex <- boot::inv.logit(linpred_ex)
-    }
-    component_list$linpred_ex <- linpred_ex
-  }
-  if("auto" %in% use_components) {
-    auto_covs <- all.vars(f_form[[2]]$autologistic[[3]])
-    linpred_auto <- t(
-      brms::posterior_linpred(
-        flocker_fit, dpar = "autologistic", draw_ids = draw_ids, newdata = new_data_fmtd, 
-        re_formula = re_formula, allow_new_levels = allow_new_levels, 
-        sample_new_levels = sample_new_levels,
-        req_vars = auto_covs
-        )
-      )
 
-    component_list$linpred_auto <- linpred_auto
-  }
-  if("det" %in% use_components) {
-    det_covs <- all.vars(f_form[[1]][[3]])
-    linpred_det <- t(
-      brms::posterior_linpred(
-        flocker_fit, dpar = "mu", draw_ids = draw_ids, newdata = new_data_fmtd, 
-        re_formula = re_formula, allow_new_levels = allow_new_levels,
-        sample_new_levels = sample_new_levels,
-        req_vars = det_covs
-        )
-      )
-    if(response){
-      linpred_det <- boot::inv.logit(linpred_det)
-    }
-    component_list$linpred_det <- linpred_det
-  }
-  
-  if("Omega" %in% use_components) {
-    Omega_covs <- all.vars(f_form[[2]]$Omega[[3]])
-    
-    linpred_Omega <- t(
-      brms::posterior_linpred(
-        flocker_fit, dpar = "Omega", draw_ids = draw_ids, newdata = new_data_fmtd, 
-        re_formula = re_formula, allow_new_levels = allow_new_levels, 
-        sample_new_levels = sample_new_levels,
-        req_vars = Omega_covs
-        )
-      )
-    if(response){
-      linpred_Omega <- boot::inv.logit(linpred_Omega)
-    }
-    component_list$linpred_Omega <- linpred_Omega
-  }
-  
-  if(summarise) {
-    cl2 <- lapply(component_list, summarise_fun, CI = CI)
-  } else {
-    cl2 <- component_list
-  }
-  
-  if(is.null(new_data)) {
-    gp <- get_positions(flocker_fit, unit_level = unit_level)
-    out <- lapply(cl2, reshape_fun, gp = gp)
-    names(out) <- names(cl2)
+  prediction_data <- if (is.null(new_data)) {
+    flocker_fit$data
   } else if (is_flocker_data(new_data)) {
-    gp <- get_positions(new_data, unit_level = unit_level)
-    out <- lapply(cl2, reshape_fun, gp = gp)
-    names(out) <- names(cl2)
+    new_data$data
   } else {
-    out <- cl2
+    new_data
   }
-  
-  if(is.null(new_data) | is_flocker_data(new_data)) {
+  prediction_data <- restore_prediction_intercept(prediction_data, flocker_fit$data)
+
+  formula <- flocker_fit$formula
+  formulas <- c(list(mu = formula$formula), formula$pforms)
+  # Preserve the ability to predict selected components with partial covariates.
+  predictor_vars <- lapply(formulas[dpars], function(f) all.vars(f[[3L]]))
+  req_vars <- unique(as.character(unlist(predictor_vars, use.names = FALSE)))
+
+  # Each component uses the same simulated group-level effects for new levels.
+  prep <- brms::prepare_predictions(
+    flocker_fit, newdata = prediction_data, draw_ids = draw_ids,
+    re_formula = re_formula, allow_new_levels = allow_new_levels,
+    sample_new_levels = sample_new_levels, check_response = FALSE, req_vars = req_vars
+  )
+  predictors <- lapply(dpars, function(dpar) {
+    t(brms::posterior_epred(prep, dpar = dpar, nlpar = NULL, sort = FALSE,
+                           scale = "linear", summary = FALSE))
+  })
+  output_names <- names(dpars)
+  output_names[output_names == "colo"] <- "col"
+  stats::setNames(predictors, paste0("linpred_", output_names))
+}
+
+format_occupancy_predictors <- function(
+    predictors, data_object, draw_ids, unit_level = FALSE, response = TRUE,
+    summarise = FALSE, CI = c(.05, .95)
+    ) {
+  if (response) {
+    probabilities <- names(predictors) != "linpred_auto"
+    predictors[probabilities] <- lapply(predictors[probabilities], boot::inv.logit)
+  }
+  if (summarise) predictors <- lapply(predictors, summarise_fun, CI = CI)
+
+  formatted_data <- !is.data.frame(data_object)
+  if (formatted_data) {
+    metadata <- get_flocker_metadata(data_object)
+    dt <- metadata$type
+    gp <- get_positions(data_object, unit_level = unit_level)
+    out <- lapply(predictors, reshape_fun, gp = gp)
     dn <- list(
       paste0("site_", seq_len(dim(out[[1]])[1]))
     )
@@ -234,13 +161,13 @@ fitted_flocker <- function(
       dn <- append(dn, list(paste0("timestep_", seq_len(dim(out[[1]])[multi_ind]))))
     }
   } else {
+    out <- predictors
     dn <- list(
       paste0("row_", seq_len(dim(out[[1]])[1]))
     )
   }
   
-  if (dt %in% c("single", "multi", "augmented") && (is.null(new_data) || is_flocker_data(new_data))) {
-    metadata <- get_flocker_metadata(if (is.null(new_data)) flocker_fit else new_data)
+  if (formatted_data && dt %in% c("single", "multi", "augmented")) {
     original_names <- metadata$original_dimnames
     if (dt %in% c("multi", "augmented") && unit_level) original_names <- original_names[c(1, 3)]
     for (i in seq_along(dn)) {

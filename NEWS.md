@@ -1,5 +1,9 @@
 # flocker 2.0 (development)
 
+* Preserved fitted correlations between occupancy model components when
+  sampling group-level effects for new levels in fitted values, state and
+  detection predictions, and log likelihoods.
+
 * Fixed occupancy PSIS-LOO to compute relative effective sample sizes on the
   likelihood scale and retain draws from every chain when thinning.
 

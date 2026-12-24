@@ -51,9 +51,7 @@ fitted_nmix <- function(nmix_fit, components = c("abund", "det"),
   )
   object <- if (is.null(new_data)) nmix_fit else new_data
   metadata <- get_flocker_metadata(object)
-  prediction_data <- object$data
-  if ("Intercept" %in% names(nmix_fit$data) &&
-      !"Intercept" %in% names(prediction_data)) prediction_data$Intercept <- 1
+  prediction_data <- restore_prediction_intercept(object$data, nmix_fit$data)
 
   # Prepare once so correlated effects for new levels are sampled jointly
   # across both distributional parameters.

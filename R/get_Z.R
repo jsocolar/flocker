@@ -63,155 +63,63 @@ get_Z <- function (flocker_fit, draw_ids = NULL, history_condition = TRUE,
     !is_twolevel | is_flocker_data(new_data) | is.null(new_data),
     msg = "using the `new_data` argument for a two-level model requires passing a `flocker_data` object, not a dataframe"
   )
-  
-  if (is.null(draw_ids)) {
-    n_iter <- brms::ndraws(flocker_fit)
-  } else {
-    n_iter <- length(draw_ids)
+  validate_new_data_type(new_data, allow_dataframe = TRUE)
+
+  draw_ids <- validate_flocker_draw_ids(flocker_fit, draw_ids)
+  components <- params_by_type[[lik_type]]
+  if (!history_condition) components <- setdiff(components, "det")
+  predictors <- occupancy_linear_predictors(
+    flocker_fit, lik_type, new_data, draw_ids, allow_new_levels,
+    sample_new_levels, components
+  )
+  data_object <- if (is.null(new_data)) flocker_fit else new_data
+  det_lp <- if (history_condition) {
+    format_occupancy_predictors(
+      predictors["linpred_det"], data_object, draw_ids, response = FALSE
+    )$linpred_det
   }
-  
-  if(history_condition) {
-    use_components <- c("occ", "det", "col", "ex", "auto", "Omega")
-    
-    if(lik_type %in% c("twolevel_single", "augmented")) {
-      obs <- NULL
-    } else if(lik_type != "single_C"){
-      if(is.null(new_data)){
-        gp <- get_positions(flocker_fit)
-        obs <- new_array(gp, flocker_fit$data$ff_y[gp])
-      } else {
-        gp <- get_positions(new_data)
-        obs <- new_array(gp, new_data$data$ff_y[gp])
-      }
-    } else { # lik_type is single_C
-      if(is.null(new_data)){
-        obs <- flocker_fit$data[c("ff_n_suc", "ff_n_trial")]
-      } else {
-        obs <- new_data$data[c("ff_n_suc", "ff_n_trial")]
-      }
+  occupancy_states_from_predictors(
+    predictors, det_lp, data_object, lik_type, draw_ids, history_condition, sample
+  )
+}
+
+occupancy_states_from_predictors <- function(
+    predictors, det_lp, data_object, lik_type, draw_ids, history_condition, sample
+    ) {
+  state_lps <- format_occupancy_predictors(
+    predictors[names(predictors) != "linpred_det"], data_object, draw_ids,
+    unit_level = !lik_type %in% c("single", "single_C"), response = FALSE
+  )
+  obs <- if (history_condition) occupancy_observations(data_object, lik_type)
+  if (lik_type %in% c("single", "single_C")) {
+    state_lps$linpred_det <- det_lp
+    Z <- if (lik_type == "single") {
+      get_Z_single(state_lps, sample, history_condition, obs)
+    } else {
+      get_Z_single_C(state_lps, sample, history_condition, obs)
     }
-  } else { # history_condition is FALSE
-    use_components <- c("occ", "col", "ex", "auto", "Omega")
-    obs <- NULL
-  }
-  
-  if (lik_type %in% c("single")) {
-    lps <- fitted_flocker(
-      flocker_fit, components = use_components, draw_ids = draw_ids, new_data = new_data, allow_new_levels = allow_new_levels, 
-      sample_new_levels = sample_new_levels, response = FALSE, unit_level = FALSE
-    )
-    Z <- get_Z_single(lps, sample, history_condition, obs)
-  } else if (lik_type == "single_C") {
-    lps <- fitted_flocker(
-      flocker_fit, components = use_components, draw_ids = draw_ids, new_data = new_data, allow_new_levels = allow_new_levels, 
-      sample_new_levels = sample_new_levels, response = FALSE, unit_level = FALSE
-    )
-    Z <- get_Z_single_C(lps, sample, history_condition, obs)
   } else if (lik_type %in% c("twolevel_single", "augmented")) {
-    Z <- get_twolevel_states(
-      flocker_fit, lik_type, draw_ids, history_condition, sample,
-      new_data, allow_new_levels, sample_new_levels
+    components <- format_twolevel_postprocessing(
+      state_lps, det_lp, obs, lik_type, data_object$data,
+      get_flocker_metadata(data_object)
     )
-  } else if (lik_type %in% c("multi_colex")) {
-    lps2 <- fitted_flocker(
-      flocker_fit, components = c("occ", "colo", "ex"),
-      draw_ids = draw_ids, new_data = new_data, allow_new_levels = allow_new_levels, 
-      sample_new_levels = sample_new_levels, response = TRUE, unit_level = TRUE
+    Z <- get_twolevel_states(components, lik_type, data_object, history_condition, sample)
+  } else {
+    transitions <- occupancy_transitions(state_lps, lik_type)
+    det <- if (history_condition) boot::inv.logit(det_lp)
+    Z <- get_Z_dynamic(
+      transitions$init, transitions$colo, transitions$ex,
+      history_condition, sample, obs, det
     )
-    init <- first_column_draw_matrix(lps2$linpred_occ)
-    colo <- lps2$linpred_col
-    ex <- lps2$linpred_ex
-    if(history_condition){
-      lps1 <- fitted_flocker(
-        flocker_fit, components = c("det"),
-        draw_ids = draw_ids, new_data = new_data, allow_new_levels = allow_new_levels, 
-        sample_new_levels = sample_new_levels, response = TRUE, unit_level = FALSE
-      )
-      det <- lps1$linpred_det
-    } else {
-      det <- NULL
-    }
-    Z <- get_Z_dynamic(init, colo, ex, history_condition, sample, obs, det)
-  } else if (lik_type %in% c("multi_colex_eq")) {
-    if(history_condition){
-      lps1 <- fitted_flocker(
-        flocker_fit, components = c("det"),
-        draw_ids = draw_ids, new_data = new_data, allow_new_levels = allow_new_levels, 
-        sample_new_levels = sample_new_levels, response = TRUE, unit_level = FALSE
-      )
-      det <- lps1$linpred_det
-    } else {
-      det <- NULL
-    }
-    lps2 <- fitted_flocker(
-      flocker_fit, components = c("col", "ex"),
-      draw_ids = draw_ids, new_data = new_data, allow_new_levels = allow_new_levels, 
-      sample_new_levels = sample_new_levels, response = TRUE, unit_level = TRUE
-    )
-    colo <- lps2$linpred_col
-    ex <- lps2$linpred_ex
-    init_colo <- first_column_draw_matrix(colo)
-    init_ex <- first_column_draw_matrix(ex)
-    init <- init_colo / (init_colo + init_ex)
-    Z <- get_Z_dynamic(init, colo, ex, history_condition, sample, obs, det)
-  } else if (lik_type == "multi_autologistic") {
-    if(history_condition){
-      lps1 <- fitted_flocker(
-        flocker_fit, components = c("det"),
-        draw_ids = draw_ids, new_data = new_data, allow_new_levels = allow_new_levels, 
-        sample_new_levels = sample_new_levels, response = TRUE, unit_level = FALSE
-      )
-      det <- lps1$linpred_det
-    } else {
-      det <- NULL
-    }
-    lps2 <- fitted_flocker(
-      flocker_fit, components = c("occ", "colo", "auto"),
-      draw_ids = draw_ids, new_data = new_data, allow_new_levels = allow_new_levels, 
-      sample_new_levels = sample_new_levels, response = TRUE, unit_level = TRUE
-    )
-    init <- first_column_draw_matrix(lps2$linpred_occ)
-    colo <- lps2$linpred_col
-    ex <- 1 - boot::inv.logit(boot::logit(colo) + lps2$linpred_auto)
-    Z <- get_Z_dynamic(init, colo, ex, history_condition, sample, obs, det)
-  } else if (lik_type == "multi_autologistic_eq") {
-    if(history_condition){
-      lps1 <- fitted_flocker(
-        flocker_fit, components = c("det"),
-        draw_ids = draw_ids, new_data = new_data, allow_new_levels = allow_new_levels, 
-        sample_new_levels = sample_new_levels, response = TRUE, unit_level = FALSE
-      )
-      det <- lps1$linpred_det
-    } else {
-      det <- NULL
-    }
-    lps2 <- fitted_flocker(
-      flocker_fit, components = c("col", "auto"),
-      draw_ids = draw_ids, new_data = new_data, allow_new_levels = allow_new_levels, 
-      sample_new_levels = sample_new_levels, response = TRUE, unit_level = TRUE
-    )
-    colo <- lps2$linpred_col
-    ex <- 1 - boot::inv.logit(boot::logit(colo) + lps2$linpred_auto)
-    init_colo <- first_column_draw_matrix(colo)
-    init_ex <- first_column_draw_matrix(ex)
-    init <- init_colo / (init_colo + init_ex)
-    Z <- get_Z_dynamic(init, colo, ex, history_condition, sample, obs, det)
+    dimnames(Z) <- dimnames(transitions$colo)
   }
-  if (is_multi) dimnames(Z) <- dimnames(colo)
   class(Z) <- c("postZ", class(Z))
   Z
 }
 
 #' Get unit- and level-two occupancy states for a two-level model
 #' @noRd
-get_twolevel_states <- function(
-    flocker_fit, lik_type, draw_ids, history_condition, sample,
-    new_data, allow_new_levels, sample_new_levels
-    ) {
-  components <- prepare_twolevel_postprocessing(
-    flocker_fit, lik_type, draw_ids, new_data, allow_new_levels,
-    sample_new_levels, include_detection = history_condition
-  )
+get_twolevel_states <- function(components, lik_type, data_object, history_condition, sample) {
   psi <- boot::inv.logit(components$occ_lp)
   theta <- if(history_condition) {
     boot::inv.logit(components$det_lp)
@@ -245,7 +153,7 @@ get_twolevel_states <- function(
     if(is.null(unit_dimnames)) {
       unit_dimnames <- vector("list", length(dim(states$unit)))
     }
-    metadata <- get_flocker_metadata(if (is.null(new_data)) flocker_fit else new_data)
+    metadata <- get_flocker_metadata(data_object)
     unit_dimnames[1] <- list(metadata$original_dimnames[[1]])
     unit_dimnames[[2]] <- components$group_names
     dimnames(states$unit) <- unit_dimnames

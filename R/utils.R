@@ -246,6 +246,12 @@ validate_fitted_params <- function(fit, new_data, response, summarise, CI,
     stop("CI must be between zero and one inclusive")
   }
   if (CI[1] >= CI[2]) stop("CI must contain two increasing probabilities.")
+  validate_new_data_type(new_data, allow_dataframe = allow_dataframe)
+  validate_postprocessing_data(fit, new_data)
+  validate_flocker_draw_ids(fit, draw_ids)
+}
+
+validate_new_data_type <- function(new_data, allow_dataframe = FALSE) {
   if (!is.null(new_data) && !is_flocker_data(new_data) &&
       !(allow_dataframe && is.data.frame(new_data))) {
     stop(if (allow_dataframe) {
@@ -254,7 +260,9 @@ validate_fitted_params <- function(fit, new_data, response, summarise, CI,
       "new_data must be NULL or a formatted data object."
     })
   }
-  validate_postprocessing_data(fit, new_data)
+}
+
+validate_flocker_draw_ids <- function(fit, draw_ids) {
   n_draw <- brms::ndraws(fit)
   if (is.null(draw_ids)) return(seq_len(n_draw))
   if (!is.numeric(draw_ids) || !length(draw_ids) || anyNA(draw_ids) ||
@@ -263,6 +271,17 @@ validate_fitted_params <- function(fit, new_data, response, summarise, CI,
     stop("draw_ids must identify posterior draws in the fitted model.")
   }
   draw_ids
+}
+
+restore_prediction_intercept <- function(prediction_data, fitted_data) {
+  if ("Intercept" %in% names(fitted_data)) {
+    if (!all(prediction_data[["Intercept"]] %in% 1)) {
+      warning("Replacing supplied 'Intercept' values with 1 for the reserved brms intercept.",
+              call. = FALSE)
+    }
+    prediction_data$Intercept <- 1
+  }
+  prediction_data
 }
 
 # Check the schema even when prediction bypasses get_positions (e.g. a
