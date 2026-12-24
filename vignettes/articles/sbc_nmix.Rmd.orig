@@ -113,7 +113,7 @@ nmix_betabinomial_generator <- function(n_sites, n_rep) {
                     det_intercept = rnorm(1, 0, .5),
                     det_slope_unit = rnorm(1, 0, .5),
                     det_slope_visit = rnorm(1, 0, .5),
-                    rho_intercept = qlogis(1 - sqrt(1 - runif(1))),
+                    rho_intercept = flocker::logit(1 - sqrt(1 - runif(1))),
                     rho_slope_unit = 0,
                     rho_slope_visit = 0)
   sim <- simulate_nmix_data(n_pt = n_sites, n_rep = n_rep,

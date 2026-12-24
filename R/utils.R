@@ -1,8 +1,21 @@
 ##### Math #####
+#' Logit and inverse-logit transformations
+#'
+#' Convert between probabilities and log odds.
+#'
+#' @param x Numeric log odds.
+#' @param p Numeric probabilities between zero and one, inclusive.
+#' @return \code{inv_logit()} returns probabilities and \code{logit()} returns log odds.
+#' @examples
+#' inv_logit(0)
+#' logit(c(0.25, 0.5, 0.75))
+#' @export
 inv_logit <- function(x) {
   stats::plogis(x)
 }
 
+#' @rdname inv_logit
+#' @export
 logit <- function(p) {
   stats::qlogis(p)
 }
