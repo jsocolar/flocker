@@ -47,3 +47,19 @@ test_that("singleton dimensions and summary dimensions are retained", {
   }
   expect_error(fitted_nmix(d), "returned by nmix")
 })
+
+test_that("fitted_nmix restores the reserved brms intercept in new data", {
+  obs <- rbind(c(2, 0), c(0, 1))
+  training <- make_nmix_data(obs, quiet = TRUE)
+  fit <- nmix(~ 0 + Intercept, ~ 0 + Intercept, training, empty = TRUE)
+  draws <- brms::as_draws_matrix(cbind(b_Intercept = -1, b_abund_Intercept = 1))
+  local_mocked_bindings(
+    niterations = function(...) 1L, nchains = function(...) 1L,
+    as_draws_matrix.brmsfit = function(...) draws, .package = "brms"
+  )
+
+  new_data <- make_nmix_data(obs, newdata_checks = TRUE, quiet = TRUE)
+  expected <- fitted_nmix(fit, new_data = new_data)
+  new_data$data$Intercept <- seq_len(nrow(new_data$data)) + 1
+  expect_identical(fitted_nmix(fit, new_data = new_data), expected)
+})
