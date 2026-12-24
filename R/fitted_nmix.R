@@ -74,8 +74,8 @@ fitted_nmix <- function(nmix_fit, components = c("abund", "det"),
 format_nmix_fitted <- function(lp, component, metadata, response, summarise, CI,
                                 draw_ids) {
   if (response) {
-    lp <- switch(component, abund = exp(lp), det = stats::plogis(lp),
-                 rho = stats::plogis(lp), alpha = exp(lp))
+    lp <- switch(component, abund = exp(lp), det = inv_logit(lp),
+                 rho = inv_logit(lp), alpha = exp(lp))
   }
   values <- if (summarise) as.matrix(summarise_fun(lp, CI)) else lp
   unit_names <- metadata$original_dimnames[[1L]]

@@ -356,9 +356,9 @@ sfd <- function(
     unit_backbone$occ <- coefs$occ_intercept[as.integer(unit_backbone$species)] +
       coefs$occ_slope_unit[as.integer(unit_backbone$species)] * unit_backbone$uc1
   } else if(isTRUE(multi_init == "equilibrium")) {
-    unit_backbone$occ <- boot::logit(
-      boot::inv.logit(unit_backbone$col)/
-        (boot::inv.logit(unit_backbone$col) + boot::inv.logit(unit_backbone$ex))
+    unit_backbone$occ <- logit(
+      inv_logit(unit_backbone$col)/
+        (inv_logit(unit_backbone$col) + inv_logit(unit_backbone$ex))
     )
   }
   
@@ -366,14 +366,14 @@ sfd <- function(
     unit_backbone,
     data.frame(
       id_season = 1,
-      true_Z = stats::rbinom(n_sp * n_pt, 1, boot::inv.logit(unit_backbone$occ))
+      true_Z = stats::rbinom(n_sp * n_pt, 1, inv_logit(unit_backbone$occ))
     )
   )
   
   if (n_season > 1) {
     for(i in 2:n_season) {
-      psi_i <- true_Z$true_Z[true_Z$id_season == (i - 1)] * boot::inv.logit(-unit_backbone$ex) +
-        (!true_Z$true_Z[true_Z$id_season == (i - 1)]) * boot::inv.logit(unit_backbone$col)
+      psi_i <- true_Z$true_Z[true_Z$id_season == (i - 1)] * inv_logit(-unit_backbone$ex) +
+        (!true_Z$true_Z[true_Z$id_season == (i - 1)]) * inv_logit(unit_backbone$col)
       true_Z <- 
         rbind(
           true_Z,
@@ -445,7 +445,7 @@ sfd <- function(
   }
   
   visit_full$obs <- visit_full$true_Z *
-    stats::rbinom(nrow(visit_full), 1, boot::inv.logit(visit_full$logit_det))
+    stats::rbinom(nrow(visit_full), 1, inv_logit(visit_full$logit_det))
   
   if (ragged_rep) {
     visit_full$season_pt <- interaction(visit_full$id_point, visit_full$id_season)

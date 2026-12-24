@@ -113,7 +113,7 @@ predict_flocker <- function(flocker_fit, draw_ids = NULL,
   )
   if (is.list(Z_samp)) Z_samp <- Z_samp$unit
 
-  theta_all <- boot::inv.logit(det_lp)
+  theta_all <- inv_logit(det_lp)
   ndim <- length(dim(theta_all))
   
   assertthat::assert_that(

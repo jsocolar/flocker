@@ -48,7 +48,7 @@ predict_nmix <- function(nmix_fit, draw_ids = NULL, history_condition = FALSE,
     shapes <- nmix_betabinomial_shapes(out[visited], lps$rho[visited])
     det_prob <- stats::rbeta(sum(visited), shapes$alpha, shapes$beta)
   } else {
-    det_prob <- stats::plogis(out[visited])
+    det_prob <- inv_logit(out[visited])
   }
   out[visited] <- stats::rbinom(sum(visited), sizes[visited], det_prob)
   out

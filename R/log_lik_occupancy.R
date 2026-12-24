@@ -72,8 +72,8 @@ log_lik_flocker <- function(
   )
 
   if (lik_type == "single") {
-    psi_all <- first_column_draw_matrix(boot::inv.logit(state_lps$linpred_occ))
-    theta_all <- boot::inv.logit(det_lp)
+    psi_all <- first_column_draw_matrix(inv_logit(state_lps$linpred_occ))
+    theta_all <- inv_logit(det_lp)
 
     # get emission likelihoods
     el_0 <- el_1 <- matrix(nrow = nrow(psi_all), ncol = ncol(psi_all))
@@ -104,7 +104,7 @@ log_lik_flocker <- function(
   } else {
     transitions <- occupancy_transitions(state_lps, lik_type)
     ll <- log_lik_dynamic(
-      transitions$init, transitions$colo, transitions$ex, obs, boot::inv.logit(det_lp)
+      transitions$init, transitions$colo, transitions$ex, obs, inv_logit(det_lp)
     ) |>
       t()
     dimnames(ll) <- dimnames(transitions$colo)[c(3, 1)]

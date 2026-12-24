@@ -1,5 +1,8 @@
 # flocker 2.0 (development)
 
+* Removed the `boot` dependency. Logit and inverse-logit transformations use
+  the corresponding functions in `stats`.
+
 * Preserved fitted correlations between occupancy model components when
   sampling group-level effects for new levels in fitted values, state and
   detection predictions, and log likelihoods.

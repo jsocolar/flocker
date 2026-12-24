@@ -1,4 +1,12 @@
 ##### Math #####
+inv_logit <- function(x) {
+  stats::plogis(x)
+}
+
+logit <- function(p) {
+  stats::qlogis(p)
+}
+
 #' Numerically stable log inverse logit
 #' @param x real number or vector of reals
 #' @return the logarithm of the inverse logit of x

@@ -201,13 +201,13 @@ cov.mat <- sigma_gp^2 * exp(- (dist.mat^2)/(2*lscale^2))
 # simulate occupancy data
 gp_data$coef <- mgcv::rmvn(1, rep(0, n), cov.mat)
 gp_data$lp <- intercept + gp_data$coef * gp_data$covariate
-gp_data$psi <- boot::inv.logit(gp_data$lp)
+gp_data$psi <- stats::plogis(gp_data$lp)
 gp_data$Z <- rbinom(n, 1, gp_data$psi)
 
 # simulate visit data
 obs <- matrix(nrow = n, ncol = n_visit)
 for(j in 1:n_visit){
-  obs[,j] <- gp_data$Z * rbinom(n, 1, boot::inv.logit(det_intercept))
+  obs[,j] <- gp_data$Z * rbinom(n, 1, stats::plogis(det_intercept))
 }
 
 ```
