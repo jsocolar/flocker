@@ -66,31 +66,17 @@ get_Z <- function (flocker_fit, draw_ids = NULL, history_condition = TRUE,
   validate_new_data_type(new_data, allow_dataframe = TRUE)
 
   draw_ids <- validate_flocker_draw_ids(flocker_fit, draw_ids)
-  components <- params_by_type[[lik_type]]
-  if (!history_condition) components <- setdiff(components, "det")
-  predictors <- occupancy_linear_predictors(
+  prepared <- prepare_occupancy_postprocessing(
     flocker_fit, lik_type, new_data, draw_ids, allow_new_levels,
-    sample_new_levels, components
+    sample_new_levels, include_detection = history_condition
   )
-  data_object <- if (is.null(new_data)) flocker_fit else new_data
-  det_lp <- if (history_condition) {
-    format_occupancy_predictors(
-      predictors["linpred_det"], data_object, draw_ids, response = FALSE
-    )$linpred_det
-  }
-  occupancy_states_from_predictors(
-    predictors, det_lp, data_object, lik_type, draw_ids, history_condition, sample
-  )
+  occupancy_states_from_predictors(prepared, lik_type, history_condition, sample)
 }
 
-occupancy_states_from_predictors <- function(
-    predictors, det_lp, data_object, lik_type, draw_ids, history_condition, sample
-    ) {
-  state_lps <- format_occupancy_predictors(
-    predictors[names(predictors) != "linpred_det"], data_object, draw_ids,
-    unit_level = !lik_type %in% c("single", "single_C"), response = FALSE
-  )
-  obs <- if (history_condition) occupancy_observations(data_object, lik_type)
+occupancy_states_from_predictors <- function(prepared, lik_type, history_condition, sample) {
+  state_lps <- prepared$state_lps
+  det_lp <- if (history_condition) prepared$det_lp
+  obs <- prepared$obs
   if (lik_type %in% c("single", "single_C")) {
     state_lps$linpred_det <- det_lp
     Z <- if (lik_type == "single") {
@@ -99,6 +85,7 @@ occupancy_states_from_predictors <- function(
       get_Z_single_C(state_lps, sample, history_condition, obs)
     }
   } else if (lik_type %in% c("twolevel_single", "augmented")) {
+    data_object <- prepared$data_object
     components <- format_twolevel_postprocessing(
       state_lps, det_lp, obs, lik_type, data_object$data,
       get_flocker_metadata(data_object)

@@ -1,3 +1,30 @@
+prepare_occupancy_postprocessing <- function(
+    flocker_fit, lik_type, new_data, draw_ids, allow_new_levels,
+    sample_new_levels, include_detection = TRUE,
+    include_observations = include_detection
+    ) {
+  components <- params_by_type[[lik_type]]
+  if (!include_detection) components <- setdiff(components, "det")
+  predictors <- occupancy_linear_predictors(
+    flocker_fit, lik_type, new_data, draw_ids, allow_new_levels,
+    sample_new_levels, components
+  )
+
+  data_object <- if (is.null(new_data)) flocker_fit else new_data
+  state_lps <- format_occupancy_predictors(
+    predictors[names(predictors) != "linpred_det"], data_object, draw_ids,
+    unit_level = !lik_type %in% c("single", "single_C"), response = FALSE
+  )
+  det_lp <- if (include_detection) {
+    format_occupancy_predictors(
+      predictors["linpred_det"], data_object, draw_ids, response = FALSE
+    )$linpred_det
+  }
+  obs <- if (include_observations) occupancy_observations(data_object, lik_type)
+
+  list(data_object = data_object, state_lps = state_lps, det_lp = det_lp, obs = obs)
+}
+
 occupancy_observations <- function(data_object, lik_type) {
   data <- data_object$data
   if (lik_type == "single_C") return(data[c("ff_n_suc", "ff_n_trial")])

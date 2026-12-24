@@ -58,18 +58,12 @@ log_lik_flocker <- function(
   }
 
   draw_ids <- validate_flocker_draw_ids(flocker_fit, draw_ids)
-  data_object <- if (is.null(new_data)) flocker_fit else new_data
-  obs <- occupancy_observations(data_object, lik_type)
-  predictors <- occupancy_linear_predictors(
+  prepared <- prepare_occupancy_postprocessing(
     flocker_fit, lik_type, new_data, draw_ids, allow_new_levels, sample_new_levels
   )
-  det_lp <- format_occupancy_predictors(
-    predictors["linpred_det"], data_object, draw_ids, response = FALSE
-  )$linpred_det
-  state_lps <- format_occupancy_predictors(
-    predictors[names(predictors) != "linpred_det"], data_object, draw_ids,
-    unit_level = lik_type != "single", response = FALSE
-  )
+  state_lps <- prepared$state_lps
+  det_lp <- prepared$det_lp
+  obs <- prepared$obs
 
   if (lik_type == "single") {
     psi_all <- first_column_draw_matrix(inv_logit(state_lps$linpred_occ))
@@ -91,6 +85,7 @@ log_lik_flocker <- function(
       t()
     dimnames(ll) <- dimnames(state_lps$linpred_occ)[c(3, 1)]
   } else if (lik_type %in% c("twolevel_single", "augmented")) {
+    data_object <- prepared$data_object
     components <- format_twolevel_postprocessing(
       state_lps, det_lp, obs, lik_type, data_object$data,
       get_flocker_metadata(data_object)

@@ -100,20 +100,16 @@ predict_flocker <- function(flocker_fit, draw_ids = NULL,
   
   
   lik_type <- type_flocker_fit(flocker_fit)
-  data_object <- if (is.null(new_data)) flocker_fit else new_data
-  predictors <- occupancy_linear_predictors(
-    flocker_fit, lik_type, new_data, draw_ids, allow_new_levels, sample_new_levels
+  prepared <- prepare_occupancy_postprocessing(
+    flocker_fit, lik_type, new_data, draw_ids, allow_new_levels, sample_new_levels,
+    include_observations = history_condition
   )
-  det_lp <- format_occupancy_predictors(
-    predictors["linpred_det"], data_object, draw_ids, response = FALSE
-  )$linpred_det
   Z_samp <- occupancy_states_from_predictors(
-    predictors, if (history_condition) det_lp, data_object, lik_type, draw_ids,
-    history_condition, sample = TRUE
+    prepared, lik_type, history_condition, sample = TRUE
   )
   if (is.list(Z_samp)) Z_samp <- Z_samp$unit
 
-  theta_all <- inv_logit(det_lp)
+  theta_all <- inv_logit(prepared$det_lp)
   ndim <- length(dim(theta_all))
   
   assertthat::assert_that(
@@ -132,7 +128,7 @@ predict_flocker <- function(flocker_fit, draw_ids = NULL,
   predictions <- new_array(theta_all, rbinom2(length(theta_all), 1, theta_all * Z_samp_array))
   
   if (identical(attr(flocker_fit, "data_type"), "single_C")) {
-    missing_visits <- outer(data_object$data$ff_n_trial, seq_len(dim(predictions)[2L]), "<")
+    missing_visits <- outer(prepared$data_object$data$ff_n_trial, seq_len(dim(predictions)[2L]), "<")
     predictions[rep(missing_visits, n_iter)] <- NA
   }
 
