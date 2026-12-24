@@ -98,12 +98,25 @@ $\mathcal{C}$ and $\mathcal{P}$ that differ by a constant on the logit scale. In
 practice, $\mathcal{P}$ is almost always larger than $\mathcal{C}$, and so the 
 offset is positive.
 
+The centered autologistic intercept defaults to `student_t(3, 3, 2)` with
+3 degrees of freedom, location 3, and scale 2. The prior gives about a 12%
+chance of baseline persistence above 0.95 when baseline colonization is 0.05.
+To override it, set a prior with `class = "Intercept"` and
+`dpar = "autologistic"`.
+
 In addition to the standard autologistic model that treats the offset as a
 constant, `flocker` also affords the flexibility to model the offset via its
 own covariate-based predictor, which reintroduces flexibility in the 
 relationship between $\mathcal{P}$ and $\mathcal{C}$, but tends to retain the 
 idea that these probabilities ought to be related to one another and ought to 
 tend to move in tandem.
+
+Gaussian-process length-scale priors use brms's predictor-distance calibration
+on the rows used by the corresponding model component. Unvisited seasons
+contribute to colonization, extinction, or autologistic processes when their
+transitions enter the likelihood. Detection uses surveyed visits.
+With explicit initialization, the initial occupancy process uses the first
+modeled season of each series.
 
 #### Initial occupancy
 Most examples of multiseason occupancy models in the literature include an

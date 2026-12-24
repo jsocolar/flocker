@@ -38,8 +38,8 @@ test_that("NB2 beta-binomial Stan code uses both distributional parameters", {
   data <- make_nmix_data(rbind(c(1, 0), c(2, NA)),
     data.frame(x = c(-1, 1)), quiet = TRUE)
   code <- nmix_stancode(~ x, ~ 1, data, family = "negbin2_betabinomial",
-                        f_alpha = ~ x, f_rho = ~ 1)
-  expect_match(code, "nmix_negbin2_betabinomial_lpmf(Y | mu, rho, alpha, abund,",
+                        f_shape = ~ x, f_rho = ~ 1)
+  expect_match(code, "nmix_negbin2_betabinomial_lpmf(Y | mu, rho, shape, abund,",
                fixed = TRUE)
   expect_true(rstan::stanc(model_code = code)$status)
   expect_error(nmix_standata(~ x, ~ 1, data, family = "negbin2_betabinomial",
@@ -59,10 +59,10 @@ test_that("compiled NB2 beta-binomial likelihood matches direct sums", {
       int<lower=1> T; array[T] int<lower=0> y;
       array[2] int<lower=1> offsets; array[1] int<lower=0> max_count;
     }
-    parameters { real log_lambda; real log_alpha; vector[T] mu; vector[T] rho; }
+    parameters { real log_lambda; real log_shape; vector[T] mu; vector[T] rho; }
     model {
       target += nmix_negbin2_betabinomial_lpmf(y | mu, rho,
-        rep_vector(log_alpha, T), rep_vector(log_lambda, T),
+        rep_vector(log_shape, T), rep_vector(log_lambda, T),
         offsets, max_count, 20000);
     }")
   model <- rstan::stan_model(model_code = code)
@@ -70,13 +70,13 @@ test_that("compiled NB2 beta-binomial likelihood matches direct sums", {
     y <- c(2L, 0L, 1L)
     mu <- qlogis(c(.3, .6, .2))
     rho <- qlogis(c(.1, .4, .6))
-    init <- list(log_lambda = log(8), log_alpha = log(alpha), mu = as.array(mu),
+    init <- list(log_lambda = log(8), log_shape = -log(alpha), mu = as.array(mu),
                  rho = as.array(rho))
     fit <- rstan::sampling(model, data = list(T = 3L, y = as.array(y),
       offsets = as.array(c(1L, 4L)), max_count = as.array(2L)),
       algorithm = "Fixed_param", chains = 1, iter = 1, warmup = 0,
       init = list(init), refresh = 0)
-    actual <- rstan::log_prob(fit, c(log(8), log(alpha), mu, rho))
+    actual <- rstan::log_prob(fit, c(log(8), -log(alpha), mu, rho))
     expected <- nmix_negbin2_betabinomial_reference(
       y, log(8), mu, rho, log(alpha))$log_sum
     expect_lt(abs(actual - expected), 1.1e-6)
@@ -87,10 +87,10 @@ test_that("NB2 beta-binomial simulation retains both parameters", {
   sim <- simulate_nmix_data(100, 3, family = "negbin2_betabinomial",
                             ragged_rep = TRUE)
   expect_identical(is.na(sim$obs), is.na(sim$rho))
-  expect_identical(is.na(sim$obs), is.na(sim$alpha))
+  expect_identical(is.na(sim$obs), is.na(sim$shape))
   expect_true(all(sim$obs <= sim$abundance, na.rm = TRUE))
   expect_true(all(sim$rho > 0 & sim$rho < 1, na.rm = TRUE))
-  expect_true(all(sim$alpha > 0, na.rm = TRUE))
+  expect_true(all(sim$shape > 0, na.rm = TRUE))
 })
 
 test_that("NB2 beta-binomial fits support post-processing", {
@@ -103,8 +103,10 @@ test_that("NB2 beta-binomial fits support post-processing", {
               chains = 1, iter = 100, warmup = 50, cores = 1, seed = 381,
               refresh = 0, max_terms = 5000))
   components <- fitted_nmix(fit, draw_ids = 1:2)
-  expect_named(components, c("abund", "det", "rho", "alpha"))
-  expect_identical(dim(components$alpha), c(6L, 2L))
+  expect_named(components, c("abund", "det", "rho", "shape"))
+  expect_identical(dim(components$shape), c(6L, 2L))
+  log_shape <- fitted_nmix(fit, "shape", draw_ids = 1:2, response = FALSE)$shape
+  expect_equal(components$shape, exp(log_shape))
   expect_identical(dim(components$rho), c(6L, 2L, 2L))
   expect_true(all(is.finite(log_lik_nmix(fit, draw_ids = 1:2))))
   expect_true(all(get_N(fit, draw_ids = 1:2) >= 0))

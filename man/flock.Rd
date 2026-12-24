@@ -82,12 +82,29 @@ a \code{brmsfit} containing the fitted occupancy model.
 Fit an occupancy model
 }
 \details{
-The centered detection intercept has a \code{logistic(0, 1)}
-  default prior on the logit scale in all occupancy models. This induces
-  a uniform prior on detection probability at the centered predictor
-  values, with offsets and group-level deviations set to zero. Pass a
-  \code{brms::set_prior()} specification with \code{class = "Intercept"}
-  and no \code{dpar} to override it.
+Centered intercepts for detection, occupancy, colonization,
+  extinction, and meta-occupancy (species inclusion in augmented models)
+  default to \code{logistic(0, 1)} on the logit scale. This gives each
+  baseline probability a uniform prior at the centered predictor values,
+  with offsets and group-level deviations set to zero. Use
+  \code{brms::set_prior()} with \code{class = "Intercept"} to override
+  a default. Omit \code{dpar} for detection, or set it to \code{"occ"},
+  \code{"colo"}, \code{"ex"}, or \code{"Omega"} for the other components.
+  The centered autologistic intercept defaults to
+  \code{student_t(3, 3, 2)} on the log odds-ratio scale relating
+  persistence to colonization. Use \code{dpar = "autologistic"} to
+  override it.
+
+  Group-level, spline, and Gaussian-process standard deviations
+  (\code{sd}, \code{sds}, and \code{sdgp}) default to a half-Student-t
+  prior with 3 degrees of freedom and scale 2.5 on the linear predictor
+  scale for all occupancy model components, independently of the packed
+  response.
+
+  Gaussian-process length-scale priors (\code{lscale}) use brms's
+  distance calibration at the predictor rows used by each likelihood
+  component. Unsurveyed seasons still contribute where their state
+  transitions enter the likelihood.
 }
 \examples{
 \donttest{

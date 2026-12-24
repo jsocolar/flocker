@@ -174,9 +174,8 @@ test_that("detection defaults are independent of counts and user priors override
                           data.frame(g = factor(c("a", "a", "b", "b"))), quiet = TRUE)
   p <- get_nmix_prior(~ 1, ~ 1 + (1 | g), d)
   q <- get_nmix_prior(~ 1, ~ 1 + (1 | g), large)
-  expect_identical(p, q)
-  expect_equal(p$prior[p$class == "Intercept" & p$dpar == ""], "student_t(3, 0, 2.5)")
-  expect_equal(p$prior[p$class == "Intercept" & p$dpar == "abund"], "")
+  expect_identical(p[p$dpar == "", ], q[q$dpar == "", ])
+  expect_equal(p$prior[p$class == "Intercept" & p$dpar == ""], "logistic(0, 1)")
   expect_true(all(p$prior[p$class == "sd" & p$group == ""] == "student_t(3, 0, 2.5)"))
   expect_match(nmix_stancode(~ 1, ~ 1 + (1 | g), large),
                "student_t_lpdf(sd_1 | 3, 0, 2.5)", fixed = TRUE)
@@ -189,6 +188,68 @@ test_that("detection defaults are independent of counts and user priors override
   spline <- get_nmix_prior(~ 1, ~ s(x, k = 3), d)
   expect_equal(spline$prior[spline$class == "sds" & spline$coef == ""],
                 "student_t(3, 0, 2.5)")
-  # With intercept defaults fixed, data sizes/counts do not alter Stan source.
-  expect_identical(nmix_stancode(~ 1, ~ 1, d), nmix_stancode(~ 1, ~ 1, large))
+  # Fix the count-dependent abundance prior for the Stan-source comparison.
+  expect_identical(nmix_stancode(~ 1, ~ 1, d, prior = custom),
+                   nmix_stancode(~ 1, ~ 1, large, prior = custom))
+})
+
+test_that("N-mixture intercept defaults use a unit-balanced count mean and a floor", {
+  counts <- rbind(c(10, NA, NA), c(0, 0, 0), c(2, 2, NA))
+  ragged <- make_nmix_data(counts, quiet = TRUE)
+  zeros <- make_nmix_data(matrix(0, 2, 3), quiet = TRUE)
+  families <- c("poisson_binomial", "poisson_betabinomial", "negbin2_binomial",
+                "negbin2_betabinomial")
+  abundance_prior <- function(median) sprintf("normal(%.17g, 2)", log(median))
+  for (family in families) {
+    priors <- get_nmix_prior(~ 1, ~ 1, ragged, family = family)
+    expect_identical(with(priors, prior[class == "Intercept" & dpar == ""]),
+                     "logistic(0, 1)")
+    # The unit means are 10, 0, and 2, so the prior median is 8.
+    expect_identical(with(priors, prior[class == "Intercept" & dpar == "abund"]),
+                     abundance_prior(8))
+    code <- nmix_stancode(~ 1, ~ 1, ragged, family = family)
+    expect_match(code, "logistic_lpdf(Intercept | 0, 1)", fixed = TRUE)
+    expect_match(code, sprintf("normal_lpdf(Intercept_abund | %.17g, 2)", log(8)),
+                 fixed = TRUE)
+    zero_priors <- get_nmix_prior(~ 1, ~ 1, zeros, family = family)
+    expect_identical(with(zero_priors, prior[class == "Intercept" & dpar == "abund"]),
+                     abundance_prior(0.7))
+  }
+})
+
+test_that("N-mixture SD defaults match brms on the appropriate predictor scales", {
+  counts <- rbind(c(0, NA, NA, NA), c(0, NA, NA, NA),
+                  c(2, 18, 10, 10), rep(20, 4))
+  units <- data.frame(x = c(0, 1, 4, 10), g = factor(c("a", "a", "b", "b")))
+  ragged <- make_nmix_data(counts, units, quiet = TRUE)
+  zero <- make_nmix_data(matrix(0, 4, 2), units, quiet = TRUE)
+  f <- ~ x + (1 + x | g) + s(x, k = 3) + gp(x)
+  sd_rows <- function(p) {
+    p[p$class %in% c("sd", "sds", "sdgp") & p$group == "" & p$coef == "", ]
+  }
+  native <- brms::get_prior(update(f, y ~ .),
+    data = transform(units, y = rowMeans(counts, na.rm = TRUE)), family = stats::poisson())
+  expect_identical(sd_rows(native)$prior, rep("student_t(3, 0, 3.4)", 3))
+  expect_lt(round(stats::mad(log(ifelse(ragged$data$ff_y == 0, 0.1, ragged$data$ff_y))), 1),
+            2.5)
+
+  families <- c("poisson_binomial", "poisson_betabinomial", "negbin2_binomial",
+                "negbin2_betabinomial")
+  for (family in families) {
+    fit <- nmix(f, f, ragged, family = family, empty = TRUE)
+    scales <- sd_rows(brms::prior_summary(fit))
+    expect_identical(scales$prior[scales$dpar == ""], rep("student_t(3, 0, 2.5)", 3))
+    expect_identical(scales$prior[scales$dpar == "abund"], sd_rows(native)$prior)
+    zero_scales <- sd_rows(get_nmix_prior(f, f, zero, family = family))
+    expect_identical(zero_scales$prior, rep("student_t(3, 0, 2.5)", 6))
+  }
+
+  custom <- brms::set_prior("normal(0, 0.4)", class = "sd", group = "g",
+                            coef = "x", dpar = "abund") +
+    brms::set_prior("normal(0, 0.5)", class = "sdgp")
+  p <- get_nmix_prior(f, f, ragged, prior = custom)
+  expect_identical(with(p, prior[class == "sd" & group == "g" & coef == "x" & dpar == "abund"]),
+                   "normal(0, 0.4)")
+  expect_identical(with(sd_rows(p), prior[class == "sdgp" & dpar == ""]),
+                   "normal(0, 0.5)")
 })
