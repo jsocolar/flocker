@@ -113,3 +113,51 @@ test_that("single-season and two-level GP priors retain observed coordinate geom
     expect_identical(scales$prior, rep(reference, nrow(scales)))
   }
 })
+
+test_that("N-mixture GP length-scale priors match brms on packed visits", {
+  counts <- rbind(c(2, 0, 1), c(0, NA, NA), c(3, 2, NA), c(1, 1, 0))
+  units <- data.frame(x = c(0, 1, 4, 10))
+  visits <- list(w = matrix(c(0, 1, 3, 6, 4, 80, 10, 12, 5, 90, 100, 20), 4))
+  data <- make_nmix_data(counts, units, visits, quiet = TRUE)
+  packed <- data$data
+  site_prior <- gp_length_rows(brms::get_prior(ff_y ~ gp(x), data = packed))$prior
+  visit_prior <- gp_length_rows(brms::get_prior(ff_y ~ gp(w), data = packed))$prior
+
+  for (family in c("poisson_binomial", "poisson_betabinomial",
+                   "negbin2_binomial", "negbin2_betabinomial")) {
+    args <- list(f_abund = ~ gp(x), f_det = ~ gp(w), data = data, family = family)
+    expected <- setNames(c(visit_prior, site_prior), c("", "abund"))
+    if (grepl("betabinomial$", family)) {
+      args$f_rho <- ~ gp(w)
+      expected["rho"] <- visit_prior
+    }
+    if (grepl("^negbin2", family)) {
+      args$f_shape <- ~ gp(x)
+      expected["shape"] <- site_prior
+    }
+    scales <- gp_length_rows(do.call(get_nmix_prior, args))
+    expect_setequal(scales$dpar, names(expected))
+    expect_identical(scales$prior, unname(expected[match(scales$dpar, names(expected))]))
+  }
+
+  override <- brms::set_prior("normal(0.4, 0.2)", class = "lscale",
+                              dpar = "abund", coef = "gpx")
+  fit <- nmix(~ gp(x), ~ gp(w), data, prior = override, empty = TRUE)
+  scales <- gp_length_rows(brms::prior_summary(fit))
+  expect_identical(scales$prior[scales$dpar == "abund"], "normal(0.4, 0.2)")
+  expect_identical(scales$prior[scales$dpar == ""], visit_prior)
+})
+
+test_that("GP calibration can restrict inputs for just one N-mixture parameter", {
+  data <- data.frame(ff_y = c(0, 1, 2, 1), x = c(0, 1, 4, 10))
+  formula <- brms::bf(ff_y ~ gp(x, scale = FALSE), abund ~ gp(x, scale = FALSE))
+  family <- nmix_poisson_binomial()
+  available <- brms::get_prior(formula, data = data, family = family)
+  active <- 1:3
+  adjusted <- gp_lscale_priors(available, formula, data, family, rows = list(mu = active))
+  reference <- brms::get_prior(ff_y ~ gp(x, scale = FALSE), data = data[active, ])
+  scales <- available$class == "lscale" & nzchar(available$coef)
+  expect_identical(adjusted[scales & available$dpar == ""], gp_length_rows(reference)$prior)
+  expect_identical(adjusted[scales & available$dpar == "abund"],
+                   available$prior[scales & available$dpar == "abund"])
+})
