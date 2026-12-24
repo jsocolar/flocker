@@ -63,10 +63,7 @@ get_Z <- function (flocker_fit, draw_ids = NULL, history_condition = TRUE,
     !is_twolevel | is_flocker_data(new_data) | is.null(new_data),
     msg = "using the `new_data` argument for a two-level model requires passing a `flocker_data` object, not a dataframe"
   )
-  
-  if (!is.null(new_data) && !is_flocker_data(new_data) && !is.data.frame(new_data)) {
-    stop("new_data must be NULL, a dataframe, or a formatted data object.")
-  }
+  validate_new_data_type(new_data, allow_dataframe = TRUE)
 
   draw_ids <- validate_flocker_draw_ids(flocker_fit, draw_ids)
   components <- params_by_type[[lik_type]]

@@ -246,6 +246,12 @@ validate_fitted_params <- function(fit, new_data, response, summarise, CI,
     stop("CI must be between zero and one inclusive")
   }
   if (CI[1] >= CI[2]) stop("CI must contain two increasing probabilities.")
+  validate_new_data_type(new_data, allow_dataframe = allow_dataframe)
+  validate_postprocessing_data(fit, new_data)
+  validate_flocker_draw_ids(fit, draw_ids)
+}
+
+validate_new_data_type <- function(new_data, allow_dataframe = FALSE) {
   if (!is.null(new_data) && !is_flocker_data(new_data) &&
       !(allow_dataframe && is.data.frame(new_data))) {
     stop(if (allow_dataframe) {
@@ -254,8 +260,6 @@ validate_fitted_params <- function(fit, new_data, response, summarise, CI,
       "new_data must be NULL or a formatted data object."
     })
   }
-  validate_postprocessing_data(fit, new_data)
-  validate_flocker_draw_ids(fit, draw_ids)
 }
 
 validate_flocker_draw_ids <- function(fit, draw_ids) {
