@@ -29,47 +29,6 @@ real nmix_betabinomial_log_adjacent_term_ratio(int n, array[] int y,
   return out;
 }
 
-vector nmix_betabinomial_n_values(int start, int block_len) {
-  vector[block_len] out;
-  for (b in 1:block_len) out[b] = start + b - 1;
-  return out;
-}
-
-vector nmix_betabinomial_count_log_ratio(int start, int block_len,
-                                         array[] int y) {
-  vector[block_len] out;
-  for (b in 1:block_len) {
-    int n = start + b - 1;
-    out[b] = -log(1.0 * (n + 1));
-    for (t in 1:num_elements(y)) {
-      if (y[t] > 0) {
-        out[b] += log(1.0 * (n + 1)) - log(1.0 * (n + 1 - y[t]));
-      }
-    }
-  }
-  return out;
-}
-
-int nmix_betabinomial_find_krho(int m, real log_lambda, array[] int y,
-                                int max_endpoint) {
-  int lo = m - 1;
-  int hi = m;
-  real log_rho_target = log(0.8);
-  if (hi > max_endpoint) hi = max_endpoint;
-  if (nmix_betabinomial_log_rho(hi, log_lambda, y) > log_rho_target) {
-    return max_endpoint;
-  }
-  while (hi - lo > 1) {
-    int mid = lo + (hi - lo) / 2;
-    if (nmix_betabinomial_log_rho(mid, log_lambda, y) <= log_rho_target) {
-      hi = mid;
-    } else {
-      lo = mid;
-    }
-  }
-  return hi;
-}
-
 real nmix_betabinomial_log_term(int n, array[] int y, vector alpha,
                                 vector beta, real log_lambda,
                                 real lambda, real log_factorial) {
@@ -81,31 +40,6 @@ real nmix_betabinomial_log_term(int n, array[] int y, vector alpha,
     out += -lgamma(1.0 * (n - y[t] + 1))
            + lbeta(y[t] + alpha[t], n - y[t] + beta[t])
            - lbeta(alpha[t], beta[t]);
-  }
-  return out;
-}
-
-vector nmix_betabinomial_log_terms_block(int start, int block_len,
-                                         array[] int y, vector alpha,
-                                         vector beta, real log_lambda,
-                                         real lambda,
-                                         real log_factorial) {
-  int n_visit = num_elements(y);
-  vector[block_len] n_values = nmix_betabinomial_n_values(start, block_len);
-  vector[block_len] out;
-  out[1] = nmix_betabinomial_log_term(start, y, alpha, beta, log_lambda,
-                                       lambda, log_factorial);
-  if (block_len > 1) {
-    vector[block_len - 1] log_ratio = rep_vector(log_lambda,
-      block_len - 1) + nmix_betabinomial_count_log_ratio(start,
-      block_len - 1, y);
-    vector[block_len - 1] n = n_values[1:(block_len - 1)];
-    for (t in 1:n_visit) {
-      log_ratio += log(n + beta[t] - y[t])
-                   - log(n + alpha[t] + beta[t]);
-    }
-    out[2:block_len] = rep_vector(out[1], block_len - 1)
-                       + cumulative_sum(log_ratio);
   }
   return out;
 }
