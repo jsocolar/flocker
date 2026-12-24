@@ -16,7 +16,7 @@ nmix_family_error <- function() {
 #'   parameter (omit \code{dpar}); abundance uses \code{dpar = "abund"};
 #'   beta-binomial overdispersion uses \code{dpar = "rho"}. User-supplied
 #'   priors for \code{rho} act on its logit predictor.
-#'   The NB2 inverse shape uses \code{dpar = "alpha"}; user-supplied brms
+#'   The NB2 shape uses \code{dpar = "shape"}; user-supplied brms
 #'   priors for this parameter act on its log-link scale.
 #' @param threads Must be NULL; threading is not currently supported.
 #' @param ... Additional arguments passed to \code{brms::brm()}, or the
@@ -27,13 +27,12 @@ nmix_family_error <- function() {
 #' @param f_rho An optional one-sided formula for the logit of beta-binomial
 #'   overdispersion \code{rho = 1 / (1 + kappa)}. It is used only with
 #'   a beta-binomial detection family and defaults to an intercept-only
-#'   model. When omitted, baseline rho gets a triangular prior; when supplied,
-#'   brms regression prior defaults apply. Detection shapes are
+#'   model. The centered intercept receives the same default prior with an
+#'   omitted or explicit formula. Detection shapes are
 #'   \code{alpha = p * (1 - rho) / rho} and
 #'   \code{beta = (1 - p) * (1 - rho) / rho}, where
 #'   \code{p = plogis(f_det)}.
-#' @param f_alpha A one-sided formula for log NB2 inverse shape
-#'   (\code{alpha = 1 / phi}). It is used only with
+#' @param f_shape A one-sided formula for log NB2 shape. It is used only with
 #'   an NB2 abundance family and defaults to an intercept-only model.
 #' @param max_terms Maximum number of abundance values summed per unit for the
 #'   beta-binomial detection families. If the requested error bound is not met before this
@@ -43,30 +42,46 @@ nmix_family_error <- function() {
 #'   its longer tails.
 #' @details Autoregressive terms are not supported.
 #'
-#'   Detection intercepts and group/spline standard deviations default to
-#'   \code{student_t(3, 0, 2.5)}, independently of observed counts. For the
-#'   beta-binomial family, the omitted \code{f_rho} formula gives baseline
-#'   \code{rho} a triangular prior on (0, 1), with mode at zero and density
-#'   \code{2 * (1 - rho)}. If \code{f_rho} is supplied, its intercept,
-#'   coefficients, and group/spline standard deviations use brms defaults.
+#'   The centered detection intercept defaults to \code{logistic(0, 1)}
+#'   on the logit scale. Detection group, spline, and Gaussian-process
+#'   standard deviations default to a half-Student-t with 3 degrees of
+#'   freedom and scale 2.5, as in brms logistic regression. For beta-binomial
+#'   families, the inverse-logit of the centered \code{f_rho} intercept has
+#'   a triangular (Beta(1, 2)) prior with density \code{2 * (1 - rho)}.
+#'   Other rho regression priors use brms defaults.
 #'   Standard deviations are positive.
-#'   NB2 inverse shape \code{alpha} has a half-\emph{t}(3, 0, 1) prior on its
-#'   baseline value, favoring the Poisson boundary \code{alpha = 0} while
-#'   allowing substantial overdispersion. Its formula uses a log link. Slopes
-#'   and group/spline standard deviations use brms defaults unless overridden.
-#'   The formula must
-#'   include an intercept; the half-t applies to baseline alpha at centered
-#'   covariate values.
-#'   Other defaults come from brms; in particular, the abundance intercept has
-#'   a flat prior. Supply \code{prior} to override brms priors and inspect them
-#'   with \code{get_nmix_prior()}. That helper attaches descriptions of the
-#'   custom rho and alpha baseline priors as the \code{flocker_custom_prior}
+#'   NB2 abundance has variance \code{lambda + lambda^2 / shape} and
+#'   approaches Poisson abundance as shape increases. The exponential of
+#'   the centered \code{f_shape} intercept has an inverse-gamma(0.4, 0.3)
+#'   prior, matching the brms default for constant NB2 shape. This applies
+#'   whether the formula is omitted or supplied explicitly. Other shape
+#'   regression priors use brms defaults.
+#'   For rho and shape, the intercept defaults apply to brms's
+#'   \code{Intercept} class. With \code{center = FALSE} or
+#'   \code{0 + Intercept}, set a prior on the intercept coefficient using
+#'   \code{class = "b"}, \code{coef = "Intercept"}, and the corresponding
+#'   \code{dpar}.
+#'   The centered abundance intercept has a normal prior on the log scale
+#'   with standard deviation 2 and location equal to the log of the larger
+#'   of 0.7 and twice the mean observed count. The count mean weights each
+#'   observed visit by the inverse of its unit's number of observed visits,
+#'   so each closure unit contributes equally. This gives baseline mean
+#'   abundance a lognormal prior at centered covariate values, with any
+#'   offsets and group-level deviations set to zero.
+#'   Abundance group, spline, and Gaussian-process standard deviations
+#'   use the brms log-link scale rule on the mean observed count in each
+#'   closure unit. Their prior is half-Student-t with 3 degrees of freedom
+#'   and scale given by the median absolute deviation of the log unit means,
+#'   rounded to one decimal place with a lower bound of 2.5. Zero means are
+#'   replaced by 0.1 before taking the log for this calculation.
+#'   Supply \code{prior} to override defaults and inspect them with
+#'   \code{get_nmix_prior()}. That helper attaches descriptions of the
+#'   custom rho and shape baseline priors as the \code{flocker_custom_prior}
 #'   attribute.
 #'
-#'   The custom families use identity links internally for detection, logit-rho,
-#'   and abundance predictors. NB2 alpha uses a log link, with the combined
-#'   beta-binomial family transforming it inside the likelihood. Native brms
-#'   linear-predictor output therefore remains on those scales. Use
+#'   The custom families pass linear predictors to the likelihood on the
+#'   logit scale for detection and rho, and on the log scale for abundance
+#'   and NB2 shape. Use
 #'   \code{fitted_nmix()} for
 #'   fitted parameters, \code{get_N()} for latent abundance, and
 #'   \code{predict_nmix()} for replicated visit counts. Use
@@ -87,15 +102,13 @@ nmix_family_error <- function() {
 nmix <- function(f_abund, f_det, data, data2 = NULL, prior = NULL,
                  threads = NULL, ..., family = c("poisson_binomial",
                    "poisson_betabinomial", "negbin2_binomial", "negbin2_betabinomial"),
-                 f_rho = ~1, f_alpha = ~1, max_terms = NULL) {
+                 f_rho = ~1, f_shape = ~1, max_terms = NULL) {
   if (!is.character(family)) {
     nmix_family_error()
   }
   family <- match.arg(family)
-  default_rho_prior <- missing(f_rho)
   nmix_("model", f_abund, f_det, data, data2, prior, threads,
-        family, f_rho, f_alpha, max_terms,
-        default_rho_prior = default_rho_prior, ...)
+        family, f_rho, f_shape, max_terms, ...)
 }
 
 #' @rdname nmix
@@ -103,15 +116,13 @@ nmix <- function(f_abund, f_det, data, data2 = NULL, prior = NULL,
 nmix_stancode <- function(f_abund, f_det, data, data2 = NULL, prior = NULL,
                            threads = NULL, ..., family = c("poisson_binomial",
                              "poisson_betabinomial", "negbin2_binomial", "negbin2_betabinomial"),
-                           f_rho = ~1, f_alpha = ~1, max_terms = NULL) {
+                           f_rho = ~1, f_shape = ~1, max_terms = NULL) {
   if (!is.character(family)) {
     nmix_family_error()
   }
   family <- match.arg(family)
-  default_rho_prior <- missing(f_rho)
   nmix_("code", f_abund, f_det, data, data2, prior, threads,
-        family, f_rho, f_alpha, max_terms,
-        default_rho_prior = default_rho_prior, ...)
+        family, f_rho, f_shape, max_terms, ...)
 }
 
 #' @rdname nmix
@@ -119,15 +130,13 @@ nmix_stancode <- function(f_abund, f_det, data, data2 = NULL, prior = NULL,
 nmix_standata <- function(f_abund, f_det, data, data2 = NULL, prior = NULL,
                            threads = NULL, ..., family = c("poisson_binomial",
                              "poisson_betabinomial", "negbin2_binomial", "negbin2_betabinomial"),
-                           f_rho = ~1, f_alpha = ~1, max_terms = NULL) {
+                           f_rho = ~1, f_shape = ~1, max_terms = NULL) {
   if (!is.character(family)) {
     nmix_family_error()
   }
   family <- match.arg(family)
-  default_rho_prior <- missing(f_rho)
   nmix_("data", f_abund, f_det, data, data2, prior, threads,
-        family, f_rho, f_alpha, max_terms,
-        default_rho_prior = default_rho_prior, ...)
+        family, f_rho, f_shape, max_terms, ...)
 }
 
 #' @rdname nmix
@@ -135,20 +144,17 @@ nmix_standata <- function(f_abund, f_det, data, data2 = NULL, prior = NULL,
 get_nmix_prior <- function(f_abund, f_det, data, data2 = NULL, prior = NULL,
                             threads = NULL, ..., family = c("poisson_binomial",
                               "poisson_betabinomial", "negbin2_binomial", "negbin2_betabinomial"),
-                            f_rho = ~1, f_alpha = ~1, max_terms = NULL) {
+                            f_rho = ~1, f_shape = ~1, max_terms = NULL) {
   if (!is.character(family)) {
     nmix_family_error()
   }
   family <- match.arg(family)
-  default_rho_prior <- missing(f_rho)
   nmix_("prior", f_abund, f_det, data, data2, prior, threads,
-        family, f_rho, f_alpha, max_terms,
-        default_rho_prior = default_rho_prior, ...)
+        family, f_rho, f_shape, max_terms, ...)
 }
 
 nmix_ <- function(output, f_abund, f_det, data, data2, prior, threads,
-                  family, f_rho, f_alpha, max_terms,
-                  default_rho_prior, ...) {
+                  family, f_rho, f_shape, max_terms, ...) {
   dots <- list(...)
   if (!is.character(family) || length(family) != 1L ||
       !family %in% c("poisson_binomial", "poisson_betabinomial",
@@ -165,7 +171,7 @@ nmix_ <- function(output, f_abund, f_det, data, data2, prior, threads,
   if (!beta_binomial && !is.null(max_terms)) {
     stop("max_terms is only used with beta-binomial detection families.")
   }
-  validate_no_time_series_terms(list(f_abund, f_det, f_rho, f_alpha, dots$autocor))
+  validate_no_time_series_terms(list(f_abund, f_det, f_rho, f_shape, dots$autocor))
   if (!is.null(threads)) {
     stop("Threading is not currently supported for N-mixture models.")
   }
@@ -180,16 +186,12 @@ nmix_ <- function(output, f_abund, f_det, data, data2, prior, threads,
     stop("f_rho must be a one-sided formula beginning with ~.")
   }
   if (negbin2_binomial &&
-      (!inherits(f_alpha, "formula") || length(f_alpha) != 2L)) {
-    stop("f_alpha must be a one-sided formula beginning with ~.")
+      (!inherits(f_shape, "formula") || length(f_shape) != 2L)) {
+    stop("f_shape must be a one-sided formula beginning with ~.")
   }
-  if (negbin2_binomial && inherits(f_alpha, "formula") &&
-      attr(stats::terms(f_alpha), "intercept") != 1L) {
-    stop("f_alpha must include an intercept so its default half-t prior is defined.")
-  }
-  if (!negbin2_binomial && !is.null(f_alpha) &&
-      inherits(f_alpha, "formula") && length(all.vars(f_alpha)) > 0L) {
-    stop("f_alpha is only used with NB2 abundance families.")
+  if (!negbin2_binomial && !is.null(f_shape) &&
+      inherits(f_shape, "formula") && length(all.vars(f_shape)) > 0L) {
+    stop("f_shape is only used with NB2 abundance families.")
   }
   if (!beta_binomial && !is.null(f_rho) &&
       inherits(f_rho, "formula") && length(all.vars(f_rho)) > 0L) {
@@ -207,8 +209,8 @@ nmix_ <- function(output, f_abund, f_det, data, data2, prior, threads,
     stop("f_abund may use only unit covariates supplied to make_nmix_data().")
   }
   if (negbin2_binomial &&
-      any(!all.vars(f_alpha) %in% c("Intercept", metadata$unit_covs, names(data2)))) {
-    stop("f_alpha may use only unit covariates supplied to make_nmix_data().")
+      any(!all.vars(f_shape) %in% c("Intercept", metadata$unit_covs, names(data2)))) {
+    stop("f_shape may use only unit covariates supplied to make_nmix_data().")
   }
   if (any(grepl("^ff_", all.vars(f_det)))) {
     stop("f_det cannot use reserved ff_ columns as predictors.")
@@ -222,11 +224,11 @@ nmix_ <- function(output, f_abund, f_det, data, data2, prior, threads,
   if (beta_binomial && "." %in% all.vars(f_rho)) {
     stop("List rho covariates explicitly; ~ . would include auxiliary columns.")
   }
-  if (negbin2_binomial && any(grepl("^ff_", all.vars(f_alpha)))) {
-    stop("f_alpha cannot use reserved ff_ columns as predictors.")
+  if (negbin2_binomial && any(grepl("^ff_", all.vars(f_shape)))) {
+    stop("f_shape cannot use reserved ff_ columns as predictors.")
   }
-  if (negbin2_binomial && "." %in% all.vars(f_alpha)) {
-    stop("List alpha covariates explicitly; ~ . would include auxiliary columns.")
+  if (negbin2_binomial && "." %in% all.vars(f_shape)) {
+    stop("List shape covariates explicitly; ~ . would include auxiliary columns.")
   }
   if (any(c("formula", "family", "stanvars") %in% names(dots))) {
     stop("nmix() supplies formula, family, and stanvars internally.")
@@ -267,8 +269,8 @@ nmix_ <- function(output, f_abund, f_det, data, data2, prior, threads,
   if (beta_binomial) {
     rho <- set_formula_response(f_rho, quote(rho))
     if (negbin2_binomial) {
-      alpha <- set_formula_response(f_alpha, quote(alpha))
-      formula <- brms::bf(det, rho, alpha, abund)
+      shape <- set_formula_response(f_shape, quote(shape))
+      formula <- brms::bf(det, rho, shape, abund)
       brms_family <- nmix_negbin2_betabinomial()
     } else {
       formula <- brms::bf(det, rho, abund)
@@ -277,8 +279,8 @@ nmix_ <- function(output, f_abund, f_det, data, data2, prior, threads,
     stanvars <- nmix_betabinomial_stanvars(auxiliary, max_terms,
       nb2 = negbin2_binomial)
   } else if (negbin2_binomial) {
-    alpha <- set_formula_response(f_alpha, quote(alpha))
-    formula <- brms::bf(det, alpha, abund)
+    shape <- set_formula_response(f_shape, quote(shape))
+    formula <- brms::bf(det, shape, abund)
     brms_family <- nmix_negbin2_binomial()
     stanvars <- nmix_negbin2_binomial_stanvars(auxiliary)
   } else {
@@ -288,47 +290,64 @@ nmix_ <- function(output, f_abund, f_det, data, data2, prior, threads,
   }
   available <- brms::get_prior(formula, data = data$data, data2 = data2,
                                family = brms_family, ...)
-  # Provisional defaults pending a package-wide prior review. The identity
-  # link is internal: count-derived locations/scales are wrong for detection.
-  detection <- available[available$dpar == "" & available$nlpar == "" &
-                           available$coef == "" & available$group == "" &
-                           available$class %in% c("Intercept", "sd", "sds"), ]
+  selected <- available$dpar %in% c("", "abund") & available$nlpar == "" &
+    available$coef == "" & available$group == "" &
+    available$class %in% c("Intercept", "sd", "sds", "sdgp")
+  baseline <- available[selected, ]
+  detection <- baseline$dpar == ""
+  intercept <- baseline$class == "Intercept"
+  # Match the brms logistic-regression scale for detection SDs.
+  baseline$prior[detection & intercept] <- "logistic(0, 1)"
+  baseline$prior[detection & !intercept] <- "student_t(3, 0, 2.5)"
+  if (any(!detection)) {
+    visits <- diff(auxiliary$ff_unit_offsets)
+    unit <- rep.int(seq_along(visits), visits)
+    unit_means <- rowsum(as.numeric(data$data$ff_y), unit, reorder = FALSE)[, 1L] / visits
+    location <- log(max(0.7, 2 * mean(unit_means)))
+    baseline$prior[!detection & intercept] <- sprintf("normal(%.17g, 2)", location)
+
+    # Apply the brms log-link heuristic to one count summary per unit.
+    log_means <- log(ifelse(unit_means == 0, 0.1, unit_means))
+    scale <- max(2.5, round(stats::mad(log_means), 1))
+    baseline$prior[!detection & !intercept] <- sprintf("student_t(3, 0, %.1f)", scale)
+  }
   defaults <- NULL
-  for (class in detection$class) {
-    p <- brms::set_prior("student_t(3, 0, 2.5)", class = class)
+  if (nrow(baseline)) {
+    defaults <- brms::set_prior(baseline$prior, class = baseline$class,
+                               dpar = baseline$dpar)
+  }
+  intercept_defaults <- available$dpar[available$class == "Intercept"]
+  if (!is.null(prior)) {
+    intercept_defaults <- setdiff(intercept_defaults, prior$dpar[prior$class == "Intercept"])
+  }
+  if ("rho" %in% intercept_defaults) {
+    p <- brms::set_prior("flocker_logit_beta(1, 2)", class = "Intercept", dpar = "rho")
     defaults <- if (is.null(defaults)) p else c(defaults, p)
+    # Include the inverse-logit Jacobian in the logit-scale beta density.
+    stanvars <- stanvars + brms::stanvar(
+      scode = "
+real flocker_logit_beta_lpdf(real eta, real a, real b) {
+  return a * log_inv_logit(eta) + b * log1m_inv_logit(eta) - lbeta(a, b);
+}
+real flocker_logit_beta_rng(real a, real b) {
+  return logit(beta_rng(a, b));
+}",
+      block = "functions")
   }
-  if (beta_binomial) {
-    rho_intercept_prior <- if (is.null(prior)) prior else
-      prior[prior$dpar == "rho" & prior$class == "Intercept", , drop = FALSE]
-    if (default_rho_prior &&
-        (is.null(rho_intercept_prior) || nrow(rho_intercept_prior) == 0L)) {
-      empty_rho_prior <- brms::set_prior("", class = "Intercept", dpar = "rho")
-      defaults <- if (is.null(defaults)) empty_rho_prior else
-        c(defaults, empty_rho_prior)
-      # Triangular(0, 1, 0) on rho = inv_logit(Intercept_rho), including
-      # the change of variables from the unconstrained intercept.
-      stanvars <- stanvars + brms::stanvar(
-        scode = paste0(
-          "target += log(2) + log_inv_logit(Intercept_rho) + ",
-          "2 * log1m_inv_logit(Intercept_rho);"),
-        block = "model")
-    }
-  }
-  if (negbin2_binomial) {
-    # A half-t prior on alpha is specified on the response scale. Since alpha
-    # has a log link, add the change-of-variables term for the baseline.
-    alpha_prior <- if (is.null(prior)) prior else
-      prior[prior$dpar == "alpha" & prior$class == "Intercept", , drop = FALSE]
-    if (is.null(alpha_prior) || nrow(alpha_prior) == 0L) {
-      defaults <- if (is.null(defaults)) {
-        brms::set_prior("", class = "Intercept", dpar = "alpha")
-      } else c(defaults,
-        brms::set_prior("", class = "Intercept", dpar = "alpha"))
-      stanvars <- stanvars + brms::stanvar(
-        scode = "target += student_t_lpdf(exp(Intercept_alpha) | 3, 0, 1) + Intercept_alpha + log(2);",
-        block = "model")
-    }
+  if ("shape" %in% intercept_defaults) {
+    p <- brms::set_prior("flocker_log_inv_gamma(0.4, 0.3)", class = "Intercept",
+                         dpar = "shape")
+    defaults <- if (is.null(defaults)) p else c(defaults, p)
+    # Simplify inv_gamma_lpdf(exp(eta) | a, b) + eta to avoid overflow at large eta.
+    stanvars <- stanvars + brms::stanvar(
+      scode = "
+real flocker_log_inv_gamma_lpdf(real eta, real a, real b) {
+  return a * log(b) - lgamma(a) - a * eta - b * exp(-eta);
+}
+real flocker_log_inv_gamma_rng(real a, real b) {
+  return -log(gamma_rng(a, b));
+}",
+      block = "functions")
   }
   # brms treats mu as an alias for the main parameter when specifying priors.
   if (!is.null(prior)) prior$dpar[prior$dpar == "mu"] <- ""
@@ -349,14 +368,13 @@ nmix_ <- function(output, f_abund, f_det, data, data2, prior, threads,
     out <- brms::validate_prior(prior, formula, data = data$data, data2 = data2,
                                 family = brms_family, ...)
     custom_priors <- character()
-    if (negbin2_binomial && (is.null(alpha_prior) || nrow(alpha_prior) == 0L)) {
+    if ("shape" %in% intercept_defaults) {
       custom_priors <- c(custom_priors,
-        "half-t(3, 0, 1) on baseline alpha = exp(Intercept_alpha)")
+        "inverse-gamma(0.4, 0.3) on baseline shape = exp(Intercept_shape)")
     }
-    if (beta_binomial && default_rho_prior &&
-        (is.null(rho_intercept_prior) || nrow(rho_intercept_prior) == 0L)) {
+    if ("rho" %in% intercept_defaults) {
       custom_priors <- c(custom_priors,
-        "triangular(0, 1, 0) on baseline rho = inv_logit(Intercept_rho)")
+        "triangular(0, 1, 0) on the inverse-logit of the rho intercept")
     }
     if (length(custom_priors)) attr(out, "flocker_custom_prior") <- custom_priors
     return(out)

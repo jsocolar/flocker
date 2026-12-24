@@ -65,8 +65,8 @@ nmix_poisson_betabinomial <- function() {
 
 nmix_negbin2_binomial <- function() {
   brms::custom_family("nmix_negbin2_binomial",
-    dpars = c("mu", "alpha", "abund"),
-    links = c("identity", "log", "identity"), type = "int",
+    dpars = c("mu", "shape", "abund"),
+    links = c("identity", "identity", "identity"), type = "int",
     loop = FALSE,
     vars = c("ff_unit_offsets", "ff_coef_offsets", "ff_max_count",
              "ff_log_factorial", "ff_log_coef"))
@@ -74,8 +74,8 @@ nmix_negbin2_binomial <- function() {
 
 nmix_negbin2_betabinomial <- function() {
   brms::custom_family("nmix_negbin2_betabinomial",
-    dpars = c("mu", "rho", "alpha", "abund"),
-    # Transform log-alpha inside Stan to avoid an Eigen vector exp assignment
+    dpars = c("mu", "rho", "shape", "abund"),
+    # Transform log shape inside Stan to avoid an Eigen vector exp assignment
     # that fails with some Linux RcppEigen and StanHeaders combinations.
     links = c("identity", "identity", "identity", "identity"), type = "int",
     loop = FALSE,

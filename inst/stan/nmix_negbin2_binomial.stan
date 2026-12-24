@@ -1,24 +1,23 @@
 // Exact NB2 abundance / binomial detection likelihood using the Haines
 // falling-factorial expansion. NB2 is parameterized by mean lambda and
-// inverse shape alpha, with variance lambda + alpha * lambda^2.
+// shape, with variance lambda + lambda^2 / shape.
 
 real nmix_negbin2_binomial_unit_lpmf(
-    array[] int y, vector mu, real alpha, real lp_abund,
+    array[] int y, vector mu, real log_shape, real lp_abund,
     int max_count, real log_factorial, vector log_coef) {
   int n_visit = num_elements(y);
   int n_coef = num_elements(log_coef);
   real log_q = 0;
   real log_seen = negative_infinity();
-  real log_alpha;
+  real log_alpha = -log_shape;
+  real alpha = exp(log_alpha);
   real log_A;
   real lp_base = -log_factorial;
   vector[n_coef] log_terms;
 
-  if (is_nan(alpha) || is_inf(alpha) || alpha < 0) {
-    reject("Invalid NB2 inverse shape in N-mixture likelihood.");
+  if (is_nan(log_shape) || is_inf(log_shape) || is_inf(alpha)) {
+    reject("Invalid NB2 shape in N-mixture likelihood.");
   }
-  if (alpha > 0) log_alpha = log(alpha);
-  else log_alpha = negative_infinity();
   for (t in 1:n_visit) {
     real log_p = log_inv_logit(mu[t]);
     real log_miss = log1m_inv_logit(mu[t]);
@@ -62,7 +61,7 @@ real nmix_negbin2_binomial_unit_lpmf(
 }
 
 real nmix_negbin2_binomial_lpmf(
-    array[] int y, vector mu, vector alpha, vector abund,
+    array[] int y, vector mu, vector lp_shape, vector abund,
     array[] int unit_offsets, array[] int coef_offsets,
     array[] int max_count, vector log_factorial, vector log_coef) {
   real lp = 0;
@@ -73,7 +72,7 @@ real nmix_negbin2_binomial_lpmf(
     int coef_end = coef_offsets[u + 1] - 1;
     lp += nmix_negbin2_binomial_unit_lpmf(
       y[unit_start:unit_end] | mu[unit_start:unit_end],
-      alpha[unit_start], abund[unit_start], max_count[u],
+      lp_shape[unit_start], abund[unit_start], max_count[u],
       log_factorial[u], log_coef[coef_start:coef_end]);
   }
   return lp;
