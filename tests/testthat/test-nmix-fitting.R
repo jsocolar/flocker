@@ -11,8 +11,7 @@ test_that("N-mixture formulas and auxiliary data reach the likelihood", {
   expect_equal(as.vector(sd$Y), d$data$ff_y)
   expect_equal(unname(sd$X[, "w"]), d$data$w)
   expect_equal(unname(sd$X_abund[, "x"]), d$data$x)
-  # The count totals are only declared for the beta-binomial family.
-  for (name in setdiff(names(d$auxiliary), "ff_sum_count")) {
+  for (name in names(d$auxiliary)) {
     expect_equal(as.vector(sd[[name]]), d$auxiliary[[name]])
   }
   priors <- c(brms::set_prior("normal(0, 1)", class = "Intercept"),

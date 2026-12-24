@@ -238,8 +238,7 @@ nmix_ <- function(output, f_abund, f_det, data, data2, prior, threads,
   }
   auxiliary <- data$auxiliary
   required <- if (beta_binomial) {
-    c("ff_nunit", "ff_unit_offsets", "ff_max_count", "ff_sum_count",
-      "ff_log_factorial")
+    c("ff_nunit", "ff_unit_offsets", "ff_max_count", "ff_log_factorial")
   } else {
     c("ff_nunit", "ff_ncoef", "ff_unit_offsets", "ff_coef_offsets",
       "ff_max_count", "ff_log_factorial", "ff_log_coef", "ff_coef_power")

@@ -1,5 +1,9 @@
 # flocker 2.0 (development)
 
+* Removed the unused `ff_global_max_count` column and `ff_sum_count`
+  auxiliary field from new N-mixture packed data. Existing packed data remain
+  usable.
+
 * Removed the `boot` dependency and exported `logit()` and `inv_logit()`
   as wrappers around the corresponding functions in `stats`.
 
