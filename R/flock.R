@@ -333,19 +333,17 @@ flock_ <- function(output, f_occ, f_det, flocker_data, data2 = NULL,
   }
 
   stanvars <- brms::stanvar(scode = code, block = "functions")
-  if (output == "data") {
-    return(flocker_fit_code_util(output, f_use, data = flocker_data$data,
-      data2 = data2, family = family, stanvars = stanvars, threads = threads,
-      prior = prior, ...))
+  if (output != "data") {
+    priors <- occupancy_default_priors(output, f_use, flocker_data$data, family,
+      metadata, multi_init, data2, prior, stanvars, threads, ...)
+    if (output == "prior") return(priors$table)
+    stanvars <- priors$stanvars
+    prior <- priors$prior
   }
 
-  priors <- occupancy_default_priors(output, f_use, flocker_data$data, family,
-    metadata, multi_init, data2, prior, stanvars, threads, ...)
-  if (output == "prior") return(priors$table)
-
   out <- flocker_fit_code_util(output, f_use, data = flocker_data$data,
-    data2 = data2, family = family, stanvars = priors$stanvars, threads = threads,
-    prior = priors$prior, ...)
+    data2 = data2, family = family, stanvars = stanvars, threads = threads,
+    prior = prior, ...)
   if (output == "model") {
     attr(out, "class") <- c(attr(out, "class"), "flocker_fit")
     attr(out, "data_type") <- metadata$type
@@ -357,7 +355,7 @@ flock_ <- function(output, f_occ, f_det, flocker_data, data2 = NULL,
   out
 }
 
-#' Either fit a flocker model or output stancode or output standata
+#' Fit a flocker model or generate Stan code, Stan data, or a prior table
 #' @param output one of "model", "code", "data", or "prior"
 #' @param f_use brms formula
 #' @param data brms data
@@ -366,88 +364,21 @@ flock_ <- function(output, f_occ, f_det, flocker_data, data2 = NULL,
 #' @param stanvars brms stanvars
 #' @param threads brms threads
 #' @param ... brms ...
-#' @return output of brms::brm or brms::make_stancode or brms::make_standata
+#' @return Output of the selected brms function
 #' @noRd
-flocker_fit_code_util <- function (
-  output, f_use, data, data2, family, stanvars, threads = NULL, ...
- ) {
-  if (!is.null(threads)){ # this covers the rep-constant case where
-    # native brms threading is available
-    if (output == "code") {
-      out <- brms::make_stancode(f_use, 
-                                 data = data,
-                                 data2 = data2,
-                                 family = family, 
-                                 stanvars = stanvars,
-                                 threads = threads,
-                                 ...)
-    } else if (output == "data") {
-      out <- brms::make_standata(f_use, 
-                                 data = data,
-                                 data2 = data2,
-                                 family = family, 
-                                 stanvars = stanvars,
-                                 threads = threads,
-                                 ...)
-    } else if (output == "model") {
-      out <- brms::brm(
-        f_use,
-        data = data,
-        data2 = data2,
-        family = family,
-        stanvars = stanvars,
-        threads = threads,
-        ...
-      )
-    } else if (output == "prior") {
-      out <- brms::get_prior(
-        f_use, 
-        data = data,
-        data2 = data2,
-        family = family,
-        stanvars = stanvars,
-        threads = threads,
-        ...
-      )
-    }
-  } else {
-    if (output == "code") {
-      out <- brms::make_stancode(
-        f_use,
-        data = data,
-        data2 = data2,
-        family = family, 
-        stanvars = stanvars,
-        ...
-      )
-    } else if (output == "data") {
-      out <- brms::make_standata(
-        f_use,
-        data = data,
-        data2 = data2,
-        family = family, 
-        stanvars = stanvars,
-        ...
-      )
-    } else if (output == "model") {
-      out <- brms::brm(
-        f_use,
-        data = data,
-        data2 = data2,
-        family = family,
-        stanvars = stanvars,
-        ...
-      )
-    } else if (output == "prior") {
-      out <- brms::get_prior(
-        f_use,
-        data = data,
-        data2 = data2,
-        family = family,
-        stanvars = stanvars,
-        ...
-      )
-    }
+flocker_fit_code_util <- function(output, f_use, data, data2, family,
+                                  stanvars, threads = NULL, ...) {
+  brms_function <- switch(output,
+    model = brms::brm,
+    code = brms::make_stancode,
+    data = brms::make_standata,
+    prior = brms::get_prior
+  )
+  if (is.null(threads)) {
+    # Omit the argument so brms can use its own default.
+    return(brms_function(f_use, data = data, data2 = data2, family = family,
+                         stanvars = stanvars, ...))
   }
-  out
+  brms_function(f_use, data = data, data2 = data2, family = family,
+                stanvars = stanvars, threads = threads, ...)
 }
