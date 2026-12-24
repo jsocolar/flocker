@@ -57,8 +57,12 @@ term ratio. They differ only in how they generate and sum the remaining terms.
 
 
 ``` r
-source_code <- paste(readLines(system.file('stan', 'nmix_poisson_betabinomial.stan',
-  package = 'flocker', mustWork = TRUE)), collapse='\n')
+likelihood_file <- system.file('stan', 'nmix_poisson_betabinomial.stan',
+  package = 'flocker', mustWork = TRUE)
+benchmark_file <- file.path(package_root, 'vignettes', 'articles',
+  'nmix_betabinomial_benchmark_helpers.stan')
+source_code <- paste(c(readLines(likelihood_file), readLines(benchmark_file)),
+  collapse = '\n')
 extra_functions <- '
 real nmix_bb_fixed_log_ratio(int n, array[] int y, vector alpha,
     vector beta, real lp_lambda) {

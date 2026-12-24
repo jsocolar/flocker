@@ -15,8 +15,8 @@ fixed cutoffs match the Poisson-binomial benchmark: `K = 1000` and
 `K = max(10, 10 * count)`. The recursive versions use the same initial
 endpoint and expansion rule as the adaptive likelihood, but check the tail
 criterion on three schedules: only at the planned endpoint, every term, and
-every 10 terms. The adaptive vectorized likelihood is the implementation in
-`inst/stan/nmix_poisson_betabinomial.stan`.
+every 10 terms. The adaptive vectorized likelihood uses the historical
+implementation preserved alongside these benchmark articles.
 
 We use 2, 5, and 10 visits; equal observed counts from 0 to 100 by 20; mean
 detection probability 0.5; and expected abundance `max(1, 2 * count)`. To
@@ -58,15 +58,19 @@ output_dir <- normalizePath(output_dir, mustWork = TRUE)
 
 ## Stan implementations
 
-The vectorized adaptive method is included directly from the package source.
+The benchmark support file contains the original vectorized adaptive method.
 The recursive methods update each log term using the exact adjacent-term
 ratio. Checkpoint intervals affect only when the tail criterion is evaluated;
 all three recursive methods use the same expansion jump as the vectorized
 adaptive likelihood.
 
 ```{r stan-source}
-source_code <- paste(readLines(system.file('stan', 'nmix_poisson_betabinomial.stan',
-  package = 'flocker', mustWork = TRUE)), collapse='\n')
+likelihood_file <- system.file('stan', 'nmix_poisson_betabinomial.stan',
+  package = 'flocker', mustWork = TRUE)
+benchmark_file <- file.path(package_root, 'vignettes', 'articles',
+  'nmix_betabinomial_benchmark_helpers.stan')
+source_code <- paste(c(readLines(likelihood_file), readLines(benchmark_file)),
+  collapse = '\n')
 extra_functions <- '
 real nmix_betabinomial_exact_log_ratio(int n, array[] int y,
     vector alpha, vector beta, real log_lambda) {
@@ -199,7 +203,7 @@ model {
   for (i in 1:batch) {
     if (method == 1) target += nmix_betabinomial_fixed_lpmf(y | mu, lp_phi, lp_lambda, 1000, log_factorial);
     else if (method == 2) target += nmix_betabinomial_fixed_lpmf(y | mu, lp_phi, lp_lambda, K_count, log_factorial);
-    else if (method == 3) target += nmix_poisson_betabinomial_unit_lpmf(y | mu, lp_phi, lp_lambda, M, sum_y, log_factorial, batch, max_terms);
+    else if (method == 3) target += nmix_betabinomial_vectorized_adaptive_lpmf(y | mu, lp_phi, lp_lambda, M, sum_y, log_factorial, batch, max_terms);
     else if (method == 4) target += nmix_betabinomial_recursive_adaptive_lpmf(y | mu, lp_phi, lp_lambda, M, sum_y, log_factorial, batch, max_terms, 0);
     else if (method == 5) target += nmix_betabinomial_recursive_adaptive_lpmf(y | mu, lp_phi, lp_lambda, M, sum_y, log_factorial, batch, max_terms, 1);
     else target += nmix_betabinomial_recursive_adaptive_lpmf(y | mu, lp_phi, lp_lambda, M, sum_y, log_factorial, batch, max_terms, 10);
@@ -211,9 +215,9 @@ sm <- stan_model(model_code = code)
 ## Run the benchmark
 
 The fixed methods use vectorized blocks through their selected cutoff. The
-adaptive vectorized method is the package implementation. Recursive methods
-are: same planned-endpoint checkpoints as the package, checks after every
-term, and checks after each 10 terms (also checking at the planned endpoint).
+adaptive vectorized method is the historical implementation. The recursive
+variants check at the same planned endpoints, after every term, or after
+every 10 terms and at each planned endpoint.
 The first recursive variant isolates serial term evaluation from checkpoint
 frequency; the latter two also test whether more frequent opportunities to
 stop compensate for serial evaluation.

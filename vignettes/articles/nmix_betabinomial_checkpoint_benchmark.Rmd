@@ -18,8 +18,7 @@ beta-binomial N-mixture sum:
 
 Both use the same initial endpoint, geometric tail bound, and bound-guided
 expansion jump. The vectorized version starts each batch at the previous
-endpoint and constructs terms from adjacent-term ratios, as in the package
-implementation. The current adaptive schedule is deliberately omitted here.
+endpoint and constructs terms from adjacent-term ratios.
 
 For each adaptive method, the benchmark records the number of abundance terms
 actually evaluated. This count starts at `max(y)` and includes the final term
@@ -60,15 +59,19 @@ output_dir <- normalizePath(output_dir, mustWork = TRUE)
 
 ## Stan implementations
 
-The package helpers provide the direct starting term, exact adjacent-term
+The shared Stan helpers provide the direct starting term, exact adjacent-term
 ratio, vectorized log-term block, and conservative ratio bound. The recursive
 and batch-10 functions below share the same initial endpoint and expansion
 schedule. They return both the partial log likelihood and term count.
 
 
 ``` r
-source_code <- paste(readLines(system.file('stan', 'nmix_poisson_betabinomial.stan',
-  package = 'flocker', mustWork = TRUE)), collapse='\n')
+likelihood_file <- system.file('stan', 'nmix_poisson_betabinomial.stan',
+  package = 'flocker', mustWork = TRUE)
+benchmark_file <- file.path(package_root, 'vignettes', 'articles',
+  'nmix_betabinomial_benchmark_helpers.stan')
+source_code <- paste(c(readLines(likelihood_file), readLines(benchmark_file)),
+  collapse = '\n')
 extra_functions <- '
 real nmix_bb_exact_log_ratio(int n, array[] int y, vector alpha,
     vector beta, real lp_lambda) {
