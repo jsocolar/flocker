@@ -538,30 +538,7 @@ standard_mfd_checks <- function(
         msg = "A unit covariate contains missing values."
       )
     }
-    if (!is.null(event_covs)) {
-      assertthat::assert_that(
-        is_named_list(event_covs), 
-        msg = "event_covs must be NULL or a named list with no duplicate names."
-      )
-      n_event_covs <- length(event_covs)
-      missing_covs <- vector()
-      for (ec in 1:n_event_covs) {
-        assertthat::assert_that(
-          all.equal(dim(event_covs[[ec]]), dim(obs)),
-          msg = paste0(
-            "Dimension mismatch found between obs and event_covs[[", ec, "]]."
-          )
-        )
-        missing_covs <- unique(c(missing_covs, which(is.na(event_covs[[ec]]))))
-      }
-      if (length(missing_covs) > 0) {
-        assertthat::assert_that(
-          all(missing_covs %in% which(is.na(obs))),
-          msg = paste0("An event covariate contains missing values ",
-                       "at a position where the response is not missing.")
-        )
-      }
-    }
+    validate_event_covariates(event_covs, obs)
   }
   
   #### multi checks ####
@@ -616,10 +593,6 @@ standard_mfd_checks <- function(
     assertthat::assert_that(
       is.null(unit_covs) | is.list(unit_covs),
       msg = "unit_covs must be a list or NULL."
-    )
-    assertthat::assert_that(
-      is.null(event_covs) | is_named_list(event_covs),
-      msg = "event_covs must be a named list or NULL."
     )
     if (all(is.na(obs[ , , 1]))) {
       warning("The first slice (season) of obs contains only NAs")
@@ -683,22 +656,7 @@ standard_mfd_checks <- function(
         msg = "each element of unit_covs must have the same number of rows as obs"
       )
     }
-    if (!is.null(event_covs)) {
-      n_event_covs <- length(event_covs)
-      missing_covs <- vector()
-      for (ec in 1:n_event_covs) {
-        assertthat::assert_that(
-          all.equal(dim(event_covs[[ec]]), dim(obs)),
-          msg = paste0("Dimension mismatch found between obs and event_covs[[", ec, "]].")
-        )
-        missing_covs <- unique(c(missing_covs, which(is.na(event_covs[[ec]]))))
-      }
-      assertthat::assert_that(
-        all(missing_covs %in% which(is.na(obs))),
-        msg = paste0("An event covariate contains missing values ",
-                     "at a position where the response is not missing.")
-      )
-    }
+    validate_event_covariates(event_covs, obs)
     assertthat::assert_that(
       !is.null(event_covs),
       msg = paste0("Construction alert! The model contains no event covariates. ",
@@ -861,29 +819,7 @@ standard_mfd_checks <- function(
       !all(is.na(obs[ , ncol(obs)])),
       msg = "The final column of obs contains only NAs."
     )
-    if (!is.null(event_covs)) {
-      assertthat::assert_that(
-        is_named_list(event_covs), 
-        msg = "event_covs must be NULL or a named list with no duplicate names."
-      )
-      missing_covs <- vector()
-      for (ec in seq_along(event_covs)) {
-        assertthat::assert_that(
-          all.equal(dim(event_covs[[ec]]), dim(obs)),
-          msg = paste0(
-            "Dimension mismatch found between obs and event_covs[[", ec, "]]."
-          )
-        )
-        missing_covs <- unique(c(missing_covs, which(is.na(event_covs[[ec]]))))
-      }
-      if (length(missing_covs) > 0) {
-        assertthat::assert_that(
-          all(missing_covs %in% which(is.na(obs))),
-          msg = paste0("An event covariate contains missing values ",
-                       "at a position where the response is not missing.")
-        )
-      }
-    }
+    validate_event_covariates(event_covs, obs)
   }
   
   #### augmented checks ####
@@ -968,25 +904,26 @@ standard_mfd_checks <- function(
         msg = "A site covariate contains missing values."
       )
     }
-    if (!is.null(event_covs)) {
-      assertthat::assert_that(
-        is_named_list(event_covs),
-        msg = "event_covs must be NULL or a named list with unique names"
-      )
-      n_event_covs <- length(event_covs)
-      missing_covs <- vector()
-      for (ec in 1:n_event_covs) {
-        assertthat::assert_that(
-          identical(dim(event_covs[[ec]]), dim(obs1)),
-          msg = paste0("Dimension mismatch found between obs and event_covs[[", ec, "]].")
-        )
-        missing_covs <- unique(c(missing_covs, which(is.na(event_covs[[ec]]))))
-      }
-      assertthat::assert_that(
-        all(missing_covs %in% which(is.na(obs1))),
-        msg = paste0("An event covariate contains missing values ",
-                     "at a position where the response is not missing.")
-      )
-    }
+    validate_event_covariates(event_covs, obs1)
   }
+}
+
+validate_event_covariates <- function(event_covs, obs) {
+  if (is.null(event_covs)) return(invisible(NULL))
+
+  observed <- !is.na(obs)
+  missing_at_observed <- FALSE
+  for (i in seq_along(event_covs)) {
+    covariate <- event_covs[[i]]
+    assertthat::assert_that(
+      identical(dim(covariate), dim(obs)),
+      msg = paste0("Dimension mismatch found between obs and event_covs[[", i, "]].")
+    )
+    missing_at_observed <- missing_at_observed || any(is.na(covariate) & observed)
+  }
+  assertthat::assert_that(
+    !missing_at_observed,
+    msg = paste0("An event covariate contains missing values ",
+                 "at a position where the response is not missing.")
+  )
 }
