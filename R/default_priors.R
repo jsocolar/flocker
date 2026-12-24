@@ -1,5 +1,54 @@
+# Priors defined by flocker. All other defaults come from brms.
 flocker_probability_intercept_prior <- "logistic(0, 1)"
 flocker_probability_sd_prior <- "student_t(3, 0, 2.5)"
+flocker_autologistic_intercept_prior <- "student_t(3, 3, 2)"
+flocker_gp_lscale_fallback_prior <- "normal(0, 0.5)"
+
+nmix_dispersion_priors <- list(
+  shape = list(
+    prior = "flocker_log_inv_gamma(0.4, 0.3)",
+    description = "inverse-gamma(0.4, 0.3) on baseline shape = exp(Intercept_shape)",
+    # Simplify inv_gamma_lpdf(exp(eta) | a, b) + eta to avoid overflow at large eta.
+    stan_file = "flocker_log_inv_gamma.stan"
+  ),
+  rho = list(
+    prior = "flocker_logit_beta(1, 2)",
+    description = "triangular(0, 1, 0) on the inverse-logit of the rho intercept",
+    # Include the inverse-logit Jacobian in the logit-scale beta density.
+    stan_file = "flocker_logit_beta.stan"
+  )
+)
+
+# Give each closure unit equal weight in the abundance prior.
+nmix_abundance_priors <- function(counts, unit_offsets) {
+  visits <- diff(unit_offsets)
+  unit <- rep.int(seq_along(visits), visits)
+  unit_means <- rowsum(as.numeric(counts), unit, reorder = FALSE)[, 1L] / visits
+  location <- log(max(0.7, 2 * mean(unit_means)))
+
+  # Apply the brms log-link heuristic to one count summary per unit.
+  log_means <- log(ifelse(unit_means == 0, 0.1, unit_means))
+  scale <- max(2.5, round(stats::mad(log_means), 1))
+  list(intercept = sprintf("normal(%.17g, 2)", location),
+       sd = sprintf("student_t(3, 0, %.1f)", scale))
+}
+
+# Calibrate in the original GP's units. The auxiliary brms model just asks
+# for its default on the supplied coordinates, with rescaling disabled.
+brms_gp_distance_prior <- function(coords) {
+  coords <- as.data.frame(unique(coords))
+  # The two target quantiles cannot be calibrated from a single distance.
+  if (nrow(coords) < 3L) return(flocker_gp_lscale_fallback_prior)
+  names(coords) <- paste0("x", seq_len(ncol(coords)))
+  gp <- as.call(c(list(quote(gp)), lapply(names(coords), as.name), scale = FALSE))
+  formula <- stats::as.formula(call("~", quote(y), gp))
+  coords$y <- 0
+  tab <- withCallingHandlers(brms::get_prior(formula, data = coords), warning = function(w) {
+    # brms's optimizer can try out-of-range parameters before it converges.
+    if (identical(conditionMessage(w), "NaNs produced")) invokeRestart("muffleWarning")
+  })
+  tab$prior[tab$class == "lscale" & nzchar(tab$coef)]
+}
 
 occupancy_default_priors <- function(output, formula, data, family, metadata,
                                      multi_init, data2, prior, stanvars, threads, ...) {
@@ -10,7 +59,7 @@ occupancy_default_priors <- function(output, formula, data, family, metadata,
     available$dpar %in% c("", "occ", "colo", "ex", "Omega", "autologistic")
   available$prior[intercepts] <- ifelse(
     available$dpar[intercepts] == "autologistic",
-    "student_t(3, 3, 2)", flocker_probability_intercept_prior
+    flocker_autologistic_intercept_prior, flocker_probability_intercept_prior
   )
   # Retain the brms default when it already matches the fixed scale.
   sd_rows <- available$class %in% c("sd", "sds", "sdgp") &
@@ -41,16 +90,9 @@ nmix_default_priors <- function(formula, data, family, unit_offsets,
   baseline$prior[detection & intercept] <- flocker_probability_intercept_prior
   baseline$prior[detection & !intercept] <- flocker_probability_sd_prior
   if (any(!detection)) {
-    visits <- diff(unit_offsets)
-    unit <- rep.int(seq_along(visits), visits)
-    unit_means <- rowsum(as.numeric(data$ff_y), unit, reorder = FALSE)[, 1L] / visits
-    location <- log(max(0.7, 2 * mean(unit_means)))
-    baseline$prior[!detection & intercept] <- sprintf("normal(%.17g, 2)", location)
-
-    # Apply the brms log-link heuristic to one count summary per unit.
-    log_means <- log(ifelse(unit_means == 0, 0.1, unit_means))
-    scale <- max(2.5, round(stats::mad(log_means), 1))
-    baseline$prior[!detection & !intercept] <- sprintf("student_t(3, 0, %.1f)", scale)
+    abundance_priors <- nmix_abundance_priors(data$ff_y, unit_offsets)
+    baseline$prior[!detection & intercept] <- abundance_priors$intercept
+    baseline$prior[!detection & !intercept] <- abundance_priors$sd
   }
 
   # Current N-mixtures have no placeholder rows. Use all packed GP inputs.
@@ -58,7 +100,7 @@ nmix_default_priors <- function(formula, data, family, unit_offsets,
   lscale_rows <- lscale != available$prior
   available$prior <- lscale
 
-  dispersion <- nmix_dispersion_priors()
+  dispersion <- nmix_dispersion_priors
   centered <- available$class == "Intercept" & available$nlpar == "" &
     available$dpar %in% names(dispersion)
   dispersion_rows <- available[centered, ]
@@ -92,41 +134,15 @@ apply_flocker_prior_defaults <- function(defaults, prior, stanvars, custom = lis
 
   active <- intersect(defaults$dpar[defaults$class == "Intercept"], names(custom))
   for (dpar in active) {
-    stanvars <- stanvars + brms::stanvar(scode = custom[[dpar]]$code, block = "functions")
+    path <- system.file("stan", custom[[dpar]]$stan_file, package = "flocker",
+                        mustWork = TRUE)
+    code <- paste(c("", readLines(path)), collapse = "\n")
+    stanvars <- stanvars + brms::stanvar(scode = code, block = "functions")
   }
   descriptions <- vapply(custom[names(custom) %in% active],
                          function(x) x$description, character(1), USE.NAMES = FALSE)
   list(prior = prior, stanvars = stanvars,
        custom_prior = if (length(descriptions)) descriptions)
-}
-
-nmix_dispersion_priors <- function() {
-  list(
-    shape = list(
-      prior = "flocker_log_inv_gamma(0.4, 0.3)",
-      description = "inverse-gamma(0.4, 0.3) on baseline shape = exp(Intercept_shape)",
-      # Simplify inv_gamma_lpdf(exp(eta) | a, b) + eta to avoid overflow at large eta.
-      code = "
-real flocker_log_inv_gamma_lpdf(real eta, real a, real b) {
-  return a * log(b) - lgamma(a) - a * eta - b * exp(-eta);
-}
-real flocker_log_inv_gamma_rng(real a, real b) {
-  return -log(gamma_rng(a, b));
-}"
-    ),
-    rho = list(
-      prior = "flocker_logit_beta(1, 2)",
-      description = "triangular(0, 1, 0) on the inverse-logit of the rho intercept",
-      # Include the inverse-logit Jacobian in the logit-scale beta density.
-      code = "
-real flocker_logit_beta_lpdf(real eta, real a, real b) {
-  return a * log_inv_logit(eta) + b * log1m_inv_logit(eta) - lbeta(a, b);
-}
-real flocker_logit_beta_rng(real a, real b) {
-  return logit(beta_rng(a, b));
-}"
-    )
-  )
 }
 
 # Packed rows at which each predictor enters the occupancy likelihood.
@@ -230,21 +246,4 @@ gp_lscale_priors <- function(available, formula, data, family, rows = list(),
 gp_nlpars <- function(component, nlpars) {
   used <- component$used_nlpars
   unique(c(used, unlist(lapply(nlpars[used], gp_nlpars, nlpars = nlpars))))
-}
-
-# Calibrate in the original GP's units. The auxiliary brms model just asks
-# for its default on the supplied coordinates, with rescaling disabled.
-brms_gp_distance_prior <- function(coords) {
-  coords <- as.data.frame(unique(coords))
-  # The two target quantiles cannot be calibrated from a single distance.
-  if (nrow(coords) < 3L) return("normal(0, 0.5)")
-  names(coords) <- paste0("x", seq_len(ncol(coords)))
-  gp <- as.call(c(list(quote(gp)), lapply(names(coords), as.name), scale = FALSE))
-  formula <- stats::as.formula(call("~", quote(y), gp))
-  coords$y <- 0
-  tab <- withCallingHandlers(brms::get_prior(formula, data = coords), warning = function(w) {
-    # brms's optimizer can try out-of-range parameters before it converges.
-    if (identical(conditionMessage(w), "NaNs produced")) invokeRestart("muffleWarning")
-  })
-  tab$prior[tab$class == "lscale" & nzchar(tab$coef)]
 }
