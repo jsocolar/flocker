@@ -23,10 +23,8 @@ nmix_binomial_log_coefficients <- function(y) {
   logc
 }
 
-# Count-only auxiliary data for Poisson-binomial detection. Unit offsets,
-# maxima, count totals, and log factorials are also used by the adaptive
-# beta-binomial likelihood; the falling-factorial coefficients are specific to
-# binomial detection.
+# Count-only auxiliary data for N-mixture likelihoods. Falling-factorial
+# coefficients are specific to binomial detection.
 # Input is a list of observed count vectors, in packed unit order. Missing
 # visits must already have been removed; empty units are not supported here.
 # Offsets include a terminal sentinel, permitting slices for singleton units.
@@ -39,7 +37,6 @@ nmix_binomial_auxiliary_data <- function(counts) {
     ff_unit_offsets = as.integer(c(1, 1 + cumsum(lengths(counts)))),
     ff_coef_offsets = as.integer(c(1, 1 + cumsum(lengths(coefficients)))),
     ff_max_count = as.integer(vapply(counts, max, numeric(1))),
-    ff_sum_count = as.integer(vapply(counts, sum, numeric(1))),
     ff_log_factorial = vapply(counts, function(y) sum(lgamma(y + 1)), numeric(1)),
     ff_log_coef = unlist(coefficients, use.names = FALSE),
     ff_coef_power = unlist(lapply(coefficients, function(x) seq_along(x) - 1),
@@ -59,8 +56,7 @@ nmix_poisson_betabinomial <- function() {
     dpars = c("mu", "rho", "abund"),
     links = c("identity", "identity", "identity"), type = "int",
     loop = FALSE,
-    vars = c("ff_unit_offsets", "ff_max_count", "ff_sum_count",
-             "ff_log_factorial", "ff_max_terms"))
+    vars = c("ff_unit_offsets", "ff_max_count", "ff_log_factorial", "ff_max_terms"))
 }
 
 nmix_negbin2_binomial <- function() {
@@ -116,7 +112,6 @@ nmix_betabinomial_stanvars <- function(auxiliary, max_terms, nb2 = FALSE) {
     ff_nunit = "int<lower=1> ff_nunit;",
     ff_unit_offsets = "array[ff_nunit + 1] int<lower=1> ff_unit_offsets;",
     ff_max_count = "array[ff_nunit] int<lower=0> ff_max_count;",
-    ff_sum_count = "array[ff_nunit] int<lower=0> ff_sum_count;",
     ff_log_factorial = "vector[ff_nunit] ff_log_factorial;",
     ff_max_terms = "int<lower=1> ff_max_terms;"
   )

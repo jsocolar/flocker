@@ -334,7 +334,7 @@ validate_packed_schema <- function(x) {
     twolevel_single = c("ff_group_size", "ff_unit_size", "ff_Q", "ff_group_Q"),
     augmented = c("ff_group_size", "ff_unit_size", "ff_Q", "ff_group_Q"),
     single_C = c("ff_n_suc", "ff_n_trial"),
-    nmix = c("ff_unit_size", "ff_Q", "ff_global_max_count"))
+    nmix = c("ff_unit_size", "ff_Q"))
   if (!identical(metadata$schema_version, 2L) ||
       (!fitted_nmix && !all(required %in% names(x$data)))) {
     stop(paste0("Incompatible ", switch(type, single = "single-season",

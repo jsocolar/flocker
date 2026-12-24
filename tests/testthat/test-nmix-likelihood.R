@@ -50,9 +50,7 @@ test_that("auxiliary data reach a fixed Stan likelihood independently of visit r
   expect_true(rstan::stanc(model_code = a$code)$status)
   expect_identical(a$auxiliary$ff_unit_offsets, c(1L, 3L, 4L, 7L))
   expect_identical(a$auxiliary$ff_coef_offsets, c(1L, 4L, 5L, 7L))
-  # The binomial family does not declare ff_sum_count; it is passed only to
-  # the beta-binomial family.
-  for (name in setdiff(names(a$auxiliary), "ff_sum_count")) {
+  for (name in names(a$auxiliary)) {
     expect_equal(as.vector(a$data[[name]]), a$auxiliary[[name]])
   }
   expect_equal(a$auxiliary$ff_coef_power, c(0, 1, 2, 0, 0, 1))
@@ -142,7 +140,6 @@ test_that("compiled beta-binomial likelihood agrees with independent sums", {
       int<lower=1> ff_nunit;
       array[ff_nunit + 1] int<lower=1> ff_unit_offsets;
       array[ff_nunit] int<lower=0> ff_max_count;
-      array[ff_nunit] int<lower=0> ff_sum_count;
       vector[ff_nunit] ff_log_factorial;
       int<lower=1> ff_max_terms;
     }
@@ -153,7 +150,7 @@ test_that("compiled beta-binomial likelihood agrees with independent sums", {
     }
     model {
       target += nmix_poisson_betabinomial_lpmf(y | mu, lp_rho,
-        lp_abund, ff_unit_offsets, ff_max_count, ff_sum_count,
+        lp_abund, ff_unit_offsets, ff_max_count,
         ff_log_factorial, ff_max_terms);
     }")
   model <- rstan::stan_model(model_code = code)
@@ -171,7 +168,6 @@ test_that("compiled beta-binomial likelihood agrees with independent sums", {
       ff_nunit = auxiliary$ff_nunit,
       ff_unit_offsets = as.array(auxiliary$ff_unit_offsets),
       ff_max_count = as.array(auxiliary$ff_max_count),
-      ff_sum_count = as.array(auxiliary$ff_sum_count),
       ff_log_factorial = as.array(auxiliary$ff_log_factorial),
       ff_max_terms = 3000L
     )

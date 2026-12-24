@@ -19,7 +19,7 @@ test_that("beta-binomial N-mixture uses rho and its triangular prior", {
   code <- nmix_stancode(~ 1, ~ 1, data,
     family = "poisson_betabinomial")
   expect_match(code,
-    "nmix_poisson_betabinomial_lpmf(Y | mu, rho, abund, ff_unit_offsets, ff_max_count, ff_sum_count, ff_log_factorial, ff_max_terms)",
+    "nmix_poisson_betabinomial_lpmf(Y | mu, rho, abund, ff_unit_offsets, ff_max_count, ff_log_factorial, ff_max_terms)",
     fixed = TRUE)
   expect_match(code,
     "flocker_logit_beta_lpdf(Intercept_rho | 1, 2)",
@@ -27,7 +27,7 @@ test_that("beta-binomial N-mixture uses rho and its triangular prior", {
   expect_true(rstan::stanc(model_code = code)$status)
   stan_data <- nmix_standata(~ 1, ~ 1, data,
     family = "poisson_betabinomial")
-  expect_equal(as.vector(stan_data$ff_sum_count), data$auxiliary$ff_sum_count)
+  expect_false("ff_sum_count" %in% names(stan_data))
   expect_identical(stan_data$ff_max_terms, 300L)
   prior <- get_nmix_prior(~ 1, ~ 1, data,
     family = "poisson_betabinomial")
