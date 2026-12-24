@@ -36,7 +36,7 @@ log_lik_nmix <- function(nmix_fit, new_data = NULL, draw_ids = NULL,
       out[, u] <- nmix_betabinomial_log_lik(
         y, lps$abund[u, ], det, rho,
         max_terms = fit_auxiliary$ff_max_terms,
-        nunit = ncol(out), log_alpha = if (negbin2) -lps$shape[u, ] else NULL
+        nunit = ncol(out), shape = if (negbin2) exp(lps$shape[u, ]) else NULL
       )
       next
     }

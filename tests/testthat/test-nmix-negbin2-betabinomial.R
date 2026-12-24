@@ -34,6 +34,21 @@ test_that("NB2 beta-binomial sums and conditional means match direct sums", {
   }
 })
 
+test_that("NB2 beta-binomial log likelihood takes natural-scale shape per draw", {
+  y <- c(2, 0, 1)
+  log_abundance <- log(c(4, 12))
+  det_lp <- matrix(qlogis(c(.3, .6, .2)), nrow = 3, ncol = 2)
+  rho_lp <- matrix(qlogis(c(.1, .4, .6)), nrow = 3, ncol = 2)
+  shape <- c(.25, 10)
+  actual <- nmix_betabinomial_log_lik(
+    y, log_abundance, det_lp, rho_lp, max_terms = 20000L, shape = shape)
+  expected <- vapply(seq_along(shape), function(d) {
+    nmix_negbin2_betabinomial_reference(
+      y, log_abundance[d], det_lp[, d], rho_lp[, d], -log(shape[d]))$log_sum
+  }, numeric(1))
+  expect_lt(max(abs(actual - expected)), 1.1e-6)
+})
+
 test_that("NB2 beta-binomial Stan code uses both distributional parameters", {
   data <- make_nmix_data(rbind(c(1, 0), c(2, NA)),
     data.frame(x = c(-1, 1)), quiet = TRUE)
