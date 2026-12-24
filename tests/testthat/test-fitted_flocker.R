@@ -108,3 +108,11 @@ test_that("Omega follows the standard fitted_flocker return shape", {
     dim(one_draw$linpred_occ)
   )
 })
+
+test_that("fitted_flocker restores the reserved brms intercept in new data", {
+  fit <- fixture_fit("single")
+  new_data <- fit$data[1:2, c("uc1", "ec1", "species")]
+  expected <- fitted_flocker(fit, new_data = new_data, draw_ids = 1L)
+  new_data$Intercept <- c(2, 3)
+  expect_identical(fitted_flocker(fit, new_data = new_data, draw_ids = 1L), expected)
+})
