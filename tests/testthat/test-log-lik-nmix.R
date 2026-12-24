@@ -63,4 +63,6 @@ test_that("LOO thinning preserves chain blocks and uses likelihood-scale ESS", {
   expected <- suppressWarnings(loo::loo(subset, r_eff = reff))
   expect_equal(actual$estimates, expected$estimates)
   expect_identical(rownames(actual$pointwise), c("a", "b"))
+  expect_identical(suppressWarnings(loo_nmix(list(nmix = fit), thin = 2)),
+                   list(nmix = actual))
 })

@@ -51,9 +51,7 @@ fitted_nmix <- function(nmix_fit, components = c("abund", "det"),
   )
   object <- if (is.null(new_data)) nmix_fit else new_data
   metadata <- get_flocker_metadata(object)
-  prediction_data <- object$data
-  if ("Intercept" %in% names(nmix_fit$data) &&
-      !"Intercept" %in% names(prediction_data)) prediction_data$Intercept <- 1
+  prediction_data <- restore_prediction_intercept(object$data, nmix_fit$data)
 
   # Prepare once so correlated effects for new levels are sampled jointly
   # across both distributional parameters.
@@ -75,8 +73,8 @@ fitted_nmix <- function(nmix_fit, components = c("abund", "det"),
 format_nmix_fitted <- function(lp, component, metadata, response, summarise, CI,
                                 draw_ids) {
   if (response) {
-    lp <- switch(component, abund = exp(lp), det = stats::plogis(lp),
-                 rho = stats::plogis(lp), shape = exp(lp))
+    lp <- switch(component, abund = exp(lp), det = inv_logit(lp),
+                 rho = inv_logit(lp), shape = exp(lp))
   }
   values <- if (summarise) as.matrix(summarise_fun(lp, CI)) else lp
   unit_names <- metadata$original_dimnames[[1L]]

@@ -79,7 +79,7 @@ simulate_nmix_data <- function(n_pt = 200, n_rep = 3,
     params <- c(abund_intercept = log(5), abund_slope_unit = .3,
                 det_intercept = 0, det_slope_unit = .3, det_slope_visit = .3)
     if (beta_binomial) {
-      params <- c(params, rho_intercept = stats::qlogis(1 / 11),
+      params <- c(params, rho_intercept = logit(1 / 11),
                   rho_slope_unit = 0, rho_slope_visit = 0)
     }
     if (negbin2_binomial) {
@@ -129,14 +129,14 @@ simulate_nmix_data <- function(n_pt = 200, n_rep = 3,
     } else {
       abundance <- stats::rpois(n_pt, lambda)
     }
-    detection_mean <- stats::plogis(params[["det_intercept"]] +
+    detection_mean <- inv_logit(params[["det_intercept"]] +
       params[["det_slope_unit"]] * uc1 + params[["det_slope_visit"]] * ec1)
     rho <- NULL
     if (beta_binomial) {
       rho_lp <- params[["rho_intercept"]] +
         params[["rho_slope_unit"]] * uc1 +
         params[["rho_slope_visit"]] * ec1
-      rho <- stats::plogis(rho_lp)
+      rho <- inv_logit(rho_lp)
       if (any(!is.finite(rho) | rho <= 0 | rho >= 1)) {
         stop("Beta-binomial rho values must be finite and strictly between zero and one; reduce coefficients or covariate magnitudes.")
       }

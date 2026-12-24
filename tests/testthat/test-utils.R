@@ -5,6 +5,13 @@ test_that("flocker_version reports the loaded namespace version", {
   )
 })
 
+test_that("the exported logit transforms handle endpoints and preserve dimensions", {
+  x <- matrix(c(-Inf, -1, 0, Inf), nrow = 2L)
+  p <- stats::plogis(x)
+  expect_identical(flocker::inv_logit(x), p)
+  expect_identical(flocker::logit(p), stats::qlogis(p))
+})
+
 test_that("log_inv_logit handles scalar input", {
   expect_equal(log_inv_logit(0), log(0.5))
   expect_equal(log_inv_logit(10), log(1 / (1 + exp(-10))))

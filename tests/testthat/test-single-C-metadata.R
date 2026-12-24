@@ -31,3 +31,46 @@ test_that("rep-constant prediction uses nested metadata and rejects old fits", {
   expect_error(predict_flocker(fit, draw_ids = 1:2),
                "Incompatible rep-constant single-season")
 })
+
+test_that("rep-constant brms hooks predict occupancy-gated detection counts", {
+  prep <- structure(list(
+    dpars = list(mu = matrix(rep(c(1000, 0), each = 200L), ncol = 2L),
+                 occ = matrix(rep(c(0, -log(3)), each = 200L), ncol = 2L)),
+    data = list(vint1 = c(4L, 3L))
+  ), class = "brmsprep")
+
+  expected <- matrix(rep(c(2, 3 / 8), each = 200L), ncol = 2L)
+  expect_equal(posterior_epred_occupancy_single_C(prep), expected)
+
+  counts <- withr::with_seed(1, posterior_predict_occupancy_single_C(1L, prep))
+  expect_setequal(unique(counts), c(0, 4))
+})
+
+test_that("rep-constant predictions use each unit's own number of visits", {
+  fit <- fixture_fit("single_C")
+  obs <- rbind(c(1, NA, NA), c(0, 0, 1))
+  new_data <- make_flocker_data(
+    obs, fit$data[1:2, c("uc1", "species")], newdata_checks = TRUE, quiet = TRUE
+  )
+
+  for (history_condition in c(FALSE, TRUE)) {
+    predictions <- predict_flocker(fit, draw_ids = 1L, new_data = new_data,
+                                   history_condition = history_condition)
+    expect_identical(dim(predictions), c(2L, 3L, 1L))
+    expect_identical(is.na(predictions[, , 1L]), is.na(obs))
+  }
+
+  brms_data <- new_data$data
+  brms_data$Intercept <- 1
+  prep <- brms::prepare_predictions(fit, newdata = brms_data, draw_ids = 1L)
+  probabilities <- stats::plogis(brms::get_dpar(prep, "mu")) *
+    stats::plogis(brms::get_dpar(prep, "occ"))
+  expect_equal(
+    brms::posterior_epred(fit, newdata = brms_data, draw_ids = 1L),
+    sweep(probabilities, 2L, c(1L, 3L), "*")
+  )
+  counts <- brms::posterior_predict(fit, newdata = brms_data, draw_ids = 1:2)
+  expect_identical(dim(counts), c(2L, 2L))
+  expect_true(all(counts[, 1L] %in% 0:1))
+  expect_true(all(counts[, 2L] %in% 0:3))
+})

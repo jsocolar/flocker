@@ -1,5 +1,19 @@
 # flocker 2.0 (development)
 
+* Removed the `boot` dependency and exported `logit()` and `inv_logit()`
+  as wrappers around the corresponding functions in `stats`.
+
+* Preserved fitted correlations between occupancy model components when
+  sampling group-level effects for new levels in fitted values, state and
+  detection predictions, and log likelihoods.
+
+* Fixed occupancy PSIS-LOO to compute relative effective sample sizes on the
+  likelihood scale and retain draws from every chain when thinning.
+
+* Fixed native brms posterior draws and expected detection counts for
+  single-season rep-constant models. `predict_flocker()` now marks unsampled
+  visits as missing for these models.
+
 * Centered intercepts for detection, occupancy, colonization, extinction, and
   meta-occupancy now default to `logistic(0, 1)` on the logit scale,
   independently of the packed response.

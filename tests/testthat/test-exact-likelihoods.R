@@ -205,7 +205,7 @@ test_that("multiseason autologistic explicit likelihood matches brute force", {
   init <- matrix(0.35, nrow = 1)
   colo <- array(c(0.11, 0.25, 0.40), dim = c(1, 3, 1))
   auto <- array(c(0.5, 1.2, 0.8), dim = c(1, 3, 1))
-  ex <- 1 - boot::inv.logit(boot::logit(colo) + auto)
+  ex <- 1 - stats::plogis(stats::qlogis(colo) + auto)
 
   expected <- log(dynamic_lik_brute_force(init[1, 1], colo[1, , 1], ex[1, , 1], obs, drop_draw(det)))
   actual <- log_lik_dynamic(init, colo, ex, obs, det)[1, 1]
@@ -218,7 +218,7 @@ test_that("multiseason autologistic equilibrium likelihood matches brute force",
   det <- array(c(0.2, 0.5, 0.4, 0.6, 0.3, 0.7), dim = c(1, 2, 3, 1))
   colo <- array(c(0.11, 0.25, 0.40), dim = c(1, 3, 1))
   auto <- array(c(0.5, 1.2, 0.8), dim = c(1, 3, 1))
-  ex <- 1 - boot::inv.logit(boot::logit(colo) + auto)
+  ex <- 1 - stats::plogis(stats::qlogis(colo) + auto)
   init <- matrix(colo[1, 1, 1] / (colo[1, 1, 1] + ex[1, 1, 1]), nrow = 1)
 
   expected <- log(dynamic_lik_brute_force(init[1, 1], colo[1, , 1], ex[1, , 1], obs, drop_draw(det)))

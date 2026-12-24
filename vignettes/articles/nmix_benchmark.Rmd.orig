@@ -213,7 +213,7 @@ for (p_detect in c(0.5, 0.1)) for (T in c(2L,5L,10L)) for (count in seq.int(0L,1
   y <- rep(count,T)
   # Abundance tracks the count-to-detection ratio, with a floor for all-zero histories.
   lambda <- max(1,count/p_detect)
-  eta <- rep(qlogis(p_detect),T)
+  eta <- rep(flocker::logit(p_detect),T)
   pars <- c(log(lambda),eta)
   pre_calls <- 20L
   prep_ms <- 1000*timed(function() nmix_binomial_log_coefficients(y),pre_calls)/pre_calls

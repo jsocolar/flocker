@@ -28,7 +28,6 @@ Depends:
 Imports:
     abind,
     assertthat,
-    boot,
     brms (>= 2.20.3),
     loo (>= 2.0.0),
     MASS,

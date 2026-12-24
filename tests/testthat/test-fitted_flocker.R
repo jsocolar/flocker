@@ -48,6 +48,9 @@ test_that("fitted_flocker works correctly", {
   
   # check error for missing predictor column
   expect_error(fitted_flocker(fixture_fit("single"), new_data = newdat[,-1]))
+  partial <- fitted_flocker(fixture_fit("single"), components = "occ",
+                            new_data = newdat[c("uc1", "species")], summarise = TRUE)
+  expect_identical(partial$linpred_occ, test_out$linpred_occ)
   
   # check non-summary version: 
   test_out <- fitted_flocker(fixture_fit("single"))
@@ -104,4 +107,18 @@ test_that("Omega follows the standard fitted_flocker return shape", {
     dim(one_draw$linpred_Omega),
     dim(one_draw$linpred_occ)
   )
+})
+
+test_that("fitted_flocker restores the reserved brms intercept in new data", {
+  fit <- fixture_fit("single")
+  new_data <- fit$data[1:2, c("uc1", "ec1", "species")]
+  expect_warning(expected <- fitted_flocker(fit, new_data = new_data, draw_ids = 1L), NA)
+  new_data$Intercept <- 1
+  expect_warning(actual <- fitted_flocker(fit, new_data = new_data, draw_ids = 1L), NA)
+  expect_identical(actual, expected)
+
+  new_data$Intercept <- c(2, 3)
+  expect_warning(actual <- fitted_flocker(fit, new_data = new_data, draw_ids = 1L),
+                 "Replacing supplied 'Intercept' values with 1")
+  expect_identical(actual, expected)
 })
