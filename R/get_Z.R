@@ -106,7 +106,7 @@ occupancy_states_from_predictors <- function(
     Z <- get_twolevel_states(components, lik_type, data_object, history_condition, sample)
   } else {
     transitions <- occupancy_transitions(state_lps, lik_type)
-    det <- if (history_condition) boot::inv.logit(det_lp)
+    det <- if (history_condition) inv_logit(det_lp)
     Z <- get_Z_dynamic(
       transitions$init, transitions$colo, transitions$ex,
       history_condition, sample, obs, det
@@ -120,13 +120,13 @@ occupancy_states_from_predictors <- function(
 #' Get unit- and level-two occupancy states for a two-level model
 #' @noRd
 get_twolevel_states <- function(components, lik_type, data_object, history_condition, sample) {
-  psi <- boot::inv.logit(components$occ_lp)
+  psi <- inv_logit(components$occ_lp)
   theta <- if(history_condition) {
-    boot::inv.logit(components$det_lp)
+    inv_logit(components$det_lp)
   } else {
     NULL
   }
-  Omega <- boot::inv.logit(components$Omega_lp)
+  Omega <- inv_logit(components$Omega_lp)
   states <- get_twolevel_states_from_components(
     psi, theta, Omega,
     components$group_id, components$group_known_present,
@@ -178,7 +178,7 @@ get_Z_single <- function(lps, sample, history_condition, obs = NULL){
   }
   
   n_unit <- nrow(lpo)
-  psi_all <- boot::inv.logit(lpo)
+  psi_all <- inv_logit(lpo)
   
   if (!history_condition){
     if(sample) {
@@ -187,7 +187,7 @@ get_Z_single <- function(lps, sample, history_condition, obs = NULL){
       Z <- psi_all
     }
   } else {
-    theta_all <- boot::inv.logit(lps$linpred_det) # lpo must be from flockerdata, since history_condition is TRUE
+    theta_all <- inv_logit(lps$linpred_det) # lpo must be from flockerdata, since history_condition is TRUE
     
     # get emission likelihoods
     el_0 <- el_1 <- new_matrix(psi_all)
@@ -229,7 +229,7 @@ get_Z_single_C <- function(lps, sample, history_condition, obs = NULL){
   }
   
   n_unit <- nrow(lpo)
-  psi_all <- boot::inv.logit(lpo)
+  psi_all <- inv_logit(lpo)
   
   if (!history_condition){
     if(sample) {
@@ -238,7 +238,7 @@ get_Z_single_C <- function(lps, sample, history_condition, obs = NULL){
       Z <- psi_all
     }
   } else {
-    theta_all <- boot::inv.logit(first_column_draw_matrix(lps$linpred_det))
+    theta_all <- inv_logit(first_column_draw_matrix(lps$linpred_det))
     
     # get emission likelihoods
     el_0 <- el_1 <- new_matrix(psi_all)

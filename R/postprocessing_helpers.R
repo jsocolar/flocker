@@ -6,18 +6,18 @@ occupancy_observations <- function(data_object, lik_type) {
 }
 
 occupancy_transitions <- function(state_lps, lik_type) {
-  colo <- boot::inv.logit(state_lps$linpred_col)
+  colo <- inv_logit(state_lps$linpred_col)
   ex <- if (startsWith(lik_type, "multi_colex")) {
-    boot::inv.logit(state_lps$linpred_ex)
+    inv_logit(state_lps$linpred_ex)
   } else {
-    1 - boot::inv.logit(boot::logit(colo) + state_lps$linpred_auto)
+    1 - inv_logit(logit(colo) + state_lps$linpred_auto)
   }
   init <- if (endsWith(lik_type, "_eq")) {
     first_colo <- first_column_draw_matrix(colo)
     first_ex <- first_column_draw_matrix(ex)
     first_colo / (first_colo + first_ex)
   } else {
-    first_column_draw_matrix(boot::inv.logit(state_lps$linpred_occ))
+    first_column_draw_matrix(inv_logit(state_lps$linpred_occ))
   }
   list(init = init, colo = colo, ex = ex)
 }

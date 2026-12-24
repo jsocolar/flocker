@@ -135,7 +135,7 @@ format_occupancy_predictors <- function(
     ) {
   if (response) {
     probabilities <- names(predictors) != "linpred_auto"
-    predictors[probabilities] <- lapply(predictors[probabilities], boot::inv.logit)
+    predictors[probabilities] <- lapply(predictors[probabilities], inv_logit)
   }
   if (summarise) predictors <- lapply(predictors, summarise_fun, CI = CI)
 

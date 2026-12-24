@@ -10,8 +10,8 @@
 #' @return Posterior predictions
 #' @noRd
 posterior_predict_occupancy_single_C <- function(i, prep, ...) {
-  detection <- stats::plogis(brms::get_dpar(prep, "mu", i = i))
-  occupancy <- stats::plogis(brms::get_dpar(prep, "occ", i = i))
+  detection <- inv_logit(brms::get_dpar(prep, "mu", i = i))
+  occupancy <- inv_logit(brms::get_dpar(prep, "occ", i = i))
   trials <- prep$data$vint1[i]
   stats::rbinom(length(detection), 1, occupancy) *
     stats::rbinom(length(detection), trials, detection)
@@ -25,7 +25,7 @@ posterior_predict_occupancy_single_C <- function(i, prep, ...) {
 #' @return Posterior epreds
 #' @noRd
 posterior_epred_occupancy_single_C <- function(prep) {
-  detection <- stats::plogis(brms::get_dpar(prep, "mu"))
-  occupancy <- stats::plogis(brms::get_dpar(prep, "occ"))
+  detection <- inv_logit(brms::get_dpar(prep, "mu"))
+  occupancy <- inv_logit(brms::get_dpar(prep, "occ"))
   sweep(occupancy * detection, 2L, prep$data$vint1, "*")
 }

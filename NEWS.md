@@ -1,5 +1,8 @@
 # flocker 2.0 (development)
 
+* Removed the `boot` dependency and exported `logit()` and `inv_logit()`
+  as wrappers around the corresponding functions in `stats`.
+
 * Preserved fitted correlations between occupancy model components when
   sampling group-level effects for new levels in fitted values, state and
   detection predictions, and log likelihoods.
