@@ -193,6 +193,25 @@ test_that("detection defaults are independent of counts and user priors override
                    nmix_stancode(~ 1, ~ 1, large, prior = custom))
 })
 
+test_that("duplicate user priors are handled by brms", {
+  p <- c(brms::set_prior("normal(0, 1)", class = "Intercept"),
+         brms::set_prior("normal(1, 1)", class = "Intercept", dpar = "mu"))
+  native_error <- tryCatch(
+    brms::make_stancode(y ~ 1, data = data.frame(y = 1:3), prior = p),
+    error = conditionMessage
+  )
+  expect_match(native_error, "Duplicated prior specifications", fixed = TRUE)
+
+  occupancy <- make_flocker_data(matrix(1, 3, 3), quiet = TRUE)
+  counts <- make_nmix_data(matrix(1, 3, 3), quiet = TRUE)
+  expect_error(flocker_stancode(~ 1, ~ 1, occupancy, prior = p),
+               native_error, fixed = TRUE)
+  expect_error(nmix_stancode(~ 1, ~ 1, counts, prior = p),
+               native_error, fixed = TRUE)
+  expect_error(get_nmix_prior(~ 1, ~ 1, counts, prior = p),
+               native_error, fixed = TRUE)
+})
+
 test_that("N-mixture intercept defaults use a unit-balanced count mean and a floor", {
   counts <- rbind(c(10, NA, NA), c(0, 0, 0), c(2, 2, NA))
   ragged <- make_nmix_data(counts, quiet = TRUE)

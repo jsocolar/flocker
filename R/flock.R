@@ -339,42 +339,13 @@ flock_ <- function(output, f_occ, f_det, flocker_data, data2 = NULL,
       prior = prior, ...))
   }
 
-  available <- flocker_fit_code_util("prior", f_use, data = flocker_data$data,
-    data2 = data2, family = family, stanvars = stanvars, threads = threads, ...)
-  # Use brms' parameter table to find the modeled centered intercepts.
-  intercepts <- available$class == "Intercept" & available$nlpar == "" &
-    available$dpar %in% c("", "occ", "colo", "ex", "Omega", "autologistic")
-  available$prior[intercepts] <- ifelse(available$dpar[intercepts] == "autologistic",
-                                        "student_t(3, 3, 2)", "logistic(0, 1)")
-  # Retain the brms default when it already matches the fixed scale.
-  sd_prior <- "student_t(3, 0, 2.5)"
-  sd_rows <- available$class %in% c("sd", "sds", "sdgp") &
-    available$coef == "" & available$group == "" & available$prior != sd_prior
-  available$prior[sd_rows] <- sd_prior
-  lscale <- occupancy_lscale_priors(available, f_use, flocker_data$data, family,
-    metadata, multi_init, data2 = data2, ...)
-  lscale_rows <- lscale != available$prior
-  available$prior <- lscale
-  if (output == "prior") return(available)
+  priors <- occupancy_default_priors(output, f_use, flocker_data$data, family,
+    metadata, multi_init, data2, prior, stanvars, threads, ...)
+  if (output == "prior") return(priors$table)
 
-  defaults <- available[intercepts | sd_rows | lscale_rows, ]
-  if (nrow(defaults)) {
-    defaults <- brms::set_prior(defaults$prior, class = defaults$class,
-                               coef = defaults$coef,
-                               resp = defaults$resp, dpar = defaults$dpar,
-                               nlpar = defaults$nlpar)
-    if (is.null(prior)) {
-      prior <- defaults
-    } else if (inherits(prior, "brmsprior")) {
-      # Use brms' prior keys to detect an override and leave any duplicate
-      # user specifications for brms to validate.
-      overridden <- utils::tail(duplicated(rbind(prior, defaults)), nrow(defaults))
-      prior <- rbind(prior, defaults[!overridden, , drop = FALSE])
-    }
-  }
   out <- flocker_fit_code_util(output, f_use, data = flocker_data$data,
-    data2 = data2, family = family, stanvars = stanvars, threads = threads,
-    prior = prior, ...)
+    data2 = data2, family = family, stanvars = priors$stanvars, threads = threads,
+    prior = priors$prior, ...)
   if (output == "model") {
     attr(out, "class") <- c(attr(out, "class"), "flocker_fit")
     attr(out, "data_type") <- metadata$type

@@ -288,73 +288,11 @@ nmix_ <- function(output, f_abund, f_det, data, data2, prior, threads,
     brms_family <- nmix_poisson_binomial()
     stanvars <- nmix_poisson_binomial_stanvars(auxiliary)
   }
-  available <- brms::get_prior(formula, data = data$data, data2 = data2,
-                               family = brms_family, ...)
-  selected <- available$dpar %in% c("", "abund") & available$nlpar == "" &
-    available$coef == "" & available$group == "" &
-    available$class %in% c("Intercept", "sd", "sds", "sdgp")
-  baseline <- available[selected, ]
-  detection <- baseline$dpar == ""
-  intercept <- baseline$class == "Intercept"
-  # Match the brms logistic-regression scale for detection SDs.
-  baseline$prior[detection & intercept] <- "logistic(0, 1)"
-  baseline$prior[detection & !intercept] <- "student_t(3, 0, 2.5)"
-  if (any(!detection)) {
-    visits <- diff(auxiliary$ff_unit_offsets)
-    unit <- rep.int(seq_along(visits), visits)
-    unit_means <- rowsum(as.numeric(data$data$ff_y), unit, reorder = FALSE)[, 1L] / visits
-    location <- log(max(0.7, 2 * mean(unit_means)))
-    baseline$prior[!detection & intercept] <- sprintf("normal(%.17g, 2)", location)
-
-    # Apply the brms log-link heuristic to one count summary per unit.
-    log_means <- log(ifelse(unit_means == 0, 0.1, unit_means))
-    scale <- max(2.5, round(stats::mad(log_means), 1))
-    baseline$prior[!detection & !intercept] <- sprintf("student_t(3, 0, %.1f)", scale)
-  }
-  defaults <- NULL
-  if (nrow(baseline)) {
-    defaults <- brms::set_prior(baseline$prior, class = baseline$class,
-                               dpar = baseline$dpar)
-  }
-  intercept_defaults <- available$dpar[available$class == "Intercept"]
-  if (!is.null(prior)) {
-    intercept_defaults <- setdiff(intercept_defaults, prior$dpar[prior$class == "Intercept"])
-  }
-  if ("rho" %in% intercept_defaults) {
-    p <- brms::set_prior("flocker_logit_beta(1, 2)", class = "Intercept", dpar = "rho")
-    defaults <- if (is.null(defaults)) p else c(defaults, p)
-    # Include the inverse-logit Jacobian in the logit-scale beta density.
-    stanvars <- stanvars + brms::stanvar(
-      scode = "
-real flocker_logit_beta_lpdf(real eta, real a, real b) {
-  return a * log_inv_logit(eta) + b * log1m_inv_logit(eta) - lbeta(a, b);
-}
-real flocker_logit_beta_rng(real a, real b) {
-  return logit(beta_rng(a, b));
-}",
-      block = "functions")
-  }
-  if ("shape" %in% intercept_defaults) {
-    p <- brms::set_prior("flocker_log_inv_gamma(0.4, 0.3)", class = "Intercept",
-                         dpar = "shape")
-    defaults <- if (is.null(defaults)) p else c(defaults, p)
-    # Simplify inv_gamma_lpdf(exp(eta) | a, b) + eta to avoid overflow at large eta.
-    stanvars <- stanvars + brms::stanvar(
-      scode = "
-real flocker_log_inv_gamma_lpdf(real eta, real a, real b) {
-  return a * log(b) - lgamma(a) - a * eta - b * exp(-eta);
-}
-real flocker_log_inv_gamma_rng(real a, real b) {
-  return -log(gamma_rng(a, b));
-}",
-      block = "functions")
-  }
-  # brms treats mu as an alias for the main parameter when specifying priors.
-  if (!is.null(prior)) prior$dpar[prior$dpar == "mu"] <- ""
-  prior <- if (is.null(defaults)) prior else if (is.null(prior)) defaults else
-    c(defaults, prior, replace = TRUE)
+  priors <- nmix_default_priors(formula, data$data, brms_family,
+    auxiliary$ff_unit_offsets, data2, prior, stanvars, ...)
   args <- c(list(f_use = formula, data = data$data, data2 = data2,
-                 family = brms_family, stanvars = stanvars, prior = prior), dots)
+                 family = brms_family, stanvars = priors$stanvars,
+                 prior = priors$prior), dots)
 
   # Formula transformations can create missing values even in validated inputs.
   # brms must not silently remove visits and invalidate the auxiliary offsets.
@@ -365,18 +303,9 @@ real flocker_log_inv_gamma_rng(real a, real b) {
   }
   if (output == "data") return(standata)
   if (output == "prior") {
-    out <- brms::validate_prior(prior, formula, data = data$data, data2 = data2,
+    out <- brms::validate_prior(priors$prior, formula, data = data$data, data2 = data2,
                                 family = brms_family, ...)
-    custom_priors <- character()
-    if ("shape" %in% intercept_defaults) {
-      custom_priors <- c(custom_priors,
-        "inverse-gamma(0.4, 0.3) on baseline shape = exp(Intercept_shape)")
-    }
-    if ("rho" %in% intercept_defaults) {
-      custom_priors <- c(custom_priors,
-        "triangular(0, 1, 0) on the inverse-logit of the rho intercept")
-    }
-    if (length(custom_priors)) attr(out, "flocker_custom_prior") <- custom_priors
+    attr(out, "flocker_custom_prior") <- priors$custom_prior
     return(out)
   }
   out <- do.call(flocker_fit_code_util, c(list(output = output), args))
