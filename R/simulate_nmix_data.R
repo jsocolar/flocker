@@ -11,15 +11,15 @@
 #'   \code{det_slope_visit}. For beta-binomial detection, also
 #'   supply \code{rho_intercept}, \code{rho_slope_unit}, and
 #'   \code{rho_slope_visit}. These are coefficients for logit overdispersion
-#'   \code{rho = 1 / (1 + kappa)}. For NB2 abundance, also supply \code{alpha_intercept}
-#'   and \code{alpha_slope_unit}; these are coefficients for log inverse
-#'   shape. Abundance uses a log link, detection mean and beta-binomial rho use
-#'   logit links, and alpha uses a log link. Defaults are fixed coefficients, not draws from
+#'   \code{rho = 1 / (1 + kappa)}. For NB2 abundance, also supply \code{shape_intercept}
+#'   and \code{shape_slope_unit}; these are coefficients for log NB2 shape.
+#'   Abundance and NB2 shape use log links; detection mean and beta-binomial
+#'   rho use logit links. Defaults are fixed coefficients, not draws from
 #'   the fitting priors. If omitted, abundance intercept is \code{log(5)},
 #'   abundance slope is 0.3, detection intercept is 0, detection slopes are 0.3,
 #'   beta-binomial rho is \code{logit(1/11)} with zero slopes (equivalent to
-#'   concentration 10), and NB2
-#'   inverse shape is \code{log(0.2)} with zero slope.
+#'   concentration 10), and the NB2 log-shape intercept is \code{log(5)}
+#'   with zero slope.
 #' @param covariates Optional list containing \code{uc1}, a numeric vector of
 #'   length \code{n_pt}, and/or \code{ec1}, a numeric matrix with \code{n_pt} rows
 #'   and \code{n_rep} columns. Omitted covariates are independent standard normals.
@@ -34,13 +34,13 @@
 #'   probability is independently drawn from a beta distribution with mean given
 #'   by the detection formula and overdispersion \code{rho}. For NB2, abundance
 #'   follows a negative-binomial distribution with mean \code{lambda} and
-#'   inverse shape \code{alpha}.
+#'   shape \code{shape}.
 #' @return A list with \code{obs}, \code{unit_covs}, and \code{event_covs} ready
 #'   for \code{make_nmix_data()}, plus realized \code{abundance}, expected
 #'   abundance \code{lambda}, visit detection probabilities \code{detection},
 #'   detection means \code{detection_mean}, beta-binomial overdispersion
-#'   \code{rho} (NULL for other families), NB2 inverse shapes
-#'   \code{alpha} (NULL for other families), coefficients \code{params}, and
+#'   \code{rho} (NULL for other families), NB2 shapes
+#'   \code{shape} (NULL for other families), coefficients \code{params}, and
 #'   complete generated \code{covariates}. For beta-binomial simulation,
 #'   \code{detection} contains the realized visit-specific beta draws;
 #'   \code{detection_mean} contains their formula-based means.
@@ -74,7 +74,7 @@ simulate_nmix_data <- function(n_pt = 200, n_rep = 3,
                 "det_slope_unit", "det_slope_visit",
                 if (beta_binomial) c("rho_intercept", "rho_slope_unit",
                                      "rho_slope_visit"),
-                if (negbin2_binomial) c("alpha_intercept", "alpha_slope_unit"))
+                if (negbin2_binomial) c("shape_intercept", "shape_slope_unit"))
   if (is.null(params)) {
     params <- c(abund_intercept = log(5), abund_slope_unit = .3,
                 det_intercept = 0, det_slope_unit = .3, det_slope_visit = .3)
@@ -83,7 +83,7 @@ simulate_nmix_data <- function(n_pt = 200, n_rep = 3,
                   rho_slope_unit = 0, rho_slope_visit = 0)
     }
     if (negbin2_binomial) {
-      params <- c(params, alpha_intercept = log(.2), alpha_slope_unit = 0)
+      params <- c(params, shape_intercept = log(5), shape_slope_unit = 0)
     }
   }
   if (!is.numeric(params) || length(params) != length(required) ||
@@ -115,16 +115,16 @@ simulate_nmix_data <- function(n_pt = 200, n_rep = 3,
     dimnames(ec1) <- list(units, visits)
     lambda <- exp(params[["abund_intercept"]] + params[["abund_slope_unit"]] * uc1)
     if (any(!is.finite(lambda))) stop("Abundance means must be finite; reduce coefficients or covariate magnitudes.")
-    alpha <- NULL
+    shape <- NULL
     if (negbin2_binomial) {
-      alpha <- exp(params[["alpha_intercept"]] +
-                     params[["alpha_slope_unit"]] * uc1)
-      if (any(!is.finite(alpha) | alpha <= 0)) {
-        stop("NB2 inverse shapes must be finite and positive; reduce coefficients or covariate magnitudes.")
+      shape <- exp(params[["shape_intercept"]] +
+                     params[["shape_slope_unit"]] * uc1)
+      if (any(!is.finite(shape) | shape <= 0)) {
+        stop("NB2 shapes must be finite and positive; reduce coefficients or covariate magnitudes.")
       }
       abundance <- vapply(seq_len(n_pt), function(i) {
-        if (alpha[i] < 1e-8) stats::rpois(1L, lambda[i]) else
-          stats::rnbinom(1L, size = 1 / alpha[i], mu = lambda[i])
+        if (shape[i] > 1e8) stats::rpois(1L, lambda[i]) else
+          stats::rnbinom(1L, size = shape[i], mu = lambda[i])
       }, numeric(1))
     } else {
       abundance <- stats::rpois(n_pt, lambda)
@@ -156,7 +156,7 @@ simulate_nmix_data <- function(n_pt = 200, n_rep = 3,
     obs <- matrix(stats::rbinom(n_pt * n_rep, rep(abundance, n_rep), detection),
                    n_pt, n_rep, dimnames = list(units, visits))
     event <- ec1
-    alpha_matrix <- if (negbin2_binomial) matrix(rep(alpha, n_rep), n_pt, n_rep,
+    shape_matrix <- if (negbin2_binomial) matrix(rep(shape, n_rep), n_pt, n_rep,
       dimnames = list(units, visits)) else NULL
     if (ragged_rep) {
       n_visit <- sample.int(n_rep, n_pt, replace = TRUE)
@@ -164,13 +164,13 @@ simulate_nmix_data <- function(n_pt = 200, n_rep = 3,
       obs[missing] <- event[missing] <- detection[missing] <-
         detection_mean[missing] <- NA_real_
       if (beta_binomial) rho[missing] <- NA_real_
-      if (negbin2_binomial) alpha_matrix[missing] <- NA_real_
+      if (negbin2_binomial) shape_matrix[missing] <- NA_real_
     }
     names(abundance) <- names(lambda) <- units
     list(obs = obs, unit_covs = data.frame(uc1 = uc1, row.names = units),
          event_covs = list(ec1 = event), abundance = abundance, lambda = lambda,
          detection = detection, detection_mean = detection_mean, rho = rho,
-         alpha = alpha_matrix,
+         shape = shape_matrix,
          params = params, family = family,
          covariates = list(uc1 = uc1, ec1 = ec1))
   }

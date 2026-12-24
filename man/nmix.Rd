@@ -18,7 +18,7 @@ nmix(
   family = c("poisson_binomial", "poisson_betabinomial", "negbin2_binomial",
     "negbin2_betabinomial"),
   f_rho = ~1,
-  f_alpha = ~1,
+  f_shape = ~1,
   max_terms = NULL
 )
 
@@ -33,7 +33,7 @@ nmix_stancode(
   family = c("poisson_binomial", "poisson_betabinomial", "negbin2_binomial",
     "negbin2_betabinomial"),
   f_rho = ~1,
-  f_alpha = ~1,
+  f_shape = ~1,
   max_terms = NULL
 )
 
@@ -48,7 +48,7 @@ nmix_standata(
   family = c("poisson_binomial", "poisson_betabinomial", "negbin2_binomial",
     "negbin2_betabinomial"),
   f_rho = ~1,
-  f_alpha = ~1,
+  f_shape = ~1,
   max_terms = NULL
 )
 
@@ -63,7 +63,7 @@ get_nmix_prior(
   family = c("poisson_binomial", "poisson_betabinomial", "negbin2_binomial",
     "negbin2_betabinomial"),
   f_rho = ~1,
-  f_alpha = ~1,
+  f_shape = ~1,
   max_terms = NULL
 )
 }
@@ -83,7 +83,7 @@ not currently supported.}
 parameter (omit \code{dpar}); abundance uses \code{dpar = "abund"};
 beta-binomial overdispersion uses \code{dpar = "rho"}. User-supplied
 priors for \code{rho} act on its logit predictor.
-The NB2 inverse shape uses \code{dpar = "alpha"}; user-supplied brms
+The NB2 shape uses \code{dpar = "shape"}; user-supplied brms
 priors for this parameter act on its log-link scale.}
 
 \item{threads}{Must be NULL; threading is not currently supported.}
@@ -98,14 +98,13 @@ default), \code{"poisson_betabinomial"}, \code{"negbin2_binomial"}, or
 \item{f_rho}{An optional one-sided formula for the logit of beta-binomial
 overdispersion \code{rho = 1 / (1 + kappa)}. It is used only with
 a beta-binomial detection family and defaults to an intercept-only
-model. When omitted, baseline rho gets a triangular prior; when supplied,
-brms regression prior defaults apply. Detection shapes are
+model. The centered intercept receives the same default prior with an
+omitted or explicit formula. Detection shapes are
 \code{alpha = p * (1 - rho) / rho} and
 \code{beta = (1 - p) * (1 - rho) / rho}, where
 \code{p = plogis(f_det)}.}
 
-\item{f_alpha}{A one-sided formula for log NB2 inverse shape
-(\code{alpha = 1 / phi}). It is used only with
+\item{f_shape}{A one-sided formula for log NB2 shape. It is used only with
 an NB2 abundance family and defaults to an intercept-only model.}
 
 \item{max_terms}{Maximum number of abundance values summed per unit for the
@@ -126,30 +125,46 @@ Fit Poisson or negative-binomial abundance with binomial or beta-binomial detect
 \details{
 Autoregressive terms are not supported.
 
-  Detection intercepts and group/spline standard deviations default to
-  \code{student_t(3, 0, 2.5)}, independently of observed counts. For the
-  beta-binomial family, the omitted \code{f_rho} formula gives baseline
-  \code{rho} a triangular prior on (0, 1), with mode at zero and density
-  \code{2 * (1 - rho)}. If \code{f_rho} is supplied, its intercept,
-  coefficients, and group/spline standard deviations use brms defaults.
+  The centered detection intercept defaults to \code{logistic(0, 1)}
+  on the logit scale. Detection group, spline, and Gaussian-process
+  standard deviations default to a half-Student-t with 3 degrees of
+  freedom and scale 2.5, as in brms logistic regression. For beta-binomial
+  families, the inverse-logit of the centered \code{f_rho} intercept has
+  a triangular (Beta(1, 2)) prior with density \code{2 * (1 - rho)}.
+  Other rho regression priors use brms defaults.
   Standard deviations are positive.
-  NB2 inverse shape \code{alpha} has a half-\emph{t}(3, 0, 1) prior on its
-  baseline value, favoring the Poisson boundary \code{alpha = 0} while
-  allowing substantial overdispersion. Its formula uses a log link. Slopes
-  and group/spline standard deviations use brms defaults unless overridden.
-  The formula must
-  include an intercept; the half-t applies to baseline alpha at centered
-  covariate values.
-  Other defaults come from brms; in particular, the abundance intercept has
-  a flat prior. Supply \code{prior} to override brms priors and inspect them
-  with \code{get_nmix_prior()}. That helper attaches descriptions of the
-  custom rho and alpha baseline priors as the \code{flocker_custom_prior}
+  NB2 abundance has variance \code{lambda + lambda^2 / shape} and
+  approaches Poisson abundance as shape increases. The exponential of
+  the centered \code{f_shape} intercept has an inverse-gamma(0.4, 0.3)
+  prior, matching the brms default for constant NB2 shape. This applies
+  whether the formula is omitted or supplied explicitly. Other shape
+  regression priors use brms defaults.
+  For rho and shape, the intercept defaults apply to brms's
+  \code{Intercept} class. With \code{center = FALSE} or
+  \code{0 + Intercept}, set a prior on the intercept coefficient using
+  \code{class = "b"}, \code{coef = "Intercept"}, and the corresponding
+  \code{dpar}.
+  The centered abundance intercept has a normal prior on the log scale
+  with standard deviation 2 and location equal to the log of the larger
+  of 0.7 and twice the mean observed count. The count mean weights each
+  observed visit by the inverse of its unit's number of observed visits,
+  so each closure unit contributes equally. This gives baseline mean
+  abundance a lognormal prior at centered covariate values, with any
+  offsets and group-level deviations set to zero.
+  Abundance group, spline, and Gaussian-process standard deviations
+  use the brms log-link scale rule on the mean observed count in each
+  closure unit. Their prior is half-Student-t with 3 degrees of freedom
+  and scale given by the median absolute deviation of the log unit means,
+  rounded to one decimal place with a lower bound of 2.5. Zero means are
+  replaced by 0.1 before taking the log for this calculation.
+  Supply \code{prior} to override defaults and inspect them with
+  \code{get_nmix_prior()}. That helper attaches descriptions of the
+  custom rho and shape baseline priors as the \code{flocker_custom_prior}
   attribute.
 
-  The custom families use identity links internally for detection, logit-rho,
-  and abundance predictors. NB2 alpha uses a log link, with the combined
-  beta-binomial family transforming it inside the likelihood. Native brms
-  linear-predictor output therefore remains on those scales. Use
+  The custom families pass linear predictors to the likelihood on the
+  logit scale for detection and rho, and on the log scale for abundance
+  and NB2 shape. Use
   \code{fitted_nmix()} for
   fitted parameters, \code{get_N()} for latent abundance, and
   \code{predict_nmix()} for replicated visit counts. Use

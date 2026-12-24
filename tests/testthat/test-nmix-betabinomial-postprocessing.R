@@ -22,7 +22,7 @@ test_that("beta-binomial N-mixture uses rho and its triangular prior", {
     "nmix_poisson_betabinomial_lpmf(Y | mu, rho, abund, ff_unit_offsets, ff_max_count, ff_sum_count, ff_log_factorial, ff_max_terms)",
     fixed = TRUE)
   expect_match(code,
-    "log_inv_logit(Intercept_rho) + 2 * log1m_inv_logit(Intercept_rho)",
+    "flocker_logit_beta_lpdf(Intercept_rho | 1, 2)",
     fixed = TRUE)
   expect_true(rstan::stanc(model_code = code)$status)
   stan_data <- nmix_standata(~ 1, ~ 1, data,
@@ -33,10 +33,44 @@ test_that("beta-binomial N-mixture uses rho and its triangular prior", {
     family = "poisson_betabinomial")
   expect_true(any(prior$dpar == "rho" & prior$class == "Intercept"))
   expect_identical(attr(prior, "flocker_custom_prior"),
-    "triangular(0, 1, 0) on baseline rho = inv_logit(Intercept_rho)")
+    "triangular(0, 1, 0) on the inverse-logit of the rho intercept")
   regression_prior <- get_nmix_prior(~ 1, ~ 1, data,
     family = "poisson_betabinomial", f_rho = ~1)
-  expect_null(attr(regression_prior, "flocker_custom_prior"))
+  expect_identical(regression_prior, prior)
+  expect_silent(nmix_stancode(~ 1, ~ 1, data, family = "poisson_betabinomial",
+                              sample_prior = "only"))
+})
+
+test_that("the triangular rho default applies only to the brms Intercept class", {
+  data <- make_nmix_data(rbind(c(2, 1), c(0, 3)),
+    data.frame(x = c(-1, 2)), quiet = TRUE)
+  uncentered <- ~ x
+  attr(uncentered, "center") <- FALSE
+  default <- "flocker_logit_beta(1, 2)"
+  for (family in c("poisson_betabinomial", "negbin2_betabinomial")) {
+    code <- nmix_stancode(~ 1, ~ 1, data, family = family)
+    expect_identical(nmix_stancode(~ 1, ~ 1, data, family = family, f_rho = ~ 1), code)
+    centered <- get_nmix_prior(~ 1, ~ 1, data, family = family, f_rho = ~ x)
+    expect_identical(with(centered, prior[dpar == "rho" & class == "Intercept"]), default)
+    for (f in list(uncentered, ~ 0 + x, ~ 0 + Intercept + x)) {
+      code <- nmix_stancode(~ 1, ~ 1, data, family = family, f_rho = f)
+      expect_false(grepl("flocker_logit_beta", code, fixed = TRUE))
+      p <- get_nmix_prior(~ 1, ~ 1, data, family = family, f_rho = f)
+      expect_true(all(with(p, prior[dpar == "rho" & class == "b"]) == ""))
+    }
+
+    rho <- brms::set_prior("normal(0, 1)", class = "Intercept", dpar = "rho")
+    code <- nmix_stancode(~ 1, ~ 1, data, family = family, f_rho = ~ x, prior = rho)
+    expect_false(grepl("flocker_logit_beta", code, fixed = TRUE))
+    expect_match(code, "normal_lpdf(Intercept_rho | 0, 1)", fixed = TRUE)
+    rho <- brms::set_prior("normal(0, 1)", class = "b", coef = "Intercept", dpar = "rho")
+    for (f in list(uncentered, ~ 0 + Intercept + x)) {
+      code <- nmix_stancode(~ 1, ~ 1, data, family = family, f_rho = f, prior = rho)
+      expect_false(grepl("flocker_logit_beta", code, fixed = TRUE))
+      expect_match(code, "normal_lpdf(b_rho[1] | 0, 1)", fixed = TRUE)
+      expect_true(rstan::stanc(model_code = code)$status)
+    }
+  }
 })
 
 test_that("beta-binomial likelihood reconstruction agrees with finite sums", {

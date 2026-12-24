@@ -31,9 +31,9 @@ get_N <- function(nmix_fit, draw_ids = NULL, history_condition = TRUE,
   beta_binomial <- any(family %in% c("poisson_betabinomial", "negbin2_betabinomial"))
   negbin2 <- any(family %in% c("negbin2_binomial", "negbin2_betabinomial"))
   components <- if (!history_condition) {
-    if (negbin2) c("abund", "alpha") else "abund"
+    if (negbin2) c("abund", "shape") else "abund"
   } else {
-    c("abund", "det", if (beta_binomial) "rho", if (negbin2) "alpha")
+    c("abund", "det", if (beta_binomial) "rho", if (negbin2) "shape")
   }
   lps <- fitted_nmix(
     nmix_fit, components = components,
@@ -53,12 +53,12 @@ nmix_abundance_from_predictors <- function(nmix_fit, lps, history_condition,
   negbin2 <- any(family %in% c("negbin2_binomial", "negbin2_betabinomial"))
   if (!history_condition) {
     if (negbin2) {
-      alpha <- exp(lps$alpha)
       if (sample) {
         lambda <- exp(out)
+        shape <- exp(lps$shape)
         out[] <- vapply(seq_along(out), function(i) {
-          if (alpha[i] < 1e-8) stats::rpois(1L, lambda[i]) else
-            stats::rnbinom(1L, size = 1 / alpha[i], mu = lambda[i])
+          if (shape[i] > 1e8) stats::rpois(1L, lambda[i]) else
+            stats::rnbinom(1L, size = shape[i], mu = lambda[i])
         }, numeric(1))
       } else {
         out[] <- exp(out)
@@ -87,13 +87,13 @@ nmix_abundance_from_predictors <- function(nmix_fit, lps, history_condition,
         y, lps$abund[u, ], det, rho,
         max_terms = fit_auxiliary$ff_max_terms,
         nunit = nrow(out), sample = sample,
-        log_alpha = if (negbin2) lps$alpha[u, ] else NULL
+        log_alpha = if (negbin2) -lps$shape[u, ] else NULL
       )
       next
     }
     if (negbin2) {
       out[u, ] <- nmix_negbin2_binomial_abundance(
-        y, lps$abund[u, ], det, lps$alpha[u, ], sample = sample,
+        y, lps$abund[u, ], det, -lps$shape[u, ], sample = sample,
         log_coef = auxiliary$ff_log_coef[seq.int(
           auxiliary$ff_coef_offsets[u], auxiliary$ff_coef_offsets[u + 1L] - 1L)]
       )

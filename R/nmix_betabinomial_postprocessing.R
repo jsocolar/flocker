@@ -178,15 +178,21 @@ nmix_betabinomial_abundance <- function(
 
 nmix_betabinomial_log_lik <- function(
     y, log_abundance, det_lp, rho_lp, max_terms, nunit = 1L,
-    log_alpha = NULL) {
+    shape = NULL) {
   if (length(dim(det_lp)) != 2L || length(dim(rho_lp)) != 2L ||
       !identical(dim(det_lp), dim(rho_lp)) ||
       nrow(det_lp) != length(y) || ncol(det_lp) != length(log_abundance)) {
     stop("Detection and rho predictors must be visit-by-draw matrices.")
   }
-  if (!is.null(log_alpha) && length(log_alpha) != length(log_abundance)) {
-    stop("NB2 inverse shape must have one value per draw.")
+  if (!is.null(shape)) {
+    if (length(shape) != length(log_abundance)) {
+      stop("NB2 shape must have one value per draw.")
+    }
+    if (!is.numeric(shape) || any(!is.finite(shape) | shape <= 0)) {
+      stop("NB2 shape must be finite and positive.")
+    }
   }
+  log_alpha <- if (!is.null(shape)) -log(shape)
   vapply(seq_along(log_abundance), function(d) {
     nmix_betabinomial_series(
       y, log_abundance[d], det_lp[, d], rho_lp[, d], max_terms,

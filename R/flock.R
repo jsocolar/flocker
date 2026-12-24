@@ -40,6 +40,29 @@
 #'  to use per chain in within chain parallelization. Currently available only
 #'  with single-season rep-constant models, and must be set to NULL otherwise.
 #' @param ... additional arguments passed to \code{brms::brm()}
+#' @details Centered intercepts for detection, occupancy, colonization,
+#'   extinction, and meta-occupancy (species inclusion in augmented models)
+#'   default to \code{logistic(0, 1)} on the logit scale. This gives each
+#'   baseline probability a uniform prior at the centered predictor values,
+#'   with offsets and group-level deviations set to zero. Use
+#'   \code{brms::set_prior()} with \code{class = "Intercept"} to override
+#'   a default. Omit \code{dpar} for detection, or set it to \code{"occ"},
+#'   \code{"colo"}, \code{"ex"}, or \code{"Omega"} for the other components.
+#'   The centered autologistic intercept defaults to
+#'   \code{student_t(3, 3, 2)} on the log odds-ratio scale relating
+#'   persistence to colonization. Use \code{dpar = "autologistic"} to
+#'   override it.
+#'
+#'   Group-level, spline, and Gaussian-process standard deviations
+#'   (\code{sd}, \code{sds}, and \code{sdgp}) default to a half-Student-t
+#'   prior with 3 degrees of freedom and scale 2.5 on the linear predictor
+#'   scale for all occupancy model components, independently of the packed
+#'   response.
+#'
+#'   Gaussian-process length-scale priors (\code{lscale}) use brms's
+#'   distance calibration at the predictor rows used by each likelihood
+#'   component. Unsurveyed seasons still contribute where their state
+#'   transitions enter the likelihood.
 #' @return a \code{brmsfit} containing the fitted occupancy model. 
 #' @examples
 #' \donttest{
@@ -199,7 +222,7 @@ get_flocker_prior <- function(f_occ=NULL, f_det, flocker_data, data2 = NULL,
 flock_ <- function(output, f_occ, f_det, flocker_data, data2 = NULL, 
                   multiseason = NULL, f_col = NULL, f_ex = NULL, multi_init = NULL, f_auto = NULL,
                   augmented = FALSE, threads = NULL, f_meta = NULL,
-                  ...) {
+                  ..., prior = NULL) {
   validate_no_time_series_terms(list(...)$autocor)
   metadata <- get_flocker_metadata(flocker_data)
   validate_packed_schema(flocker_data)
@@ -257,13 +280,8 @@ flock_ <- function(output, f_occ, f_det, flocker_data, data2 = NULL,
     } else {
       f_use <- brms::bf(f_det_use, f_occ_use)
     }
-    stanvars <- brms::stanvar(
-      scode = make_occupancy_single_lpmf(), block = "functions"
-    )
-    out <- flocker_fit_code_util(
-      output, f_use, data = flocker_data$data, data2 = data2,
-      family = occupancy_single(), stanvars = stanvars, ...
-    )
+    family <- occupancy_single()
+    code <- make_occupancy_single_lpmf()
 
   } else if (metadata$type == "single_C") {
     f_det_use <- set_formula_response(
@@ -274,17 +292,8 @@ flock_ <- function(output, f_occ, f_det, flocker_data, data2 = NULL,
     } else {
       f_use <- brms::bf(f_det_use, f_occ_use)
     }
-    stanvars <- brms::stanvar(
-      scode = make_occupancy_single_C_lpmf(), block = "functions"
-    )
-    out <- flocker_fit_code_util(output, 
-                                 f_use, 
-                                 data = flocker_data$data,
-                                 data2 = data2,
-                                 family = occupancy_single_C(), 
-                                 stanvars = stanvars,
-                                 threads = threads,
-                                 ...)
+    family <- occupancy_single_C()
+    code <- make_occupancy_single_C_lpmf()
   } else if (metadata$type %in% c("twolevel_single", "augmented")) {
     f_det_use <- set_formula_response(
       detection_formula,
@@ -299,9 +308,6 @@ flock_ <- function(output, f_occ, f_det, flocker_data, data2 = NULL,
     family <- if (metadata$type == "augmented") occupancy_augmented() else occupancy_twolevel_single()
     code <- if (metadata$type == "augmented") make_occupancy_augmented_lpmf() else
       make_occupancy_twolevel_single_lpmf()
-    out <- flocker_fit_code_util(output, f_use, data = flocker_data$data,
-      data2 = data2, family = family,
-      stanvars = brms::stanvar(scode = code, block = "functions"), ...)
   } else if (metadata$type == "multi") {
     f_det_use <- set_formula_response(
       detection_formula,
@@ -321,12 +327,25 @@ flock_ <- function(output, f_occ, f_det, flocker_data, data2 = NULL,
     } else {
       if (multi_init == "explicit") occupancy_multi_autologistic() else occupancy_multi_autologistic_eq()
     }
-    stanvars <- brms::stanvar(scode = make_occupancy_multi_lpmf(), block = "functions")
-    out <- flocker_fit_code_util(output, f_use, data = flocker_data$data,
-                                 data2 = data2, family = family, stanvars = stanvars, ...)
+    code <- make_occupancy_multi_lpmf()
   } else {
     stop("Error: unhandled type. This should not happen; please report a bug.")
   }
+
+  stanvars <- brms::stanvar(scode = code, block = "functions")
+  if (output == "data") {
+    return(flocker_fit_code_util(output, f_use, data = flocker_data$data,
+      data2 = data2, family = family, stanvars = stanvars, threads = threads,
+      prior = prior, ...))
+  }
+
+  priors <- occupancy_default_priors(output, f_use, flocker_data$data, family,
+    metadata, multi_init, data2, prior, stanvars, threads, ...)
+  if (output == "prior") return(priors$table)
+
+  out <- flocker_fit_code_util(output, f_use, data = flocker_data$data,
+    data2 = data2, family = family, stanvars = priors$stanvars, threads = threads,
+    prior = priors$prior, ...)
   if (output == "model") {
     attr(out, "class") <- c(attr(out, "class"), "flocker_fit")
     attr(out, "data_type") <- metadata$type

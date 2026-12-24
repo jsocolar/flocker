@@ -1,18 +1,18 @@
 #' Fitted abundance and detection parameters
 #'
-#' Extract abundance, detection, beta-binomial overdispersion, and NB2 inverse
+#' Extract abundance, detection, beta-binomial overdispersion, and NB2
 #' shape parameters from a fitted N-mixture model.
 #' @param nmix_fit A fitted model returned by \code{nmix()}.
 #' @param components Components to return: \code{"abund"} and/or
 #'   \code{"det"}; beta-binomial fits also support \code{"rho"}, and
-#'   NB2 fits support \code{"alpha"}.
+#'   NB2 fits support \code{"shape"}.
 #' @param new_data Optional formatted data from \code{make_nmix_data()}.
 #'   Both model data and data made with \code{newdata_checks = TRUE} are accepted.
 #'   If NULL, use the fitted data.
-#' @param response Return abundance, detection probability, rho, and alpha on
+#' @param response Return abundance, detection probability, rho, and shape on
 #'   their natural scales (TRUE), or their linear predictors (FALSE). For NB2,
-#'   the natural-scale component is inverse shape \code{alpha}; its predictor
-#'   is \code{log(alpha)}.
+#'   the natural-scale component is \code{shape}; its predictor
+#'   is \code{log(shape)}.
 #' @param summarise Return posterior means and credible interval bounds instead
 #'   of individual draws.
 #' @param CI Two probabilities defining the credible interval.
@@ -24,7 +24,7 @@
 #'   to \code{brms::prepare_predictions()}.
 #' @return A named list. \code{abund} is a unit-by-draw matrix; \code{det}
 #'   and, for beta-binomial fits, \code{rho} are unit-by-visit-by-draw
-#'   arrays; for NB2 fits, \code{alpha} is unit-by-draw. Missing visits remain
+#'   arrays; for NB2 fits, \code{shape} is unit-by-draw. Missing visits remain
 #'   NA in visit-level components. With
 #'   \code{summarise = TRUE}, the final dimension instead contains \code{mean} and
 #'   the requested quantiles. Original unit and visit names are preserved, and
@@ -43,7 +43,7 @@ fitted_nmix <- function(nmix_fit, components = c("abund", "det"),
   beta_binomial <- any(family %in% c("poisson_betabinomial", "negbin2_betabinomial"))
   negbin2 <- any(family %in% c("negbin2_binomial", "negbin2_betabinomial"))
   available_components <- c("abund", "det", if (beta_binomial) "rho",
-                            if (negbin2) "alpha")
+                            if (negbin2) "shape")
   if (missing(components) && (beta_binomial || negbin2)) components <- available_components
   components <- match.arg(components, available_components, several.ok = TRUE)
   draw_ids <- validate_fitted_params(
@@ -61,8 +61,7 @@ fitted_nmix <- function(nmix_fit, components = c("abund", "det"),
     sample_new_levels = sample_new_levels, check_response = FALSE
   )
   out <- lapply(components, function(component) {
-    dpar <- switch(component, abund = "abund", det = "mu", rho = "rho",
-                   alpha = "alpha")
+    dpar <- if (component == "det") "mu" else component
     lp <- t(brms::posterior_epred(prep, dpar = dpar, nlpar = NULL,
                                   sort = FALSE, scale = "linear", summary = FALSE))
     format_nmix_fitted(lp, component, metadata, response, summarise, CI, draw_ids)
@@ -75,13 +74,13 @@ format_nmix_fitted <- function(lp, component, metadata, response, summarise, CI,
                                 draw_ids) {
   if (response) {
     lp <- switch(component, abund = exp(lp), det = inv_logit(lp),
-                 rho = inv_logit(lp), alpha = exp(lp))
+                 rho = inv_logit(lp), shape = exp(lp))
   }
   values <- if (summarise) as.matrix(summarise_fun(lp, CI)) else lp
   unit_names <- metadata$original_dimnames[[1L]]
   if (is.null(unit_names)) unit_names <- paste0("site_", seq_len(metadata$original_dim[1L]))
   dn <- list(unit_names)
-  if (component %in% c("abund", "alpha")) {
+  if (component %in% c("abund", "shape")) {
     positions <- metadata$unit_start
   } else {
     positions <- metadata$original_to_packed

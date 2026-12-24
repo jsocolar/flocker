@@ -14,15 +14,39 @@
   single-season rep-constant models. `predict_flocker()` now marks unsampled
   visits as missing for these models.
 
+* Centered intercepts for detection, occupancy, colonization, extinction, and
+  meta-occupancy now default to `logistic(0, 1)` on the logit scale,
+  independently of the packed response.
+
+* The centered autologistic intercept now defaults to `student_t(3, 3, 2)`
+  with 3 degrees of freedom, location 3, and scale 2 on the log odds-ratio scale.
+
+* Occupancy group-level, spline, and Gaussian-process standard deviations
+  (`sd`, `sds`, and `sdgp`) use a half-Student-t prior with 3 degrees of
+  freedom and a fixed scale of 2.5, independently of the packed response.
+
+* Occupancy Gaussian-process length scales use brms distance calibration on
+  the predictor rows used by each likelihood component.
+
+* N-mixture centered detection intercepts default to `logistic(0, 1)`.
+  Baseline mean abundance has a lognormal prior with log-scale SD 2 and
+  median `max(0.7, 2 * mean count)`. Each closure unit contributes equally
+  to the mean count regardless of its number of visits.
+
+* N-mixture detection SD priors (`sd`, `sds`, and `sdgp`) match brms
+  logistic regression. Abundance SD priors use the brms log-link rule
+  applied to mean observed counts per closure unit.
+
 * Added `negbin2_betabinomial` N-mixtures, combining NB2 abundance with
   visit-specific beta-binomial detection. Fitting, simulation, and
-  post-processing use the existing `f_alpha` and `f_rho` formulas. The
+  post-processing use the existing `f_shape` and `f_rho` formulas. The
   adaptive sum uses a bound for the NB2 tail and accepts `max_terms`.
 
 * Added exact NB2-binomial N-mixture likelihoods using the Haines
-  falling-factorial marginalization, with inverse shape `alpha = 1 / phi` and
-  `f_alpha` distributional regression. Post-processing and simulation support
-  are included; the default prior on baseline alpha is half-t(3, 0, 1).
+  falling-factorial marginalization, with `f_shape` distributional regression
+  for log NB2 shape. Both NB2 variants use an inverse-gamma(0.4, 0.3) prior
+  on baseline shape when the formula has a centered intercept, matching the
+  brms prior for constant NB2 shape.
 
 * Occupancy likelihoods now use local block lengths, allowing contiguous slices
   of complete units, series, or second-level groups to be evaluated independently.
@@ -31,8 +55,9 @@
 
 * Added adaptively truncated Poisson beta-binomial N-mixture fitting via
   `nmix(..., family = "poisson_betabinomial")`, with an `f_rho` formula for
-  the logit beta-binomial overdispersion and a triangular prior on baseline rho
-  when `f_rho` is omitted. Supplying `f_rho` uses brms regression prior defaults.
+  the logit beta-binomial overdispersion and a triangular prior on the
+  inverse-logit of its centered intercept, whether the formula is omitted
+  or supplied.
   `fitted_nmix()`, `predict_nmix()`, `get_N()`, `log_lik_nmix()`, and the LOO
   helpers support this family.
 

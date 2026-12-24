@@ -494,6 +494,13 @@ names of the parameters and their default priors can be displayed prior to
 model fitting using `get_flocker_prior()` which is a drop-in replacement for 
 `brms::get_prior()`.
 
+Centered intercepts for detection, occupancy, colonization, extinction, and
+meta-occupancy (species inclusion in augmented models) default to
+`logistic(0, 1)`. This gives each baseline probability a uniform prior when
+offsets and group-level deviations are zero. To override a default, use
+`class = "Intercept"` and omit `dpar` for detection, or specify `"occ"`,
+`"colo"`, `"ex"`, or `"Omega"` for the other components.
+
 ```{r prior-summary}
 get_flocker_prior(
   f_occ = ~ uc1 + (1 + uc1 | species),

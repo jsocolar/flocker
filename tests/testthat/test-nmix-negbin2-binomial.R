@@ -43,30 +43,59 @@ test_that("NB2-binomial R likelihood matches direct abundance sums", {
   expect_equal(actual_mean, expected_mean, tolerance = 1e-10)
 })
 
-test_that("NB2 Stan family uses alpha and the half-t prior", {
+test_that("NB2 Stan family uses shape and the inverse-gamma prior", {
   d <- make_nmix_data(rbind(c(1, 0, 1), c(0, 1, NA)),
     data.frame(x = c(-1, 1)), quiet = TRUE)
   code <- nmix_stancode(~ x, ~ 1, d, family = "negbin2_binomial")
-  expect_match(code, "nmix_negbin2_binomial_lpmf(Y | mu, alpha, abund,", fixed = TRUE)
+  expect_match(code, "nmix_negbin2_binomial_lpmf(Y | mu, shape, abund,", fixed = TRUE)
   expect_match(code,
-    "student_t_lpdf(exp(Intercept_alpha) | 3, 0, 1) + Intercept_alpha + log(2)",
+    "flocker_log_inv_gamma_lpdf(Intercept_shape | 0.4, 0.3)",
     fixed = TRUE)
   expect_true(rstan::stanc(model_code = code)$status)
   standata <- nmix_standata(~ x, ~ 1, d, family = "negbin2_binomial")
   expect_equal(as.vector(standata$ff_log_coef), d$auxiliary$ff_log_coef)
   slope_code <- nmix_stancode(~ x, ~ 1, d, family = "negbin2_binomial",
-                              f_alpha = ~ x)
+                              f_shape = ~ x)
   expect_true(rstan::stanc(model_code = slope_code)$status)
   prior_table <- get_nmix_prior(~ x, ~ 1, d, family = "negbin2_binomial")
   expect_identical(attr(prior_table, "flocker_custom_prior"),
-    "half-t(3, 0, 1) on baseline alpha = exp(Intercept_alpha)")
+    "inverse-gamma(0.4, 0.3) on baseline shape = exp(Intercept_shape)")
   grouped <- make_nmix_data(rbind(c(0, 1), c(1, 0), c(2, 1), c(0, 0)),
     data.frame(g = factor(c("a", "a", "b", "b"))), quiet = TRUE)
   grouped_code <- nmix_stancode(~ 1, ~ 1, grouped,
-    family = "negbin2_binomial", f_alpha = ~ 1 + (1 | g))
+    family = "negbin2_binomial", f_shape = ~ 1 + (1 | g))
   expect_true(rstan::stanc(model_code = grouped_code)$status)
-  expect_error(nmix_standata(~ x, ~ 1, d, family = "negbin2_binomial",
-                             f_alpha = ~ 0 + x), "must include an intercept")
+})
+
+test_that("the inverse-gamma shape default applies only to the brms Intercept class", {
+  d <- make_nmix_data(rbind(c(1, 0, 1), c(0, 1, NA)),
+    data.frame(x = c(-1, 1)), quiet = TRUE)
+  uncentered <- ~ x
+  attr(uncentered, "center") <- FALSE
+  shape_prior <- "flocker_log_inv_gamma_lpdf(Intercept_shape | 0.4, 0.3)"
+  for (family in c("negbin2_binomial", "negbin2_betabinomial")) {
+    code <- nmix_stancode(~ x, ~ 1, d, family = family)
+    expect_identical(nmix_stancode(~ x, ~ 1, d, family = family, f_shape = ~ 1), code)
+    expect_match(nmix_stancode(~ x, ~ 1, d, family = family, f_shape = ~ x),
+                 shape_prior, fixed = TRUE)
+    code <- nmix_stancode(~ x, ~ 1, d, family = family, f_shape = ~ 0 + x)
+    expect_false(grepl(shape_prior, code, fixed = TRUE))
+    shape_override <- brms::set_prior("normal(0, 1)", class = "Intercept", dpar = "shape")
+    code <- nmix_stancode(~ x, ~ 1, d, family = family, f_shape = ~ x, prior = shape_override)
+    expect_false(grepl(shape_prior, code, fixed = TRUE))
+    expect_match(code, "normal_lpdf(Intercept_shape | 0, 1)", fixed = TRUE)
+    shape_override <- brms::set_prior("normal(0, 1)", class = "b", coef = "Intercept", dpar = "shape")
+    for (f in list(uncentered, ~ 0 + Intercept + x)) {
+      p <- get_nmix_prior(~ x, ~ 1, d, family = family, f_shape = f)
+      expect_identical(with(p, prior[dpar == "shape" & class == "b" & coef == "Intercept"]),
+                       "")
+      expect_false(any(grepl("inverse-gamma", attr(p, "flocker_custom_prior"), fixed = TRUE)))
+      code <- nmix_stancode(~ x, ~ 1, d, family = family, f_shape = f, prior = shape_override)
+      expect_false(grepl(shape_prior, code, fixed = TRUE))
+      expect_match(code, "normal_lpdf(b_shape[1] | 0, 1)", fixed = TRUE)
+      expect_true(rstan::stanc(model_code = code)$status)
+    }
+  }
 })
 
 test_that("compiled NB2-binomial likelihood matches direct sums", {
@@ -83,10 +112,10 @@ test_that("compiled NB2-binomial likelihood matches direct sums", {
       array[ff_nunit] int<lower=0> ff_max_count;
       vector[ff_nunit] ff_log_factorial; vector[ff_ncoef] ff_log_coef;
     }
-    parameters { real lp_alpha; real lp_abund; vector[T] mu; }
+    parameters { real lp_shape; real lp_abund; vector[T] mu; }
     model {
       target += nmix_negbin2_binomial_lpmf(y | mu,
-        rep_vector(exp(lp_alpha), T), rep_vector(lp_abund, T),
+        rep_vector(lp_shape, T), rep_vector(lp_abund, T),
         ff_unit_offsets, ff_coef_offsets, ff_max_count,
         ff_log_factorial, ff_log_coef);
     }")
@@ -107,11 +136,11 @@ test_that("compiled NB2-binomial likelihood matches direct sums", {
       ff_max_count = as.array(auxiliary$ff_max_count),
       ff_log_factorial = as.array(auxiliary$ff_log_factorial),
       ff_log_coef = as.array(auxiliary$ff_log_coef))
-    init <- list(lp_alpha = case$log_alpha, lp_abund = case$log_lambda,
+    init <- list(lp_shape = -case$log_alpha, lp_abund = case$log_lambda,
                  mu = as.array(case$eta))
     fit <- rstan::sampling(model, data = data, algorithm = "Fixed_param",
       chains = 1, iter = 1, warmup = 0, init = list(init), refresh = 0)
-    actual <- rstan::log_prob(fit, c(case$log_alpha, case$log_lambda, case$eta))
+    actual <- rstan::log_prob(fit, c(-case$log_alpha, case$log_lambda, case$eta))
     expected <- do.call(nmix_negbin2_direct, case)
     expect_equal(actual, expected, tolerance = 1e-8)
   }
