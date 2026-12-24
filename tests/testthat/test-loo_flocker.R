@@ -1,40 +1,30 @@
 test_that("loo_flocker works correctly", {
-  suppressWarnings(test_loo <- loo_flocker(fixture_fit("single")))
-  suppressWarnings(test_loo_thinned <- loo_flocker(fixture_fit("single"), 2))
-  suppressWarnings(test_loo_list <- loo_flocker(rep(list(fixture_fit("single")), 2)))
+  fit <- fixture_fit("single")
+  suppressWarnings(test_loo <- loo_flocker(fit))
+  suppressWarnings(test_loo_alt <- loo_flocker(fit, 1))
+  suppressWarnings(test_loo_thinned <- loo_flocker(fit, 2))
+  suppressWarnings(test_loo_list <- loo_flocker(list(first = fit, second = fit)))
   
   # check error
   expect_error(loo_flocker(), "argument \"x\" is missing, with no default")
-  expect_error(loo_flocker(1), "x must be a flocker_fit object or a list of flocker_fit objects")
+  expect_error(loo_flocker(1), "x must be a flocker_fit object or a nonempty list")
+  expect_error(loo_flocker(list()), "x must be a flocker_fit object or a nonempty list")
+  expect_error(loo_flocker(fit, thin = 0), "thin must be a positive integer")
   expect_error(loo_flocker(list(1)), "x is a list, but x\\[\\[1\\]\\] is not a flocker_fit object.")
   expect_error(loo_flocker(list(fixture_fit("single"), 1)), "x is a list, but x\\[\\[2\\]\\] is not a flocker_fit object.")
   
   # check dims
   expect_equal(attributes(test_loo)$dims, c(4, 160))
   expect_equal(attributes(test_loo_thinned)$dims, c(2, 160))
+  expect_identical(test_loo, test_loo_alt)
   
   # check list output
   expect_identical(class(test_loo_list), "list")
+  expect_identical(names(test_loo_list), c("first", "second"))
   expect_identical(test_loo_list[[1]], test_loo_list[[2]])
   expect_identical(test_loo_list[[1]], test_loo)
 })
 
-
-test_that("loo_flocker_onefit works correctly", {
-  # check error
-  expect_error(loo_flocker_onefit(1), "x must be a flocker_fit object")
-  
-  suppressWarnings(test_loo <- loo_flocker_onefit(fixture_fit("single"), thin = NULL))
-  suppressWarnings(test_loo_alt <- loo_flocker_onefit(fixture_fit("single"), thin=1))
-  suppressWarnings(test_loo_thinned <- loo_flocker_onefit(fixture_fit("single"), thin = 2))
-  
-  # check dimensions
-  expect_equal(attributes(test_loo)$dims, c(4, 160))
-  expect_equal(attributes(test_loo_thinned)$dims, c(2, 160))
-  
-  # check thin = NULL specification returns same output 
-  expect_identical(test_loo, test_loo_alt)
-})
 
 test_that("occupancy LOO uses scaled likelihoods and thins each chain", {
   fit <- structure(list(), class = c("brmsfit", "flocker_fit"), data_type = "single")
