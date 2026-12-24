@@ -145,28 +145,19 @@ format_occupancy_predictors <- function(
     dt <- metadata$type
     gp <- get_positions(data_object, unit_level = unit_level)
     out <- lapply(predictors, reshape_fun, gp = gp)
-    dn <- list(
-      paste0("site_", seq_len(dim(out[[1]])[1]))
-    )
-    if(!unit_level) {
-      dn <- append(dn, list(paste0("visit_", seq_len(dim(out[[1]])[2]))))
-      multi_ind <- 3
-    } else {
-      multi_ind <- 2
-    }
-    if(dt == "augmented"){
-      dn <- append(dn, list(paste0("species_", seq_len(dim(out[[1]])[multi_ind]))))
-    }
-    if(dt == "multi"){
-      dn <- append(dn, list(paste0("timestep_", seq_len(dim(out[[1]])[multi_ind]))))
-    }
+    prefixes <- "site"
+    if (!unit_level) prefixes <- c(prefixes, "visit")
+    if (dt == "augmented") prefixes <- c(prefixes, "species")
+    if (dt == "multi") prefixes <- c(prefixes, "timestep")
   } else {
     out <- predictors
-    dn <- list(
-      paste0("row_", seq_len(dim(out[[1]])[1]))
-    )
+    prefixes <- "row"
   }
-  
+
+  shape <- dim(out[[1L]])
+  dn <- lapply(seq_along(prefixes), function(i) {
+    paste0(prefixes[i], "_", seq_len(shape[i]))
+  })
   if (formatted_data && dt %in% c("single", "multi", "augmented")) {
     original_names <- metadata$original_dimnames
     if (dt %in% c("multi", "augmented") && unit_level) original_names <- original_names[c(1, 3)]
@@ -175,12 +166,8 @@ format_occupancy_predictors <- function(
     }
   }
 
-  if(summarise){
-    dn <- append(dn, list(c("mean", paste0("Q", c(min(CI)*100, paste0(max(CI)*100))))))
-  } else {
-    dn <- append(dn, list(paste0("draw_", draw_ids)))
-  }
-  
+  draw_names <- if (summarise) c("mean", paste0("Q", 100 * CI)) else paste0("draw_", draw_ids)
+  dn <- c(dn, list(draw_names))
   for(i in seq_along(out)){
     dimnames(out[[i]]) <- dn
   }
@@ -206,19 +193,9 @@ summarise_fun <- function(x, CI) {
 #' @param gp output of get_positions
 #' @noRd
 reshape_fun <- function(x, gp) {
-  assertthat::assert_that(is.matrix(x) | is.data.frame(x))
-  gp_dim <- dim(gp)
-  if(is.null(gp_dim)) {
-    gp_dim <- length(gp)
-  }
-  ai <- list()
-  for(i in seq_len(ncol(x))) {
-    ai[[i]] <- array(x[,i][gp], dim = gp_dim)
-  }
-  if(ncol(x) > 1) {
-    arr_dim <- length(dim(ai[[1]]))
-    return(abind::abind(ai, along = arr_dim + 1))
-  } else {
-    return(array(ai[[1]], dim = c(dim(ai[[1]]), 1)))
-  }
+  assertthat::assert_that(is.matrix(x) || is.data.frame(x))
+  gp_dim <- if (is.null(dim(gp))) length(gp) else dim(gp)
+  # Apply the packed row index to every draw, retaining singleton dimensions.
+  values <- as.matrix(x)[as.vector(gp), , drop = FALSE]
+  array(values, dim = c(gp_dim, ncol(x)))
 }
