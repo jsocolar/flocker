@@ -303,7 +303,7 @@ flock_ <- function(output, f_occ, f_det, flocker_data, data2 = NULL,
     if (brms::is.brmsformula(f_det)) {
       f_use <- f_det
       f_use$formula <- f_det_use
-      if (is_augmented) f_use <- f_use + brms::lf(Omega ~ 1)
+      if (is_augmented) f_use <- f_use + brms::lf(f_meta_use)
     } else {
       f_use <- brms::bf(f_det_use, f_occ_use, f_meta_use)
     }
