@@ -15,6 +15,7 @@
 #'     `make_flocker_data` provided that `history_condition` is `FALSE` and the 
 #'     occupancy model is a one-level single-season model. Two-level,
 #'     augmented, and multiseason models require a `flocker_data` object.
+#'     With data formatted using `obs = NULL`, set `history_condition = FALSE`.
 #' @param allow_new_levels allow new levels for random effect terms in `new_data`?
 #'     Will error if set to `FALSE` and new levels are provided in `new_data`.
 #' @param sample_new_levels If `new_data` is provided and contains random effect
@@ -43,6 +44,7 @@ get_Z <- function (flocker_fit, draw_ids = NULL, history_condition = TRUE,
     is_one_logical(history_condition),
     msg = "history_condition must be a single logical value"
   )
+  if (history_condition) require_observed_data(new_data, "History conditioning")
   assertthat::assert_that(
     !history_condition | is_flocker_data(new_data) | is.null(new_data),
     msg = "conditioning on observed detection histories while using the `new_data` argument requires passing a `flocker_data` object, not a dataframe"
@@ -64,6 +66,7 @@ get_Z <- function (flocker_fit, draw_ids = NULL, history_condition = TRUE,
     msg = "using the `new_data` argument for a two-level model requires passing a `flocker_data` object, not a dataframe"
   )
   validate_new_data_type(new_data, allow_dataframe = TRUE)
+  new_data <- resolve_augmented_prediction_data(flocker_fit, new_data)
 
   draw_ids <- validate_flocker_draw_ids(flocker_fit, draw_ids)
   components <- params_by_type[[lik_type]]
@@ -97,6 +100,9 @@ occupancy_states_from_predictors <- function(
       get_Z_single(state_lps, sample, history_condition, obs)
     } else {
       get_Z_single_C(state_lps, sample, history_condition, obs)
+    }
+    if (lik_type == "single_C" && is_prediction_data(data_object)) {
+      dimnames(Z) <- dimnames(state_lps$linpred_occ)[c(1, 3)]
     }
   } else if (lik_type %in% c("twolevel_single", "augmented")) {
     components <- format_twolevel_postprocessing(

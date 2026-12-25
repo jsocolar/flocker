@@ -22,10 +22,14 @@ predict_nmix(
 \item{history_condition}{Condition on the observed visit history (TRUE), or
 use the fitted abundance distribution without directly conditioning
 on that history (FALSE). Model parameters always come from the fitted
-posterior, including when this argument is FALSE.}
+posterior, including when this argument is FALSE.
+Data formatted with \code{obs = NULL} require FALSE.}
 
 \item{new_data}{Optional formatted data from \code{make_nmix_data()}.
 Both model data and data made with \code{newdata_checks = TRUE} are accepted.
+Data formatted with \code{obs = NULL} support abundance and shape
+predictions. Detection and beta-binomial dispersion require prediction
+visits. Without prediction visits, the default components omit them.
 If NULL, use the fitted data.}
 
 \item{re_formula}{Group-level effects to include; NULL includes all effects,
@@ -55,9 +59,9 @@ By default, abundance is drawn from its fitted Poisson or NB2
   probability from the fitted beta distribution before drawing the count.
 
   For \code{new_data}, supplied counts are treated as observed histories only
-  when conditioning. To predict at a visit without an observed count, supply
-  a nonmissing placeholder count and use \code{history_condition = FALSE};
-  NA denotes an unsampled visit and remains NA in the output. Model parameters
+  when conditioning. To predict at visits without observed counts, format
+  data with \code{obs = NULL} and event covariates or \code{n_visits}, and use
+  \code{history_condition = FALSE}. Unsampled visits remain NA. Model parameters
   always come from the fitted posterior. Abundance and detection use the same
   jointly prepared effects, including for new group levels.
 }

@@ -36,7 +36,9 @@ FALSE, returns in the shape of the observation matrix/array with NAs for
 missing visits. If TRUE, returns in the shape of the first visit, without
 repeating unit-level values across visits. For multiseason models, this
 also returns values for never-visited units that are not part of a
-trailing block of never-visited units.}
+trailing block of never-visited units.
+For data formatted with `obs = NULL` and no prediction visits,
+unit-level output is automatic and the default components omit detection.}
 
 \item{summarise}{if TRUE, return the expected value and upper and lower bound 
 of the credible interval, otherwise return posterior draws.}

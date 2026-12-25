@@ -5,11 +5,12 @@
 \title{Format single-season N-mixture count data}
 \usage{
 make_nmix_data(
-  obs,
+  obs = NULL,
   unit_covs = NULL,
   event_covs = NULL,
   quiet = FALSE,
-  newdata_checks = FALSE
+  newdata_checks = FALSE,
+  n_visits = NULL
 )
 }
 \arguments{
@@ -17,7 +18,8 @@ make_nmix_data(
 Rows are closure units and columns are repeated visits. NA denotes an
 unsampled visit; missing visits must trail within each row. Every unit
 must have at least one observed visit. At least two columns are required
-unless \code{newdata_checks = TRUE}; the last column cannot be entirely NA.}
+unless \code{newdata_checks = TRUE}; the last column cannot be entirely NA.
+Use \code{obs = NULL} to format prediction targets from covariates alone.}
 
 \item{unit_covs}{An optional data frame with one row per unit, containing
 covariates constant across visits. Missing covariates are not allowed.}
@@ -30,10 +32,16 @@ Missing covariates are allowed only at unsampled visits.}
 
 \item{newdata_checks}{Allow a single visit column and mark the result as
 new data rather than fitting data. All other input checks still apply.}
+
+\item{n_visits}{Optional number of prediction visits when \code{obs = NULL}
+and \code{event_covs} is omitted. Supply one positive integer for all units
+or one per unit. When \code{event_covs} is supplied, all its visit columns
+are used.}
 }
 \value{
 A \code{flocker_data} list containing \code{data}, \code{metadata},
-  and \code{auxiliary}. Metadata identify the model as \code{nmix}.
+  and, when observations are supplied, \code{auxiliary}. Metadata identify
+  the model as \code{nmix}.
 }
 \description{
 Format single-season N-mixture count data
@@ -47,6 +55,9 @@ Observed visits remain separate even without event covariates.
   adaptive beta-binomial likelihood.
   Only single-season, one-level data are supported. This function prepares
   N-mixture data; \code{flock()} continues to accept occupancy data only.
+  With \code{obs = NULL}, unit covariates alone can be used to predict
+  abundance. For visit-level predictions, supply the required event
+  covariates, or \code{n_visits} for models with no event covariates.
 }
 \examples{
 counts <- rbind(c(2, 3, 0), c(0, 1, NA))

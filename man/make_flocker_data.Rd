@@ -5,7 +5,7 @@
 \title{Format data for occupancy model with \code{flock()}.}
 \usage{
 make_flocker_data(
-  obs,
+  obs = NULL,
   unit_covs = NULL,
   event_covs = NULL,
   type = "single",
@@ -13,7 +13,9 @@ make_flocker_data(
   quiet = FALSE,
   newdata_checks = FALSE,
   level2_group = NULL,
-  level2_covs = NULL
+  level2_covs = NULL,
+  n_visits = NULL,
+  species = NULL
 )
 }
 \arguments{
@@ -33,7 +35,8 @@ as names on the third dimension. If omitted, observed species are named
 `pseudospecies[digits]` are reserved for augmented pseudospecies.
    The data must be packed so that, for a given unit (site, site-species, 
 site-timestep, site-species-timestep) all realized visits come before any 
-missing visits (NAs are trailing within their rows).}
+missing visits (NAs are trailing within their rows).
+ Use `obs = NULL` to format prediction targets from covariates alone.}
 
 \item{unit_covs}{If \code{type = "single"} or
   \code{type = "twolevel_single"}, a dataframe of covariates for each
@@ -66,7 +69,7 @@ data-augmentation for never-observed pseudospecies, or
 \code{"twolevel_single"} for a two-level single-season model.}
 
 \item{n_aug}{Number of pseudo-species to augment. Only applicable if 
-\code{type = "augmented"}.}
+\code{type = "augmented"} and observations are supplied.}
 
 \item{quiet}{Hide progress bars and informational messages?}
 
@@ -84,9 +87,20 @@ factor-level order determines the internal group order, and every group
 must be represented in \code{unit_covs}. If omitted, a minimal table is
 constructed from the groups represented in \code{unit_covs}. Only applicable if
 \code{type = "twolevel_single"}.}
+
+\item{n_visits}{Optional number of prediction visits when \code{obs = NULL}
+and \code{event_covs} is omitted.
+Supply a positive integer for all units, one per unit, or a unit-by-season
+matrix for multiseason predictions. When \code{event_covs} is supplied,
+all its visit columns are used.}
+
+\item{species}{Optional character vector of fitted species names to predict
+in the supplied order when \code{type = "augmented"} and \code{obs = NULL}.
+Defaults to the full fitted pool, including pseudospecies.}
 }
 \value{
-A flocker_data list that can be passed as data to \code{flock()}.
+A \code{flocker_data} list for fitting or prediction, depending on
+  the inputs.
 }
 \description{
 Format data for occupancy model with \code{flock()}.
@@ -114,6 +128,15 @@ Added pseudospecies share the observed species' sampling mask and covariates;
 metadata reconstruct the site-by-visit-by-species arrays and species names.
 Setting \code{newdata_checks = TRUE} marks this representation as
 \code{new_data}, which cannot be used for fitting.
+
+With \code{obs = NULL}, supply \code{unit_covs} or \code{event_covs} to
+define the prediction units. For an intercept-only model, a zero-column
+data frame with the desired number of rows can define the units. For
+multiseason models, use one such data frame per season.
+Unit covariates alone are sufficient for unit-level predictions.
+For visit-level predictions, supply the event covariates required by the
+fitted model. For models with no event covariates, specify \code{n_visits}.
+The result is prediction-only and carries no observed histories.
 }
 \examples{
 sfd <- simulate_flocker_data()

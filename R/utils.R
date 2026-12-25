@@ -311,12 +311,51 @@ validate_postprocessing_data <- function(flocker_fit, new_data = NULL) {
   validate_packed_schema(flocker_fit)
   if (is_flocker_data(new_data)) {
     validate_packed_schema(new_data)
-    if (!identical(get_flocker_metadata(new_data)$type,
-                   attr(flocker_fit, "data_type"))) {
+    new_type <- get_flocker_metadata(new_data)$type
+    fit_type <- attr(flocker_fit, "data_type")
+    if (!identical(new_type, fit_type) &&
+        !(is_prediction_data(new_data) && new_type == "single" && fit_type == "single_C")) {
       stop("new_data is formatted for a different model type than flocker_fit")
+    }
+    if (is_prediction_data(new_data) && new_type == "twolevel_single" &&
+        !identical(new_data$metadata$level2_group,
+                   get_flocker_metadata(flocker_fit)$level2_group)) {
+      stop("new_data must use the same level2_group column as the fit.")
     }
   }
   invisible(NULL)
+}
+
+is_prediction_data <- function(x) {
+  is_flocker_data(x) && identical(x$metadata$data_role, "prediction_data")
+}
+
+require_observed_data <- function(x, operation) {
+  if (is_prediction_data(x)) {
+    stop(operation, " requires observed histories. This data was formatted with obs = NULL.",
+         call. = FALSE)
+  }
+}
+
+has_prediction_visits <- function(x) {
+  !is_prediction_data(x) || isTRUE(x$metadata$has_visits)
+}
+
+require_prediction_visits <- function(x) {
+  if (!has_prediction_visits(x)) {
+    stop("Visit-level predictions require event_covs or n_visits when obs = NULL.",
+         call. = FALSE)
+  }
+}
+
+validate_prediction_event_covariates <- function(x, fit, req_vars) {
+  if (!is_prediction_data(x)) return(invisible(NULL))
+  event_vars <- intersect(req_vars, get_flocker_metadata(fit)$event_covs)
+  missing <- setdiff(event_vars, names(x$data))
+  if (length(missing)) {
+    stop("Prediction requires these event_covs: ", paste(missing, collapse = ", "),
+         call. = FALSE)
+  }
 }
 
 validate_packed_schema <- function(x) {
@@ -335,6 +374,10 @@ validate_packed_schema <- function(x) {
     augmented = c("ff_group_size", "ff_unit_size", "ff_Q", "ff_group_Q"),
     single_C = c("ff_n_suc", "ff_n_trial"),
     nmix = c("ff_unit_size", "ff_Q"))
+  if (is_prediction_data(x)) {
+    required <- if (type == "augmented" && is.null(metadata$group_start)) "ff_unit_size" else
+      setdiff(required, c("ff_Q", "ff_group_Q"))
+  }
   if (!identical(metadata$schema_version, 2L) ||
       (!fitted_nmix && !all(required %in% names(x$data)))) {
     stop(paste0("Incompatible ", switch(type, single = "single-season",

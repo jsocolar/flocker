@@ -18,6 +18,9 @@ log_lik_nmix(
 
 \item{new_data}{Optional formatted data from \code{make_nmix_data()}.
 Both model data and data made with \code{newdata_checks = TRUE} are accepted.
+Data formatted with \code{obs = NULL} support abundance and shape
+predictions. Detection and beta-binomial dispersion require prediction
+visits. Without prediction visits, the default components omit them.
 If NULL, use the fitted data.}
 
 \item{draw_ids}{Optional indices of posterior draws to use.}
@@ -44,4 +47,5 @@ Marginal log likelihoods for N-mixture models
 These are marginal likelihoods, not probabilities conditional on
   reconstructed abundance. Missing visits are omitted. For new data, the
   supplied counts are evaluated under the fitted parameter posterior.
+  Observed counts are required.
 }

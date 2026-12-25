@@ -1,0 +1,94 @@
+test_that("covariate-only data distinguish state targets from requested visits", {
+  sites <- data.frame(x = 1:2, row.names = c("oak", "ash"))
+  states <- make_flocker_data(unit_covs = sites)
+  expect_identical(states$metadata$data_role, "prediction_data")
+  expect_false(states$metadata$has_visits)
+  expect_false(any(c("ff_y", "ff_Q") %in% names(states$data)))
+  expect_equal(unname(get_positions(states, unit_level = TRUE)), 1:2)
+  expect_error(flocker_standata(~ 1, ~ x, states), "requires observed histories")
+
+  weather <- matrix(c(3, 4, 7, 8), 2, dimnames = list(NULL, c("am", "pm")))
+  visits <- make_flocker_data(unit_covs = sites, event_covs = list(weather = weather))
+  expect_equal(visits$data$weather, c(3, 7, 4, 8))
+  expect_identical(dimnames(get_positions(visits)), list(c("oak", "ash"), c("am", "pm")))
+  expect_false(anyNA(get_positions(visits)))
+  expect_error(make_flocker_data(unit_covs = sites, event_covs = list(weather = weather),
+                                 n_visits = 2), "Omit n_visits when supplying event_covs")
+  expect_error(make_nmix_data(event_covs = list(weather = weather), n_visits = 2),
+               "Omit n_visits when supplying event_covs")
+  weather[1, 2] <- NA
+  expect_error(make_flocker_data(event_covs = list(weather = weather)), "missing values")
+  expect_error(make_flocker_data(unit_covs = sites, n_visits = 0), "positive integers")
+
+  counts <- make_nmix_data(event_covs = list(weather = matrix(1:3, 1)))
+  expect_equal(dim(get_positions(counts)), c(1, 3))
+  expect_null(counts$auxiliary)
+  expect_error(nmix_standata(~ 1, ~ 1, counts), "requires observed histories")
+})
+
+test_that("state-only predictions skip detection covariates and cannot condition", {
+  fit <- fixture_fit("single")
+  sites <- droplevels(fit$data[1:2, c("uc1", "species")])
+  states <- make_flocker_data(unit_covs = sites)
+  actual <- get_Z(fit, new_data = states, history_condition = FALSE, draw_ids = 1:2)
+  expected <- get_Z(fit, new_data = sites, history_condition = FALSE, draw_ids = 1:2)
+  expect_equal(unname(actual), unname(expected))
+  expect_named(fitted_flocker(fit, new_data = states, draw_ids = 1), "linpred_occ")
+  expect_error(get_Z(fit, new_data = states), "requires observed histories")
+  expect_error(log_lik_flocker(fit, new_data = states), "requires observed histories")
+  expect_error(predict_flocker(fit, new_data = states), "require event_covs or n_visits")
+
+  visits <- make_flocker_data(unit_covs = sites, n_visits = c(1, 2))
+  expect_equal(get_Z(fit, new_data = visits, history_condition = FALSE, draw_ids = 1:2),
+               actual)
+  expect_error(predict_flocker(fit, new_data = visits), "requires these event_covs: ec1")
+  scheduled <- make_flocker_data(unit_covs = sites, event_covs = list(ec1 = matrix(1, 2, 3)))
+  expect_error(predict_flocker(fit, new_data = scheduled, history_condition = TRUE),
+               "requires observed histories")
+  expect_identical(dim(predict_flocker(fit, new_data = scheduled, draw_ids = 1)), c(2L, 3L, 1L))
+
+  constant_fit <- fixture_fit("single_C")
+  constant_sites <- droplevels(constant_fit$data[1:2, c("uc1", "species")])
+  visits <- make_flocker_data(unit_covs = constant_sites, n_visits = c(1, 2))
+  pred <- predict_flocker(constant_fit, new_data = visits, draw_ids = 1)
+  expect_identical(dim(pred), c(2L, 2L, 1L))
+  expect_identical(is.na(pred[, , 1]), array(c(FALSE, FALSE, TRUE, FALSE),
+                                             c(2, 2), dimnames(pred)[1:2]))
+})
+
+test_that("nested models predict new states and retain fitted species effects", {
+  fit <- fixture_fit("aug")
+  sites <- data.frame(uc1 = 0)
+  pool <- make_flocker_data(unit_covs = sites, type = "augmented")
+  subset <- make_flocker_data(unit_covs = sites, type = "augmented",
+                              species = c("pseudospecies2", "observed_species1"))
+  z <- get_Z(fit, new_data = pool, history_condition = FALSE, draw_ids = 1:2)
+  subset_z <- get_Z(fit, new_data = subset, history_condition = FALSE, draw_ids = 1:2)
+  species <- c("pseudospecies2", "observed_species1")
+  expect_equal(subset_z$unit, z$unit[, species, , drop = FALSE])
+  expect_equal(subset_z$level2, z$level2[species, , drop = FALSE])
+  visits <- make_flocker_data(unit_covs = sites, type = "augmented",
+                              species = "pseudospecies2", event_covs = list(ec1 = matrix(1)))
+  expect_identical(dim(predict_flocker(fit, new_data = visits, draw_ids = 1)), c(1L, 1L, 1L, 1L))
+  habitat <- factor(c("wood", "grass"))
+  dim(habitat) <- c(1L, 2L)
+  event_only <- make_flocker_data(type = "augmented", event_covs = list(habitat = habitat),
+                                   species = species)
+  expanded <- resolve_augmented_prediction_data(fit, event_only)
+  expect_identical(expanded$data$habitat, rep(factor(c("wood", "grass")), 2L))
+
+  groups <- make_flocker_data(unit_covs = data.frame(group = factor(c("b", "a"))),
+                               type = "twolevel_single", level2_group = "group", n_visits = 2)
+  fit <- fixture_fit("twolevel")
+  expect_identical(dim(predict_flocker(fit, new_data = groups, draw_ids = 1)), c(2L, 2L, 1L))
+
+  seasons <- list(data.frame(uc1 = 0), data.frame(uc1 = 1))
+  states <- make_flocker_data(unit_covs = seasons, type = "multi")
+  fit <- fixture_fit("multi_colex_ex")
+  expect_identical(dim(get_Z(fit, new_data = states, history_condition = FALSE, draw_ids = 1)),
+                   c(1L, 2L, 1L))
+  visits <- make_flocker_data(unit_covs = seasons, type = "multi",
+                              event_covs = list(ec1 = array(1, c(1, 2, 2))))
+  expect_identical(dim(predict_flocker(fit, new_data = visits, draw_ids = 1)),
+                   c(1L, 2L, 2L, 1L))
+})

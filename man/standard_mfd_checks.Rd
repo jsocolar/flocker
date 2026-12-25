@@ -34,7 +34,8 @@ as names on the third dimension. If omitted, observed species are named
 `pseudospecies[digits]` are reserved for augmented pseudospecies.
    The data must be packed so that, for a given unit (site, site-species, 
 site-timestep, site-species-timestep) all realized visits come before any 
-missing visits (NAs are trailing within their rows).}
+missing visits (NAs are trailing within their rows).
+ Use `obs = NULL` to format prediction targets from covariates alone.}
 
 \item{unit_covs}{If \code{type = "single"} or
   \code{type = "twolevel_single"}, a dataframe of covariates for each
@@ -67,7 +68,7 @@ data-augmentation for never-observed pseudospecies, or
 \code{"twolevel_single"} for a two-level single-season model.}
 
 \item{n_aug}{Number of pseudo-species to augment. Only applicable if 
-\code{type = "augmented"}.}
+\code{type = "augmented"} and observations are supplied.}
 
 \item{quiet}{Hide progress bars and informational messages?}
 

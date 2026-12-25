@@ -7,6 +7,7 @@
 #'   use the fitted abundance distribution without directly conditioning
 #'   on that history (FALSE). Model parameters always come from the fitted
 #'   posterior, including when this argument is FALSE.
+#'   Data formatted with \code{obs = NULL} require FALSE.
 #' @param sample Return integer abundance draws (TRUE), or the conditional mean
 #'   abundance for each parameter draw (FALSE).
 #' @return A unit-by-draw matrix, retaining unit names and singleton
@@ -27,6 +28,7 @@ get_N <- function(nmix_fit, draw_ids = NULL, history_condition = TRUE,
     stop("history_condition must be TRUE or FALSE.")
   }
   if (!is_one_logical(sample)) stop("sample must be TRUE or FALSE.")
+  if (history_condition) require_observed_data(new_data, "History conditioning")
   family <- attr(nmix_fit, "flocker_nmix_family")
   beta_binomial <- any(family %in% c("poisson_betabinomial", "negbin2_betabinomial"))
   negbin2 <- any(family %in% c("negbin2_binomial", "negbin2_betabinomial"))

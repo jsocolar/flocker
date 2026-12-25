@@ -12,6 +12,8 @@
 #' @param new_data Optional new data at which to predict. If `NULL`, predictions
 #'     are given at the data points used for model fitting. Otherwise, must
 #'     be a flocker_data object produced by `make_flocker_data`.
+#'     With `obs = NULL`, specify prediction visits via event covariates or
+#'     `n_visits` and use `history_condition = FALSE`.
 #' @param mixed When `new_data` is not provided, should random effect levels be
 #'     drawn from their posteriors (`FALSE`, the default) or re-sampled from 
 #'     their fitted hyperparameters (`TRUE`). The latter can be useful for mixed
@@ -54,6 +56,9 @@ predict_flocker <- function(flocker_fit, draw_ids = NULL,
     is_one_logical(history_condition),
     msg = "history_condition must be a single logical value"
   )
+  if (history_condition) require_observed_data(new_data, "History conditioning")
+  require_prediction_visits(new_data)
+  new_data <- resolve_augmented_prediction_data(flocker_fit, new_data)
   draw_ids <- validate_flocker_draw_ids(flocker_fit, draw_ids)
   n_iter <- length(draw_ids)
 
@@ -131,12 +136,14 @@ predict_flocker <- function(flocker_fit, draw_ids = NULL,
   
   predictions <- new_array(theta_all, rbinom2(length(theta_all), 1, theta_all * Z_samp_array))
   
-  if (identical(attr(flocker_fit, "data_type"), "single_C")) {
+  if (identical(attr(flocker_fit, "data_type"), "single_C") &&
+      !is_prediction_data(data_object)) {
     missing_visits <- outer(data_object$data$ff_n_trial, seq_len(dim(predictions)[2L]), "<")
     predictions[rep(missing_visits, n_iter)] <- NA
   }
 
-  if (attr(flocker_fit, "data_type") %in% c("single", "multi", "augmented")) {
+  if (is_prediction_data(data_object) ||
+      attr(flocker_fit, "data_type") %in% c("single", "multi", "augmented")) {
     dimnames(predictions) <- dimnames(theta_all)
   }
   predictions

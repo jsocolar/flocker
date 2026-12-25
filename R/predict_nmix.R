@@ -16,9 +16,9 @@
 #'   probability from the fitted beta distribution before drawing the count.
 #'
 #'   For \code{new_data}, supplied counts are treated as observed histories only
-#'   when conditioning. To predict at a visit without an observed count, supply
-#'   a nonmissing placeholder count and use \code{history_condition = FALSE};
-#'   NA denotes an unsampled visit and remains NA in the output. Model parameters
+#'   when conditioning. To predict at visits without observed counts, format
+#'   data with \code{obs = NULL} and event covariates or \code{n_visits}, and use
+#'   \code{history_condition = FALSE}. Unsampled visits remain NA. Model parameters
 #'   always come from the fitted posterior. Abundance and detection use the same
 #'   jointly prepared effects, including for new group levels.
 #' @export
@@ -29,6 +29,8 @@ predict_nmix <- function(nmix_fit, draw_ids = NULL, history_condition = FALSE,
   if (!is_one_logical(history_condition)) {
     stop("history_condition must be TRUE or FALSE.")
   }
+  if (history_condition) require_observed_data(new_data, "History conditioning")
+  require_prediction_visits(new_data)
   lps <- fitted_nmix(
     nmix_fit, response = FALSE, draw_ids = draw_ids, new_data = new_data,
     re_formula = re_formula, allow_new_levels = allow_new_levels,

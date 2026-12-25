@@ -123,6 +123,20 @@ test_that("Poisson-binomial N-mixture models fit through the public interface", 
                1 + exp(new$abund[1, 1]) * plogis(-new$det[1, 1, 1]))
   singleton <- make_nmix_data(matrix(0, 1, 1), newdata_checks = TRUE, quiet = TRUE)
   expect_identical(dim(get_N(fit, new_data = singleton, draw_ids = 1)), c(1L, 1L))
+  targets <- data.frame(row.names = c("a", "b"))
+  abundance_only <- make_nmix_data(unit_covs = targets)
+  expect_equal(get_N(fit, new_data = abundance_only, draw_ids = 1,
+                     history_condition = FALSE), exp(new$abund))
+  expect_named(fitted_nmix(fit, new_data = abundance_only, draw_ids = 1), "abund")
+  expect_error(get_N(fit, new_data = abundance_only), "requires observed histories")
+  expect_error(predict_nmix(fit, new_data = abundance_only), "require event_covs or n_visits")
+  visits_only <- make_nmix_data(unit_covs = targets, n_visits = c(1, 2))
+  counts <- predict_nmix(fit, new_data = visits_only, draw_ids = 1)
+  expect_identical(dim(counts), c(2L, 2L, 1L))
+  expect_true(is.na(counts[1, 2, 1]))
+  expect_error(predict_nmix(fit, new_data = visits_only, history_condition = TRUE),
+               "requires observed histories")
+  expect_error(log_lik_nmix(fit, new_data = visits_only), "requires observed histories")
   for (condition in c(FALSE, TRUE)) {
     predicted <- predict_nmix(fit, draw_ids = ids, history_condition = condition)
     expect_identical(dimnames(predicted), dimnames(fitted$det))

@@ -8,6 +8,9 @@
 #'   NB2 fits support \code{"shape"}.
 #' @param new_data Optional formatted data from \code{make_nmix_data()}.
 #'   Both model data and data made with \code{newdata_checks = TRUE} are accepted.
+#'   Data formatted with \code{obs = NULL} support abundance and shape
+#'   predictions. Detection and beta-binomial dispersion require prediction
+#'   visits. Without prediction visits, the default components omit them.
 #'   If NULL, use the fitted data.
 #' @param response Return abundance, detection probability, rho, and shape on
 #'   their natural scales (TRUE), or their linear predictors (FALSE). For NB2,
@@ -44,7 +47,10 @@ fitted_nmix <- function(nmix_fit, components = c("abund", "det"),
   negbin2 <- any(family %in% c("negbin2_binomial", "negbin2_betabinomial"))
   available_components <- c("abund", "det", if (beta_binomial) "rho",
                             if (negbin2) "shape")
-  if (missing(components) && (beta_binomial || negbin2)) components <- available_components
+  if (missing(components)) {
+    components <- if (has_prediction_visits(new_data)) available_components else
+      intersect(available_components, c("abund", "shape"))
+  }
   components <- match.arg(components, available_components, several.ok = TRUE)
   draw_ids <- validate_fitted_params(
     nmix_fit, new_data, response, summarise, CI, draw_ids
@@ -52,13 +58,25 @@ fitted_nmix <- function(nmix_fit, components = c("abund", "det"),
   object <- if (is.null(new_data)) nmix_fit else new_data
   metadata <- get_flocker_metadata(object)
   prediction_data <- restore_prediction_intercept(object$data, nmix_fit$data)
+  if (any(components %in% c("det", "rho"))) require_prediction_visits(new_data)
+  dpars <- ifelse(components == "det", "mu", components)
+  req_vars <- NULL
+  if (is_prediction_data(new_data)) {
+    formula <- nmix_fit$formula
+    formulas <- c(list(mu = formula$formula), formula$pforms)
+    req_vars <- unique(unlist(lapply(formulas[dpars], function(f) all.vars(f[[3L]])),
+                              use.names = FALSE))
+    # brms interprets NULL as a request to validate all components.
+    req_vars <- as.character(req_vars)
+    if (is.null(re_formula)) validate_prediction_event_covariates(new_data, nmix_fit, req_vars)
+  }
 
   # Prepare once so correlated effects for new levels are sampled jointly
   # across both distributional parameters.
   prep <- brms::prepare_predictions(
     nmix_fit, newdata = prediction_data, draw_ids = draw_ids,
     re_formula = re_formula, allow_new_levels = allow_new_levels,
-    sample_new_levels = sample_new_levels, check_response = FALSE
+    sample_new_levels = sample_new_levels, check_response = FALSE, req_vars = req_vars
   )
   out <- lapply(components, function(component) {
     dpar <- if (component == "det") "mu" else component
