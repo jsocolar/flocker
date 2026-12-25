@@ -21,7 +21,7 @@ test_that("two-level groups contain standalone single-season datasets", {
   }
   args <- list(f_occ = ~ x, f_det = ~ w, f_meta = ~ 1, flocker_data = fd)
   code <- do.call(flocker_stancode, args)
-  expect_true(rstan::stanc(model_code = code)$status)
+  expect_true(check_stan_test_syntax(code))
   sd <- do.call(flocker_standata, args)
   cols <- c("ff_group_size", "ff_unit_size", "ff_Q", "ff_group_Q")
   for (i in seq_along(cols)) expect_equal(as.vector(sd[[paste0("vint", i)]]), fd$data[[cols[i]]])

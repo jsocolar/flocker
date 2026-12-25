@@ -48,3 +48,10 @@ test_that("CRAN skips precede fixture construction", {
   withr::local_envvar(NOT_CRAN = "false")
   expect_condition(fixture_fit("twolevel"), class = "skip")
 })
+
+test_that("fixture fits select the backend for the test environment", {
+  withr::local_envvar(NOT_CRAN = NA_character_)
+  expect_identical(fixture_fit_args("single")$backend, "rstan")
+  Sys.setenv(NOT_CRAN = "true")
+  expect_identical(fixture_fit_args("single")$backend, "stanli")
+})

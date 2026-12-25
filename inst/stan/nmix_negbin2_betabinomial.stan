@@ -51,7 +51,7 @@ real nmix_negbin2_betabinomial_unit_lpmf(
   while (terms_done < max_terms) {
     real log_next;
     if (terms_done == 0) {
-      log_next = neg_binomial_2_log_lpmf(n | log_lambda, shape);
+      log_next = neg_binomial_2_log_lpmf(max_count | log_lambda, shape);
       for (t in 1:n_visit) {
         log_next += lchoose(n, y[t]) + lbeta(y[t] + a[t], n - y[t] + b[t])
                     - lbeta(a[t], b[t]);

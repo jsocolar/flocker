@@ -51,12 +51,12 @@ test_that("NB2 Stan family uses shape and the inverse-gamma prior", {
   expect_match(code,
     "flocker_log_inv_gamma_lpdf(Intercept_shape | 0.4, 0.3)",
     fixed = TRUE)
-  expect_true(rstan::stanc(model_code = code)$status)
+  expect_true(check_stan_test_syntax(code))
   standata <- nmix_standata(~ x, ~ 1, d, family = "negbin2_binomial")
   expect_equal(as.vector(standata$ff_log_coef), d$auxiliary$ff_log_coef)
   slope_code <- nmix_stancode(~ x, ~ 1, d, family = "negbin2_binomial",
                               f_shape = ~ x)
-  expect_true(rstan::stanc(model_code = slope_code)$status)
+  expect_true(check_stan_test_syntax(slope_code))
   prior_table <- get_nmix_prior(~ x, ~ 1, d, family = "negbin2_binomial")
   expect_identical(attr(prior_table, "flocker_custom_prior"),
     "inverse-gamma(0.4, 0.3) on baseline shape = exp(Intercept_shape)")
@@ -64,7 +64,7 @@ test_that("NB2 Stan family uses shape and the inverse-gamma prior", {
     data.frame(g = factor(c("a", "a", "b", "b"))), quiet = TRUE)
   grouped_code <- nmix_stancode(~ 1, ~ 1, grouped,
     family = "negbin2_binomial", f_shape = ~ 1 + (1 | g))
-  expect_true(rstan::stanc(model_code = grouped_code)$status)
+  expect_true(check_stan_test_syntax(grouped_code))
 })
 
 test_that("the inverse-gamma shape default applies only to the brms Intercept class", {
@@ -93,14 +93,13 @@ test_that("the inverse-gamma shape default applies only to the brms Intercept cl
       code <- nmix_stancode(~ x, ~ 1, d, family = family, f_shape = f, prior = shape_override)
       expect_false(grepl(shape_prior, code, fixed = TRUE))
       expect_match(code, "normal_lpdf(b_shape[1] | 0, 1)", fixed = TRUE)
-      expect_true(rstan::stanc(model_code = code)$status)
+      expect_true(check_stan_test_syntax(code))
     }
   }
 })
 
 test_that("compiled NB2-binomial likelihood matches direct sums", {
   skip_on_cran()
-  skip_on_os("windows")
   source <- paste(readLines(system.file("stan", "nmix_negbin2_binomial.stan",
     package = "flocker", mustWork = TRUE)), collapse = "\n")
   code <- paste0("functions {", source, "}
@@ -119,7 +118,7 @@ test_that("compiled NB2-binomial likelihood matches direct sums", {
         ff_unit_offsets, ff_coef_offsets, ff_max_count,
         ff_log_factorial, ff_log_coef);
     }")
-  model <- rstan::stan_model(model_code = code)
+  model <- compile_stan_test_model(code)
   cases <- list(
     list(y = c(2L, 1L, 3L), eta = qlogis(c(.25, .7, .45)),
          log_lambda = log(8), log_alpha = log(.4)),

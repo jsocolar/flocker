@@ -208,7 +208,7 @@ test_that("combined nonlinear specifications survive response replacement", {
   priors <- c(brms::set_prior("normal(0, 1)", nlpar = "a"),
               brms::set_prior("normal(0, 1)", nlpar = "b"))
   code <- flocker_stancode(f_det = f, flocker_data = d, prior = priors)
-  expect_true(rstan::stanc(model_code = code)$status)
+  expect_true(check_stan_test_syntax(code))
   expect_match(code, "nlp_a", fixed = TRUE)
   expect_match(code, "nlp_b", fixed = TRUE)
   f <- brms::bf(det ~ a + b * x, a ~ 1, b ~ 1, occ ~ 1, nl = TRUE) +
@@ -216,5 +216,5 @@ test_that("combined nonlinear specifications survive response replacement", {
   expect_identical(attributes(set_formula_response(f$formula, quote(ff_y))),
                     attributes(f$formula))
   code <- flocker_stancode(f_det = f, flocker_data = d, prior = priors)
-  expect_true(rstan::stanc(model_code = code)$status)
+  expect_true(check_stan_test_syntax(code))
 })

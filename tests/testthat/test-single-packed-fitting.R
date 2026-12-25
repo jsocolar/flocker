@@ -41,7 +41,7 @@ test_that("single-season packing preserves identities and real covariates", {
   expect_equal(unname(sd$X_occ[, "x"]), fd$data$x)
   code <- flocker_stancode(~ x, ~ x + w, fd)
   expect_match(code, make_occupancy_single_lpmf(), fixed = TRUE)
-  expect_true(rstan::stanc(model_code = code)$status)
+  expect_true(check_stan_test_syntax(code))
   # The public combined-formula route uses the same packed input.
   combined <- flocker_standata(f_det = brms::bf(det ~ x + w, occ ~ x), flocker_data = fd)
   expect_equal(combined, sd)

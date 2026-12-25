@@ -56,14 +56,13 @@ test_that("NB2 beta-binomial Stan code uses both distributional parameters", {
                         f_shape = ~ x, f_rho = ~ 1)
   expect_match(code, "nmix_negbin2_betabinomial_lpmf(Y | mu, rho, shape, abund,",
                fixed = TRUE)
-  expect_true(rstan::stanc(model_code = code)$status)
+  expect_true(check_stan_test_syntax(code))
   expect_error(nmix_standata(~ x, ~ 1, data, family = "negbin2_betabinomial",
                              max_terms = 0), "max_terms")
 })
 
 test_that("compiled NB2 beta-binomial likelihood matches direct sums", {
   skip_on_cran()
-  skip_on_os("windows")
   source <- paste(vapply(c("nmix_poisson_betabinomial.stan",
                            "nmix_negbin2_betabinomial.stan"), function(file) {
     paste(readLines(system.file("stan", file, package = "flocker", mustWork = TRUE)),
@@ -80,7 +79,7 @@ test_that("compiled NB2 beta-binomial likelihood matches direct sums", {
         rep_vector(log_shape, T), rep_vector(log_lambda, T),
         offsets, max_count, 20000);
     }")
-  model <- rstan::stan_model(model_code = code)
+  model <- compile_stan_test_model(code)
   for (alpha in c(.1, 2, 8)) {
     y <- c(2L, 0L, 1L)
     mu <- qlogis(c(.3, .6, .2))
@@ -110,11 +109,11 @@ test_that("NB2 beta-binomial simulation retains both parameters", {
 
 test_that("NB2 beta-binomial fits support post-processing", {
   skip_on_cran()
-  skip_on_os("windows")
   data <- make_nmix_data(rbind(c(2, 1), c(0, 2), c(3, 2), c(1, NA),
                                c(0, 1), c(2, 3)), quiet = TRUE)
   # This short fit checks the interface and produces expected sampling warnings.
   fit <- suppressWarnings(nmix(~ 1, ~ 1, data, family = "negbin2_betabinomial",
+              backend = stan_test_backend(),
               chains = 1, iter = 100, warmup = 50, cores = 1, seed = 381,
               refresh = 0, max_terms = 5000))
   components <- fitted_nmix(fit, draw_ids = 1:2)
