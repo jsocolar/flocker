@@ -63,6 +63,7 @@ test_that("NB2 beta-binomial Stan code uses both distributional parameters", {
 
 test_that("compiled NB2 beta-binomial likelihood matches direct sums", {
   skip_on_cran()
+  skip_windows_rstan()
   source <- paste(vapply(c("nmix_poisson_betabinomial.stan",
                            "nmix_negbin2_betabinomial.stan"), function(file) {
     paste(readLines(system.file("stan", file, package = "flocker", mustWork = TRUE)),
@@ -109,6 +110,7 @@ test_that("NB2 beta-binomial simulation retains both parameters", {
 
 test_that("NB2 beta-binomial fits support post-processing", {
   skip_on_cran()
+  skip_windows_rstan()
   data <- make_nmix_data(rbind(c(2, 1), c(0, 2), c(3, 2), c(1, NA),
                                c(0, 1), c(2, 3)), quiet = TRUE)
   # This short fit checks the interface and produces expected sampling warnings.

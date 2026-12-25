@@ -27,7 +27,6 @@ jobs:
 
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
-      NOT_CRAN: "true"
       R_KEEP_PKG_SOURCE: yes
 
     steps:
@@ -40,19 +39,11 @@ jobs:
           r-version: ${{ matrix.config.r }}
           http-user-agent: ${{ matrix.config.http-user-agent }}
           use-public-rspm: true
-          extra-repositories: https://seantalts.r-universe.dev
 
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
-          extra-packages: |
-            any::rcmdcheck
-            any::remotes
-            any::stanli
+          extra-packages: any::rcmdcheck
           needs: check
-
-      - name: Set up the stanli test backend
-        run: Rscript .github/install-stan-test-backend.R
-        shell: bash
 
       - uses: r-lib/actions/check-r-package@v2
         with:

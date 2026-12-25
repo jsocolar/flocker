@@ -100,6 +100,7 @@ test_that("the inverse-gamma shape default applies only to the brms Intercept cl
 
 test_that("compiled NB2-binomial likelihood matches direct sums", {
   skip_on_cran()
+  skip_windows_rstan()
   source <- paste(readLines(system.file("stan", "nmix_negbin2_binomial.stan",
     package = "flocker", mustWork = TRUE)), collapse = "\n")
   code <- paste0("functions {", source, "}

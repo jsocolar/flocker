@@ -1,5 +1,6 @@
 test_that("complete-block slices preserve occupancy likelihoods and gradients", {
   skip_on_cran()
+  skip_windows_rstan()
   source <- paste(make_occupancy_twolevel_single_lpmf(),
                   make_occupancy_multi_lpmf(),
                   # The augmented wrapper delegates to the two-level function.

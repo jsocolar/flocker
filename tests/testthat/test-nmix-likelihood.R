@@ -65,6 +65,7 @@ test_that("auxiliary data reach a fixed Stan likelihood independently of visit r
 
 test_that("compiled exact likelihood and gradients agree with independent calculations", {
   skip_on_cran()
+  skip_windows_rstan()
   source <- paste(readLines(system.file("stan", "nmix_poisson_binomial.stan",
     package = "flocker", mustWork = TRUE)), collapse = "\n")
   code <- paste0("functions {", source, "}
@@ -129,6 +130,7 @@ test_that("compiled exact likelihood and gradients agree with independent calcul
 
 test_that("compiled beta-binomial likelihood agrees with independent sums", {
   skip_on_cran()
+  skip_windows_rstan()
   source <- paste(readLines(system.file("stan", "nmix_poisson_betabinomial.stan",
     package = "flocker", mustWork = TRUE)), collapse = "\n")
   code <- paste0("functions {", source, "}

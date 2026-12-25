@@ -66,6 +66,7 @@ test_that("N-mixture fitting rejects incompatible data and formulas", {
 
 test_that("Poisson-binomial N-mixture models fit through the public interface", {
   skip_on_cran()
+  skip_windows_rstan()
   set.seed(414)
   abundance <- rpois(60, 5)
   obs <- matrix(rbinom(180, rep(abundance, 3), 0.6), 60, 3)

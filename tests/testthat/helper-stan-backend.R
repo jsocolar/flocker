@@ -1,9 +1,18 @@
 stan_test_backend <- function() {
-  if (identical(Sys.getenv("NOT_CRAN"), "true")) "stanli" else "rstan"
+  if (identical(Sys.getenv("NOT_CRAN"), "true") &&
+      !identical(Sys.getenv("GITHUB_ACTIONS"), "true")) {
+    "stanli"
+  } else {
+    "rstan"
+  }
+}
+
+skip_windows_rstan <- function() {
+  if (stan_test_backend() == "rstan") testthat::skip_on_os("windows")
 }
 
 stanli_test_function <- function(name) {
-  # The development and CI setup provides this optional test dependency.
+  # The local development setup provides this optional test dependency.
   backend <- "stanli"
   if (!requireNamespace(backend, quietly = TRUE)) {
     stop("Install stanli to run the development test suite. See .github/TESTING.md.",

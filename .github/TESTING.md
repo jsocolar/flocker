@@ -23,13 +23,10 @@ Fixture generation preserves the caller's random-number state.
 
 ## Running the development suite
 
-Local development tests and the GitHub check and coverage workflows use
-`stanli`. Install it from R-universe and use the same development revision
-of `brms` as CI:
+Local development tests use `stanli`. From a fresh R session in the checkout,
+install the pinned Stanli release, its paired runtime, and development `brms`:
 
 ```r
-install.packages("stanli", repos = c("https://seantalts.r-universe.dev",
-                                    "https://cloud.r-project.org"))
 install.packages("remotes")
 source(".github/install-stan-test-backend.R")
 ```
@@ -42,8 +39,8 @@ Rscript -e 'testthat::test_local()'
 
 For direct calls to `testthat::test_dir()`, set `NOT_CRAN=true`.
 The standalone likelihood and gradient tests use stanli's RStan compatibility
-interface. CRAN and manual R-hub checks use RStan and can run with the release
-version of `brms`. To reproduce that mode from a checkout, use:
+interface. GitHub Actions and CRAN-mode tests use RStan and can run with the
+release version of `brms`. To reproduce the CRAN test tier from a checkout, use:
 
 ```sh
 NOT_CRAN=false Rscript -e 'pkgload::load_all(helpers=FALSE); testthat::test_dir("tests/testthat")'
