@@ -106,8 +106,7 @@ test_that("single-season and two-level GP priors retain observed coordinate geom
   for (fd in list(single_c, single, two, augmented)) {
     meta <- if (identical(fd$metadata$type, "twolevel_single")) ~ gp(z)
     det <- if (identical(fd$metadata$type, "single_C")) ~ gp(x) else ~ gp(w)
-    priors <- get_flocker_prior(~ gp(x), det, fd, f_meta = meta,
-                                augmented = identical(fd$metadata$type, "augmented"))
+    priors <- get_flocker_prior(~ gp(x), det, fd, f_meta = meta)
     scales <- gp_length_rows(priors)
     expect_setequal(scales$dpar, c("", "occ", if (!is.null(meta)) "Omega"))
     expect_identical(scales$prior, rep(reference, nrow(scales)))

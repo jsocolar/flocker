@@ -803,53 +803,50 @@ test_that("validate_flock_params works as expected", {
   flocker_data <- fd_single
   multiseason <- NULL
   multi_init <- NULL
-  augmented <- FALSE
   threads <- NULL
   
   expect_silent(validate_flock_params(f_occ, f_det, flocker_data, multiseason, 
-                                      f_col, f_ex, multi_init, f_auto, augmented, threads))
+                                      f_col, f_ex, multi_init, f_auto, threads))
   
   
   f_occ <- ~ uc1 + ec1
   expect_error(validate_flock_params(f_occ, f_det, flocker_data, multiseason, 
-                                      f_col, f_ex, multi_init, f_auto, augmented, threads))
+                                      f_col, f_ex, multi_init, f_auto, threads))
   
   f_occ <- y ~ uc1
   expect_error(validate_flock_params(f_occ, f_det, flocker_data, multiseason, 
-                                      f_col, f_ex, multi_init, f_auto, augmented, threads))
+                                      f_col, f_ex, multi_init, f_auto, threads))
   
   flocker_data <- fd_single_C
   f_occ <- ~ uc1
   f_det <- ~ uc1
   
   expect_silent(validate_flock_params(f_occ, f_det, flocker_data, multiseason, 
-                                     f_col, f_ex, multi_init, f_auto, augmented, threads))
+                                     f_col, f_ex, multi_init, f_auto, threads))
   
   
   flocker_data <- fd_augmented
   f_det <- ~ uc1 + ec1
-  augmented <- TRUE
   
   expect_silent(validate_flock_params(f_occ, f_det, flocker_data, multiseason, 
-                                      f_col, f_ex, multi_init, f_auto, augmented,
-                                      threads))
+                                      f_col, f_ex, multi_init, f_auto, threads))
   expect_error(
     validate_flock_params(
       f_occ, f_det, flocker_data, multiseason, f_col, f_ex, multi_init,
-      f_auto, augmented, threads, f_meta = ~ 1
+      f_auto, threads, f_meta = ~ 1
     ),
     "f_meta must be NULL for augmented models"
   )
   expect_silent(
     validate_flock_params(
       NULL, brms::bf(det ~ 1, occ ~ 1), flocker_data, multiseason, f_col,
-      f_ex, multi_init, f_auto, augmented, threads
+      f_ex, multi_init, f_auto, threads
     )
   )
   expect_error(
     validate_flock_params(
       NULL, brms::bf(det ~ 1, occ ~ 1, Omega ~ 1), flocker_data, multiseason,
-      f_col, f_ex, multi_init, f_auto, augmented, threads
+      f_col, f_ex, multi_init, f_auto, threads
     ),
     "Do not include an Omega formula"
   )
@@ -857,38 +854,35 @@ test_that("validate_flock_params works as expected", {
   
   flocker_data <- fd_multi
   expect_error(validate_flock_params(f_occ, f_det, flocker_data, multiseason, 
-                                      f_col, f_ex, multi_init, f_auto, augmented, threads))
-  augmented <- FALSE
-  expect_error(validate_flock_params(f_occ, f_det, flocker_data, multiseason, 
-                                     f_col, f_ex, multi_init, f_auto, augmented, threads))
+                                      f_col, f_ex, multi_init, f_auto, threads))
   multiseason <- "colex"
   multi_init <- "explicit"
   expect_error(validate_flock_params(f_occ, f_det, flocker_data, multiseason, 
-                                     f_col, f_ex, multi_init, f_auto, augmented, threads))
+                                     f_col, f_ex, multi_init, f_auto, threads))
   f_col <- ~ uc1
   expect_error(validate_flock_params(f_occ, f_det, flocker_data, multiseason, 
-                                     f_col, f_ex, multi_init, f_auto, augmented, threads))
+                                     f_col, f_ex, multi_init, f_auto, threads))
   f_ex <- ~ uc1
   
   expect_silent(validate_flock_params(f_occ, f_det, flocker_data, multiseason, 
-                                      f_col, f_ex, multi_init, f_auto, augmented, threads))
+                                      f_col, f_ex, multi_init, f_auto, threads))
   
   multiseason <- "autologistic"
   multi_init <- "equilibrium"
   
   expect_error(validate_flock_params(f_occ, f_det, flocker_data, multiseason, 
-                                     f_col, f_ex, multi_init, f_auto, augmented, threads))
+                                     f_col, f_ex, multi_init, f_auto, threads))
   f_auto <- ~ uc1
   expect_error(validate_flock_params(f_occ, f_det, flocker_data, multiseason, 
-                                     f_col, f_ex, multi_init, f_auto, augmented, threads))
+                                     f_col, f_ex, multi_init, f_auto, threads))
   f_auto <- NULL
   f_occ <- NULL
   f_ex <- NULL
   expect_error(validate_flock_params(f_occ, f_det, flocker_data, multiseason, 
-                                     f_col, f_ex, multi_init, f_auto, augmented, threads))
+                                     f_col, f_ex, multi_init, f_auto, threads))
   f_auto <- ~ uc1
   expect_silent(validate_flock_params(f_occ, f_det, flocker_data, multiseason, 
-                                     f_col, f_ex, multi_init, f_auto, augmented, threads))
+                                     f_col, f_ex, multi_init, f_auto, threads))
 })
 
 test_that("two-level formula variables respect their data level", {

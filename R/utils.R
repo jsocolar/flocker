@@ -498,42 +498,39 @@ Z_from_emission <- function(el0, el1, psi_unconditional){
 #' @param f_ex extinction formula
 #' @param multi_init multi_init flag
 #' @param f_auto autologistic formula
-#' @param augmented augmented flag
 #' @param threads threads number
 #' @return silent if parameters are valid
 #' @noRd
 validate_flock_params <- function(f_occ, f_det, flocker_data,
                                   multiseason, f_col, f_ex, multi_init, f_auto,
-                                  augmented, threads, f_meta = NULL) {
+                                  threads, f_meta = NULL) {
   validate_no_time_series_terms(list(f_occ, f_det, f_col, f_ex, f_auto, f_meta))
   # Check that inputs are valid individually
   validate_params_individually(f_occ, f_det, flocker_data,
                                multiseason, f_col, f_ex, multi_init, f_auto,
-                               augmented, threads, f_meta)
+                               threads, f_meta)
   
   metadata <- get_flocker_metadata(flocker_data)
 
   # Check that parameters are valid in combination
   if (metadata$type == "single") {
     validate_param_combos_single(f_occ, f_det, flocker_data, 
-                                 multiseason, f_col, f_ex, multi_init, f_auto,
-                                 augmented)
+                                 multiseason, f_col, f_ex, multi_init, f_auto)
   } else if (metadata$type == "single_C") {
     validate_param_combos_single_C(f_occ, f_det, flocker_data, 
-                                   multiseason, f_col, f_ex, multi_init, f_auto,
-                                   augmented)
+                                   multiseason, f_col, f_ex, multi_init, f_auto)
   } else if (metadata$type == "twolevel_single") {
     validate_param_combos_twolevel_single(f_occ, f_det, flocker_data,
                                    multiseason, f_col, f_ex, multi_init, f_auto,
-                                   augmented, threads, f_meta)
+                                   threads, f_meta)
   } else if (metadata$type == "augmented") {
     validate_param_combos_augmented(f_occ, f_det, flocker_data, 
                                    multiseason, f_col, f_ex, multi_init, f_auto,
-                                   augmented, threads, f_meta)
+                                   threads, f_meta)
   } else {
     validate_param_combos_multi(f_occ, f_det, flocker_data, 
                                 multiseason, f_col, f_ex, multi_init, f_auto,
-                                augmented, threads)
+                                threads)
   }
   if (brms::is.brmsformula(f_det)) {
     validate_unit_formula_variables(f_det$pforms$occ, f_det$pforms$colo,
@@ -579,7 +576,7 @@ validate_no_time_series_terms <- function(x) {
 #' @noRd
 validate_params_individually <- function(f_occ, f_det, flocker_data,
                                          multiseason, f_col, f_ex, multi_init, f_auto,
-                                         augmented, threads, f_meta) {
+                                         threads, f_meta) {
   # Check that formulas are valid and produce informative errors otherwise
   assertthat::assert_that(
     !brms::is.mvbrmsformula(f_det),
@@ -632,7 +629,6 @@ validate_params_individually <- function(f_occ, f_det, flocker_data,
   if(is.null(multi_init2)){multi_init2 <- "NULL"}
   assertthat::assert_that(multiseason2 %in% c("NULL", "colex", "autologistic"))
   assertthat::assert_that(multi_init2 %in% c("NULL", "explicit", "equilibrium"))
-  assertthat::assert_that(is.logical(augmented))
 
   # Check that threads is valid
   assertthat::assert_that(
@@ -692,8 +688,7 @@ validate_meta_formula_variables <- function(f_meta, flocker_data) {
 #' @return silent if parameters are valid
 #' @noRd
 validate_param_combos_single_generic <- function(f_occ, f_det, flocker_data, 
-                                                 multiseason, f_col, f_ex, multi_init, f_auto,
-                                                 augmented) {
+                                                 multiseason, f_col, f_ex, multi_init, f_auto) {
   if(!brms::is.brmsformula(f_det)){
     assertthat::assert_that(
       is_flocker_formula(f_occ), msg = formula_error("occupancy")
@@ -711,12 +706,6 @@ validate_param_combos_single_generic <- function(f_occ, f_det, flocker_data,
     is.null(multi_init),
     msg = "flocker_data formatted for single season but `multi_init` is not NULL."
   )
-  assertthat::assert_that(
-    isFALSE(augmented),
-    msg = paste0("flocker_data not formatted for augmented model, but ",
-                 "`augmented` is not FALSE."
-    )
-  )  
 }
 
 #' Check validity of params passed to `flock` if `type` is `single`
@@ -724,11 +713,9 @@ validate_param_combos_single_generic <- function(f_occ, f_det, flocker_data,
 #' @return silent if parameters are valid
 #' @noRd
 validate_param_combos_single <- function(f_occ, f_det, flocker_data, 
-                                         multiseason, f_col, f_ex, multi_init, f_auto,
-                                         augmented) {
+                                         multiseason, f_col, f_ex, multi_init, f_auto) {
   validate_param_combos_single_generic(f_occ, f_det, flocker_data, 
-                                       multiseason, f_col, f_ex, multi_init, f_auto,
-                                       augmented)
+                                       multiseason, f_col, f_ex, multi_init, f_auto)
 
   assertthat::assert_that(
     all(is.numeric(flocker_data$data$ff_y)) &
@@ -742,11 +729,9 @@ validate_param_combos_single <- function(f_occ, f_det, flocker_data,
 #' @return silent if parameters are valid
 #' @noRd
 validate_param_combos_single_C <- function(f_occ, f_det, flocker_data, 
-                                         multiseason, f_col, f_ex, multi_init, f_auto,
-                                         augmented) {
+                                         multiseason, f_col, f_ex, multi_init, f_auto) {
   validate_param_combos_single_generic(f_occ, f_det, flocker_data, 
-   multiseason, f_col, f_ex, multi_init, f_auto,
-   augmented)
+   multiseason, f_col, f_ex, multi_init, f_auto)
 
   assertthat::assert_that(
     all(flocker_data$data$ff_n_suc >= 0) &
@@ -767,7 +752,7 @@ validate_param_combos_single_C <- function(f_occ, f_det, flocker_data,
 #' @noRd
 validate_param_combos_twolevel_single <- function(f_occ, f_det, flocker_data,
                                          multiseason, f_col, f_ex, multi_init, f_auto,
-                                         augmented, threads, f_meta) {
+                                         threads, f_meta) {
   if(!brms::is.brmsformula(f_det)){
     assertthat::assert_that(
       is_flocker_formula(f_occ), msg = formula_error("occupancy")
@@ -789,12 +774,6 @@ validate_param_combos_twolevel_single <- function(f_occ, f_det, flocker_data,
     msg = "flocker_data formatted for single season but `multi_init` is not NULL."
   )
   assertthat::assert_that(
-    isFALSE(augmented),
-    msg = paste0("flocker_data not formatted for augmented model, but ",
-                 "`augmented` is not FALSE."
-    )
-  )
-  assertthat::assert_that(
     all(is.numeric(flocker_data$data$ff_y)) &
       all(flocker_data$data$ff_y %in% c(0, 1)), 
     msg = "All response elements must be 0, 1, or NA"
@@ -811,7 +790,7 @@ validate_param_combos_twolevel_single <- function(f_occ, f_det, flocker_data,
 #' @noRd
 validate_param_combos_augmented <- function(f_occ, f_det, flocker_data, 
                                          multiseason, f_col, f_ex, multi_init, f_auto,
-                                         augmented, threads, f_meta) {
+                                         threads, f_meta) {
   if(!brms::is.brmsformula(f_det)){
     assertthat::assert_that(
       is_flocker_formula(f_occ), msg = formula_error("occupancy")
@@ -841,12 +820,6 @@ validate_param_combos_augmented <- function(f_occ, f_det, flocker_data,
     msg = "flocker_data formatted for single season but `multi_init` is not NULL."
   )
   assertthat::assert_that(
-    isTRUE(augmented),
-    msg = paste0("flocker_data formatted for augmented model, but ",
-                 "`augmented` is not TRUE."
-    )
-  )  
-  assertthat::assert_that(
     all(is.numeric(flocker_data$data$ff_y)) &
       all(flocker_data$data$ff_y %in% c(0, 1)), 
     msg = "All response elements must be 0, 1, or NA"
@@ -863,13 +836,7 @@ validate_param_combos_augmented <- function(f_occ, f_det, flocker_data,
 #' @noRd
 validate_param_combos_multi <- function(f_occ, f_det, flocker_data, 
                                          multiseason, f_col, f_ex, multi_init, f_auto,
-                                         augmented, threads) {
-  assertthat::assert_that(
-    isFALSE(augmented),
-    msg = paste0("flocker_data not formatted for augmented model, but ",
-                 "`augmented` is not FALSE."
-    )
-  ) 
+                                         threads) {
   assertthat::assert_that(
     isTRUE(multiseason %in% c("colex", "autologistic")),
     msg = "in a multiseason model, `multiseason` must be either 'colex' or 'autologistic'"

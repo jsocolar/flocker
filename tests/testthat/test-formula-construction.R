@@ -48,7 +48,7 @@ test_that("all occupancy families retain local transformations and nested formul
                     combined = "twolevel", dpars = c("occ", "Omega")),
     augmented = list(data = make_flocker_data(multi, unit, event, type = "augmented",
                                               n_aug = 2, quiet = TRUE),
-                      combined = "augmented", dpars = "occ", augmented = TRUE)
+                      combined = "augmented", dpars = "occ")
   )
   # Missing middle seasons outnumber observed visits in the packed response.
   dynamic <- array(NA_real_, c(3, 2, 7))
@@ -70,14 +70,14 @@ test_that("all occupancy families retain local transformations and nested formul
                  autologistic = "f_auto", Omega = "f_meta")
   for (case in cases) {
     args <- c(list(flocker_data = case$data, f_det = specs$det),
-              case[intersect(names(case), c("multiseason", "multi_init", "augmented"))])
+              case[intersect(names(case), c("multiseason", "multi_init"))])
     for (dp in case$dpars) {
       args[[arg_names[[dp]]]] <- if (dp == "Omega") specs$meta else specs$process
     }
     actual <- do.call(flocker_standata, args)
     priors <- do.call(get_flocker_prior, args)
     probability_dpars <- c("", setdiff(case$dpars, "autologistic"),
-                           if (isTRUE(case$augmented)) "Omega")
+                           if (case$data$metadata$type == "augmented") "Omega")
     intercepts <- priors[priors$class == "Intercept", ]
     expect_setequal(intercepts$dpar[intercepts$prior == "logistic(0, 1)"],
                     probability_dpars)

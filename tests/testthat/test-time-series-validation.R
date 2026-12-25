@@ -5,7 +5,7 @@ test_that("time-series terms are rejected in every formula and model type", {
         args <- list(f_occ = ~ 1, f_det = ~ 1,
                      flocker_data = list(type = type), multiseason = NULL,
                      f_col = NULL, f_ex = NULL, multi_init = NULL,
-                     f_auto = NULL, augmented = FALSE, threads = NULL,
+                     f_auto = NULL, threads = NULL,
                      f_meta = NULL)
         args[[name]] <- as.formula(paste0("~ ", term, "(time = t, gr = g)"))
         expect_error(do.call(validate_flock_params, args),

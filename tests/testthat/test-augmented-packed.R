@@ -34,7 +34,7 @@ test_that("augmented formatting is a two-level packing adapter", {
   expect_identical(which(fd$data$ff_group_size > 0L), c(1L, 7L, 13L, 19L))
   expect_equal(as.vector(table(get_unit_group(fd$data))), rep(3L, 4))
   args <- list(f_occ = ~ uc1 + (1 | ff_species), f_det = ~ ec1,
-               flocker_data = fd, augmented = TRUE)
+               flocker_data = fd)
   code <- do.call(flocker_stancode, args)
   expect_true(rstan::stanc(model_code = code)$status)
   sd <- do.call(flocker_standata, args)
