@@ -140,8 +140,10 @@ new_fixture_cache <- function(build, signature, directory = "") {
 
 fixture_fit <- local({
   get <- new_fixture_cache(
-    build = function(name) suppressWarnings(withr::with_seed(1,
-      do.call(flock, fixture_fit_args(name)))),
+    build = function(name) {
+      args <- c(list(flock, flocker_stancode), fixture_fit_args(name))
+      suppressWarnings(withr::with_seed(1, do.call(fit_stan_test_model, args)))
+    },
     signature = fixture_signature,
     directory = Sys.getenv("FLOCKER_TEST_CACHE_DIR", unset = ""))
   function(name) {

@@ -119,7 +119,7 @@ test_that("compiled NB2-binomial likelihood matches direct sums", {
         ff_unit_offsets, ff_coef_offsets, ff_max_count,
         ff_log_factorial, ff_log_coef);
     }")
-  model <- rstan::stan_model(model_code = code)
+  model <- compile_stan_test_model(code)
   cases <- list(
     list(y = c(2L, 1L, 3L), eta = qlogis(c(.25, .7, .45)),
          log_lambda = log(8), log_alpha = log(.4)),

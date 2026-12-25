@@ -71,7 +71,8 @@ test_that("Poisson-binomial N-mixture models fit through the public interface", 
   abundance <- rpois(60, 5)
   obs <- matrix(rbinom(180, rep(abundance, 3), 0.6), 60, 3)
   d <- make_nmix_data(obs, quiet = TRUE)
-  fit <- nmix(~ 1, ~ 1, d, chains = 1, iter = 1200, warmup = 400,
+  fit <- fit_stan_test_model(nmix, nmix_stancode,
+                ~ 1, ~ 1, d, chains = 1, iter = 1200, warmup = 400,
                 seed = 415, refresh = 0, cores = 1,
                 prior = c(brms::set_prior("normal(0, 1.5)", class = "Intercept"),
                           brms::set_prior("normal(1, 2)", class = "Intercept",

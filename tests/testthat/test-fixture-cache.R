@@ -48,3 +48,38 @@ test_that("CRAN skips precede fixture construction", {
   withr::local_envvar(NOT_CRAN = "false")
   expect_condition(fixture_fit("twolevel"), class = "skip")
 })
+
+test_that("compiled Stan cache reuses matching programs and repairs unreadable files", {
+  skip_if_not_installed("rstan")
+  path <- tempfile()
+  on.exit(unlink(path, recursive = TRUE))
+  builds <- 0L
+  compile <- function(args) {
+    model <- sub("[.]stan$", ".rds", args$file)
+    if (!file.exists(model)) {
+      builds <<- builds + 1L
+      Sys.setenv(PKG_CPPFLAGS = "compiler flags set during a build")
+      saveRDS(methods::new("stanmodel"), model)
+    }
+    basename(model)
+  }
+  flags <- Sys.getenv("PKG_CPPFLAGS", unset = NA_character_)
+  first <- with_stan_test_cache("parameters { real x; }", compile, path)
+  expect_identical(builds, 1L)
+  expect_identical(Sys.getenv("PKG_CPPFLAGS", unset = NA_character_), flags)
+  expect_identical(with_stan_test_cache("parameters { real x; }", compile, path), first)
+  expect_identical(builds, 1L)
+  expect_false(identical(
+    with_stan_test_cache("parameters { real y; }", compile, path), first
+  ))
+  writeLines("unreadable", file.path(path, first))
+  expect_identical(with_stan_test_cache("parameters { real x; }", compile, path), first)
+  expect_identical(builds, 3L)
+})
+
+test_that("CRAN and explicitly cold runs bypass the compiled cache", {
+  withr::local_envvar(c(NOT_CRAN = "false", FLOCKER_TEST_STAN_CACHE_DIR = tempfile()))
+  expect_identical(stan_test_cache_dir(), "")
+  Sys.setenv(NOT_CRAN = "true", FLOCKER_TEST_STAN_CACHE_DIR = "")
+  expect_identical(with_stan_test_cache(stop("must not generate code"), identity), list())
+})
