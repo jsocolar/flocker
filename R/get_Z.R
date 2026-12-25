@@ -66,7 +66,7 @@ get_Z <- function (flocker_fit, draw_ids = NULL, history_condition = TRUE,
     msg = "using the `new_data` argument for a two-level model requires passing a `flocker_data` object, not a dataframe"
   )
   validate_new_data_type(new_data, allow_dataframe = TRUE)
-  new_data <- resolve_augmented_prediction_data(flocker_fit, new_data)
+  new_data <- resolve_prediction_data(flocker_fit, new_data)
 
   draw_ids <- validate_flocker_draw_ids(flocker_fit, draw_ids)
   components <- params_by_type[[lik_type]]

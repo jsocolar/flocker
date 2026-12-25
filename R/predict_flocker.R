@@ -58,7 +58,7 @@ predict_flocker <- function(flocker_fit, draw_ids = NULL,
   )
   if (history_condition) require_observed_data(new_data, "History conditioning")
   require_prediction_visits(new_data)
-  new_data <- resolve_augmented_prediction_data(flocker_fit, new_data)
+  new_data <- resolve_prediction_data(flocker_fit, new_data)
   draw_ids <- validate_flocker_draw_ids(flocker_fit, draw_ids)
   n_iter <- length(draw_ids)
 

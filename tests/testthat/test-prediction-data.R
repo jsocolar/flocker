@@ -74,7 +74,7 @@ test_that("nested models predict new states and retain fitted species effects", 
   dim(habitat) <- c(1L, 2L)
   event_only <- make_flocker_data(type = "augmented", event_covs = list(habitat = habitat),
                                    species = species)
-  expanded <- resolve_augmented_prediction_data(fit, event_only)
+  expanded <- resolve_prediction_data(fit, event_only)
   expect_identical(expanded$data$habitat, rep(factor(c("wood", "grass")), 2L))
 
   groups <- make_flocker_data(unit_covs = data.frame(group = factor(c("b", "a"))),

@@ -76,7 +76,7 @@ fitted_flocker <- function(
     flocker_fit, new_data, response, summarise, CI, draw_ids,
     allow_dataframe = TRUE
   )
-  new_data <- resolve_augmented_prediction_data(flocker_fit, new_data)
+  new_data <- resolve_prediction_data(flocker_fit, new_data)
   if (!has_prediction_visits(new_data)) {
     if (missing(components)) components <- setdiff(components, "det")
     unit_level <- TRUE

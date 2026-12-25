@@ -128,7 +128,7 @@ mark_prediction_data <- function(out, has_visits) {
   out
 }
 
-resolve_augmented_prediction_data <- function(fit, new_data) {
+resolve_prediction_data <- function(fit, new_data) {
   if (!is_prediction_data(new_data) || new_data$metadata$type != "augmented") return(new_data)
   metadata <- new_data$metadata
   fit_metadata <- get_flocker_metadata(fit)
