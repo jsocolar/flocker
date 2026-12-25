@@ -35,8 +35,8 @@ new data rather than fitting data. All other input checks still apply.}
 
 \item{n_visits}{Optional number of prediction visits when \code{obs = NULL}
 and \code{event_covs} is omitted. Supply one positive integer for all units
-or one per unit. When \code{event_covs} is supplied, all its visit columns
-are used.}
+or one per unit. When \code{event_covs} is supplied, its nonmissing entries
+define the prediction visits.}
 }
 \value{
 A \code{flocker_data} list containing \code{data}, \code{metadata},
@@ -58,6 +58,8 @@ Observed visits remain separate even without event covariates.
   With \code{obs = NULL}, unit covariates alone can be used to predict
   abundance. For visit-level predictions, supply the required event
   covariates, or \code{n_visits} for models with no event covariates.
+  Use trailing \code{NA}s at the same visit positions in every event
+  covariate to mark unsampled visits. Each unit needs at least one sampled visit.
 }
 \examples{
 counts <- rbind(c(2, 3, 0), c(0, 1, NA))

@@ -92,7 +92,7 @@ constructed from the groups represented in \code{unit_covs}. Only applicable if
 and \code{event_covs} is omitted.
 Supply a positive integer for all units, one per unit, or a unit-by-season
 matrix for multiseason predictions. When \code{event_covs} is supplied,
-all its visit columns are used.}
+its nonmissing entries define the prediction visits.}
 
 \item{species}{Optional character vector of fitted species names to predict
 in the supplied order when \code{type = "augmented"} and \code{obs = NULL}.
@@ -136,6 +136,11 @@ multiseason models, use one such data frame per season.
 Unit covariates alone are sufficient for unit-level predictions.
 For visit-level predictions, supply the event covariates required by the
 fitted model. For models with no event covariates, specify \code{n_visits}.
+With event covariates, use trailing \code{NA}s at the same visit positions
+in every covariate to mark unsampled visits. Single-season units need
+at least one sampled visit each. Multiseason predictions can include
+entirely unsampled seasons as long as there is at least one sampled visit
+in the data. Occupancy predictions are available in unsampled seasons.
 The result is prediction-only and carries no observed histories.
 }
 \examples{

@@ -31,7 +31,7 @@ make_flocker_prediction_data_ <- function(unit_covs, event_covs, type,
   }
   if (!is.null(event_covs)) {
     if (!is.null(n_visits)) {
-      stop("Omit n_visits when supplying event_covs. The event_covs visit dimension sets the number of visits.",
+      stop("Omit n_visits when supplying event_covs. The nonmissing entries in event_covs define the visits.",
            call. = FALSE)
     }
     if (!is_named_list(event_covs) || anyNA(names(event_covs))) {
@@ -75,19 +75,40 @@ make_flocker_prediction_data_ <- function(unit_covs, event_covs, type,
     stop("unit_covs and event_covs must describe the same units and seasons.")
   }
 
-  # Without visits, pack one row per state for occupancy/abundance predictors.
-  if (is.null(n_visits)) n_visits <- if (is.null(event_covs)) 1L else event_dim[2L]
-  if (!is.numeric(n_visits) || !length(n_visits) || anyNA(n_visits) ||
-      any(!is.finite(n_visits) | n_visits < 1 | n_visits > .Machine$integer.max |
-          n_visits != floor(n_visits))) {
-    stop("n_visits must contain positive integers.")
+  if (is.null(event_covs)) {
+    # Without visits, pack one row per state for occupancy/abundance predictors.
+    if (is.null(n_visits)) n_visits <- 1L
+    if (!is.numeric(n_visits) || !length(n_visits) || anyNA(n_visits) ||
+        any(!is.finite(n_visits) | n_visits < 1 | n_visits > .Machine$integer.max |
+            n_visits != floor(n_visits))) {
+      stop("n_visits must contain positive integers.")
+    }
+    if (is.null(dim(n_visits)) && length(n_visits) %in% c(1L, n_unit)) {
+      n_visits <- matrix(n_visits, n_unit, n_season)
+    } else if (!multi || !identical(dim(n_visits), c(n_unit, n_season))) {
+      stop("n_visits must be a scalar, one count per unit, or a unit-by-season matrix for multiseason data.")
+    }
+    n_rep <- max(n_visits)
+    visited <- array(FALSE, c(n_unit, n_rep, n_season))
+    for (season in seq_len(n_season)) {
+      visited[, , season] <- outer(n_visits[, season], seq_len(n_rep), `>=`)
+    }
+  } else {
+    n_rep <- event_dim[2L]
+    visit_mask <- !is.na(as.vector(event_covs[[1L]]))
+    if (any(vapply(event_covs, function(x) !identical(!is.na(as.vector(x)), visit_mask),
+                   logical(1)))) {
+      stop("event_covs must have missing values at the same visit positions.")
+    }
+    if (!any(visit_mask)) stop("event_covs must define at least one sampled visit.")
+    visited <- array(visit_mask, c(n_unit, n_rep, n_season))
+    if (any(!visited[, -n_rep, , drop = FALSE] & visited[, -1L, , drop = FALSE])) {
+      stop("Unsampled visits in event_covs must be trailing within each unit and season.")
+    }
+    if (!multi && any(!visited[, 1L, ])) {
+      stop("event_covs must define at least one sampled visit per unit in single-season data.")
+    }
   }
-  if (is.null(dim(n_visits)) && length(n_visits) %in% c(1L, n_unit)) {
-    n_visits <- matrix(n_visits, n_unit, n_season)
-  } else if (!multi || !identical(dim(n_visits), c(n_unit, n_season))) {
-    stop("n_visits must be a scalar, one count per unit, or a unit-by-season matrix for multiseason data.")
-  }
-  n_rep <- max(n_visits)
   event_dimnames <- dimnames(event_covs[[1L]])
   site_names <- event_dimnames[[1L]]
   if (is.null(site_names) && !is.null(unit_covs) && .row_names_info(unit_tables[[1L]], 1L) > 0L) {
@@ -95,18 +116,13 @@ make_flocker_prediction_data_ <- function(unit_covs, event_covs, type,
   }
   season_names <- if (multi) event_dimnames[[3L]]
   if (multi && is.null(season_names)) season_names <- names(unit_tables)
-  grid <- array(NA_integer_, c(n_unit, n_rep, n_season),
+  grid <- array(ifelse(visited, 0L, NA_integer_), c(n_unit, n_rep, n_season),
                 list(site_names, event_dimnames[[2L]], season_names))
-  for (season in seq_len(n_season)) {
-    grid[, , season] <- ifelse(outer(n_visits[, season], seq_len(n_rep), `>=`), 0L, NA_integer_)
-  }
   if (!multi) grid <- matrix(grid, n_unit, n_rep, dimnames = dimnames(grid)[1:2])
-  if (any(vapply(event_covs, anyNA, logical(1)))) {
-    stop("An event covariate contains missing values at requested prediction visits.")
-  }
 
   out <- switch(type,
-    multi = make_flocker_data_dynamic_(grid, unit_covs, event_covs, newdata_checks = TRUE),
+    multi = make_flocker_data_dynamic_(grid, unit_covs, event_covs, newdata_checks = TRUE,
+                                       retain_all_seasons = TRUE),
     twolevel_single = make_flocker_data_twolevel_single_(
       grid, unit_covs, event_covs, level2_group, level2_covs, newdata_checks = TRUE
     ),

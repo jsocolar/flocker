@@ -2,7 +2,8 @@
 
 * `make_flocker_data()` and `make_nmix_data()` accept `obs = NULL` for
   covariate-only predictions. Supply event covariates or `n_visits` for
-  visit-level predictions. Fitting, history conditioning, and log-likelihood
+  visit-level predictions. Matching trailing `NA`s in the event covariates
+  mark unsampled visits. Fitting, history conditioning, and log-likelihood
   evaluation require data with observed histories.
 
 * Occupancy fitting functions now select the augmented likelihood from

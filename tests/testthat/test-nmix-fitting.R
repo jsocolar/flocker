@@ -134,6 +134,10 @@ test_that("Poisson-binomial N-mixture models fit through the public interface", 
   counts <- predict_nmix(fit, new_data = visits_only, draw_ids = 1)
   expect_identical(dim(counts), c(2L, 2L, 1L))
   expect_true(is.na(counts[1, 2, 1]))
+  weather <- matrix(c(1, 1, NA, 1), 2)
+  event_visits <- make_nmix_data(unit_covs = targets, event_covs = list(weather = weather))
+  event_counts <- predict_nmix(fit, new_data = event_visits, draw_ids = 1)
+  expect_identical(unname(is.na(event_counts[, , 1])), is.na(weather))
   expect_error(predict_nmix(fit, new_data = visits_only, history_condition = TRUE),
                "requires observed histories")
   expect_error(log_lik_nmix(fit, new_data = visits_only), "requires observed histories")

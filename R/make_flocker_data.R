@@ -64,7 +64,7 @@
 #'   and \code{event_covs} is omitted.
 #'   Supply a positive integer for all units, one per unit, or a unit-by-season
 #'   matrix for multiseason predictions. When \code{event_covs} is supplied,
-#'   all its visit columns are used.
+#'   its nonmissing entries define the prediction visits.
 #' @param species Optional character vector of fitted species names to predict
 #'   in the supplied order when \code{type = "augmented"} and \code{obs = NULL}.
 #'   Defaults to the full fitted pool, including pseudospecies.
@@ -100,6 +100,11 @@
 #' Unit covariates alone are sufficient for unit-level predictions.
 #' For visit-level predictions, supply the event covariates required by the
 #' fitted model. For models with no event covariates, specify \code{n_visits}.
+#' With event covariates, use trailing \code{NA}s at the same visit positions
+#' in every covariate to mark unsampled visits. Single-season units need
+#' at least one sampled visit each. Multiseason predictions can include
+#' entirely unsampled seasons as long as there is at least one sampled visit
+#' in the data. Occupancy predictions are available in unsampled seasons.
 #' The result is prediction-only and carries no observed histories.
 #' @export
 #' @examples
@@ -140,8 +145,8 @@ make_flocker_data <- function(obs = NULL, unit_covs = NULL, event_covs = NULL,
 #'   new data rather than fitting data. All other input checks still apply.
 #' @param n_visits Optional number of prediction visits when \code{obs = NULL}
 #'   and \code{event_covs} is omitted. Supply one positive integer for all units
-#'   or one per unit. When \code{event_covs} is supplied, all its visit columns
-#'   are used.
+#'   or one per unit. When \code{event_covs} is supplied, its nonmissing entries
+#'   define the prediction visits.
 #' @return A \code{flocker_data} list containing \code{data}, \code{metadata},
 #'   and, when observations are supplied, \code{auxiliary}. Metadata identify
 #'   the model as \code{nmix}.
@@ -156,6 +161,8 @@ make_flocker_data <- function(obs = NULL, unit_covs = NULL, event_covs = NULL,
 #'   With \code{obs = NULL}, unit covariates alone can be used to predict
 #'   abundance. For visit-level predictions, supply the required event
 #'   covariates, or \code{n_visits} for models with no event covariates.
+#'   Use trailing \code{NA}s at the same visit positions in every event
+#'   covariate to mark unsampled visits. Each unit needs at least one sampled visit.
 #' @export
 #' @examples
 #' counts <- rbind(c(2, 3, 0), c(0, 1, NA))
@@ -285,14 +292,18 @@ make_flocker_data_static_ <- function(obs, unit_covs, event_covs,
 
 # Internal dynamic formatter; inputs are checked by the shared dispatcher.
 make_flocker_data_dynamic_ <- function(obs, unit_covs = NULL, event_covs = NULL,
-                                      newdata_checks = FALSE) {
+                                      newdata_checks = FALSE, retain_all_seasons = FALSE) {
   n_series <- nrow(obs)
   n_visit <- ncol(obs)
   n_season <- nslice(obs)
-  first_visit <- matrix(obs[, 1, , drop = FALSE], n_series, n_season)
-  n_season_observed <- apply(first_visit, 1, max_position_not_na)
   unit_grid <- matrix(seq_len(n_series * n_season), n_series, n_season)
-  retained <- as.vector(col(unit_grid) <= n_season_observed)
+  if (retain_all_seasons) {
+    retained <- rep(TRUE, length(unit_grid))
+  } else {
+    first_visit <- matrix(obs[, 1, , drop = FALSE], n_series, n_season)
+    n_season_observed <- apply(first_visit, 1, max_position_not_na)
+    retained <- as.vector(col(unit_grid) <= n_season_observed)
+  }
   retained_units <- which(retained)
   # Matrix rows are conceptual series-season units; columns are visits.
   original_indices <- matrix(aperm(array(seq_along(obs), dim(obs)), c(1, 3, 2)),
