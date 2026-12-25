@@ -8,8 +8,7 @@
 #'  \code{brmsformula} must be the detection formula, beginning with \code{det ~}.
 #'  This latter option unadvisable except when necessary (e.g. when a nonlinear 
 #'  formula is desired), as input checking is less thorough.
-#' @param flocker_data Data from \code{make_flocker_data()}. Data formatted with
-#'   \code{type = "augmented"} select the augmented occupancy family.
+#' @param flocker_data Data from \code{make_flocker_data()}.
 #' @param data2 additional data (e.g. a covariance matrix for a phylogenetic 
 #'  effect)
 #' @param multiseason Must be NULL (the default) or one of "colex" or 
