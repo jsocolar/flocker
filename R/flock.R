@@ -8,7 +8,7 @@
 #'  \code{brmsformula} must be the detection formula, beginning with \code{det ~}.
 #'  This latter option unadvisable except when necessary (e.g. when a nonlinear 
 #'  formula is desired), as input checking is less thorough.
-#' @param flocker_data data, generally the output of \code{make_flocker_data()}.
+#' @param flocker_data Data from \code{make_flocker_data()}.
 #' @param data2 additional data (e.g. a covariance matrix for a phylogenetic 
 #'  effect)
 #' @param multiseason Must be NULL (the default) or one of "colex" or 
@@ -34,8 +34,6 @@
 #' @param f_meta A brms-type model formula for level-two, or meta-occupancy.
 #'   Required for \code{twolevel_single} models and must be \code{NULL} for all
 #'   other model types. Must begin with "~".
-#' @param augmented Logical. Must be TRUE if data are formatted for a 
-#'  data-augmented multi-species model, and FALSE otherwise.
 #' @param threads NULL or positive integer. If integer, the number of threads
 #'  to use per chain in within chain parallelization. Currently available only
 #'  with single-season rep-constant models, and must be set to NULL otherwise.
@@ -85,13 +83,13 @@
 flock <- function(f_occ = NULL, f_det, flocker_data, data2 = NULL, 
                   multiseason = NULL, f_col = NULL, f_ex = NULL, 
                   multi_init = NULL, f_auto = NULL,
-                  augmented = FALSE, threads = NULL, f_meta = NULL,
+                  threads = NULL, f_meta = NULL,
                   ...) {
   flock_(output = "model", f_occ = f_occ, f_det = f_det, 
          flocker_data = flocker_data, data2 = data2,
          multiseason = multiseason, f_col = f_col, f_ex = f_ex, 
          multi_init = multi_init, f_auto = f_auto,
-         augmented = augmented, threads = threads, f_meta = f_meta, ...)
+         threads = threads, f_meta = f_meta, ...)
 }
 
 #' Generate stan code for an occupancy model
@@ -115,13 +113,13 @@ flock <- function(f_occ = NULL, f_det, flocker_data, data2 = NULL,
 #'   )
 flocker_stancode <- function(f_occ = NULL, f_det, flocker_data, data2 = NULL, 
                   multiseason = NULL, f_col = NULL, f_ex = NULL, multi_init = NULL, f_auto = NULL,
-                  augmented = FALSE, threads = NULL, f_meta = NULL,
+                  threads = NULL, f_meta = NULL,
                   ...) {
   flock_(output = "code", f_occ = f_occ, f_det = f_det, 
          flocker_data = flocker_data, data2 = data2,
          multiseason = multiseason, f_col = f_col, f_ex = f_ex, 
          multi_init = multi_init, f_auto = f_auto,
-         augmented = augmented, threads = threads, f_meta = f_meta, ...)
+         threads = threads, f_meta = f_meta, ...)
 }
 
 #' Generate stan data for an occupancy model
@@ -145,13 +143,13 @@ flocker_stancode <- function(f_occ = NULL, f_det, flocker_data, data2 = NULL,
 #'   )
 flocker_standata <- function(f_occ=NULL, f_det, flocker_data, data2 = NULL, 
                              multiseason = NULL, f_col = NULL, f_ex = NULL, multi_init = NULL, f_auto = NULL,
-                             augmented = FALSE, threads = NULL, f_meta = NULL,
+                             threads = NULL, f_meta = NULL,
                              ...) {
   flock_(output = "data", f_occ = f_occ, f_det = f_det, 
          flocker_data = flocker_data, data2 = data2,
          multiseason = multiseason, f_col = f_col, f_ex = f_ex, 
          multi_init = multi_init, f_auto = f_auto,
-         augmented = augmented, threads = threads, f_meta = f_meta, ...)
+         threads = threads, f_meta = f_meta, ...)
 }
 
 #' Get prior for occupancy model
@@ -174,13 +172,13 @@ flocker_standata <- function(f_occ=NULL, f_det, flocker_data, data2 = NULL,
 #' )
 get_flocker_prior <- function(f_occ=NULL, f_det, flocker_data, data2 = NULL, 
                              multiseason = NULL, f_col = NULL, f_ex = NULL, multi_init = NULL, f_auto = NULL,
-                             augmented = FALSE, threads = NULL, f_meta = NULL,
+                             threads = NULL, f_meta = NULL,
                              ...) {
   flock_(output = "prior", f_occ = f_occ, f_det = f_det, 
          flocker_data = flocker_data, data2 = data2,
          multiseason = multiseason, f_col = f_col, f_ex = f_ex, 
          multi_init = multi_init, f_auto = f_auto,
-         augmented = augmented, threads = threads, f_meta = f_meta, ...)
+         threads = threads, f_meta = f_meta, ...)
 }
 
 #' Fit an occupancy model, or generate Stan code/data for a model, or get the prior
@@ -212,8 +210,6 @@ get_flocker_prior <- function(f_occ=NULL, f_det, flocker_data, data2 = NULL,
 #'  extinction dynamics.
 #' @param f_auto A brms-type model formula for the autologistic offset 
 #'  parameter (theta). If provided, must begin with "~".
-#' @param augmented Logical. Must be TRUE if data are formatted for a 
-#'  data-augmented multi-species model, and FALSE otherwise.
 #' @param threads NULL or positive integer. If integer, the number of threads
 #'  to use per chain in within chain parallelization.
 #' @param ... additional arguments passed to \code{brms::brm()}
@@ -221,9 +217,14 @@ get_flocker_prior <- function(f_occ=NULL, f_det, flocker_data, data2 = NULL,
 #' @noRd
 flock_ <- function(output, f_occ, f_det, flocker_data, data2 = NULL, 
                   multiseason = NULL, f_col = NULL, f_ex = NULL, multi_init = NULL, f_auto = NULL,
-                  augmented = FALSE, threads = NULL, f_meta = NULL,
+                  threads = NULL, f_meta = NULL,
                   ..., prior = NULL) {
-  validate_no_time_series_terms(list(...)$autocor)
+  dots <- list(...)
+  if ("augmented" %in% names(dots)) {
+    stop("The augmented fitting argument has been removed. Use make_flocker_data(type = 'augmented') to format augmented data.",
+         call. = FALSE)
+  }
+  validate_no_time_series_terms(dots$autocor)
   metadata <- get_flocker_metadata(flocker_data)
   validate_packed_schema(flocker_data)
   if (!identical(metadata$data_role, "model_data")) {
@@ -236,8 +237,9 @@ flock_ <- function(output, f_occ, f_det, flocker_data, data2 = NULL,
   }
   ### validate parameters
   validate_flock_params(f_occ, f_det, flocker_data, multiseason, f_col, 
-                        f_ex, multi_init, f_auto, augmented, threads, f_meta)
-  if (isTRUE(augmented)) {
+                        f_ex, multi_init, f_auto, threads, f_meta)
+  is_augmented <- metadata$type == "augmented"
+  if (is_augmented) {
     f_meta <- ~ 1
   }
   ### create final formulas
@@ -301,12 +303,12 @@ flock_ <- function(output, f_occ, f_det, flocker_data, data2 = NULL,
     if (brms::is.brmsformula(f_det)) {
       f_use <- f_det
       f_use$formula <- f_det_use
-      if (metadata$type == "augmented") f_use <- f_use + brms::lf(Omega ~ 1)
+      if (is_augmented) f_use <- f_use + brms::lf(f_meta_use)
     } else {
       f_use <- brms::bf(f_det_use, f_occ_use, f_meta_use)
     }
-    family <- if (metadata$type == "augmented") occupancy_augmented() else occupancy_twolevel_single()
-    code <- if (metadata$type == "augmented") make_occupancy_augmented_lpmf() else
+    family <- if (is_augmented) occupancy_augmented() else occupancy_twolevel_single()
+    code <- if (is_augmented) make_occupancy_augmented_lpmf() else
       make_occupancy_twolevel_single_lpmf()
   } else if (metadata$type == "multi") {
     f_det_use <- set_formula_response(

@@ -1,5 +1,11 @@
 # flocker 2.0 (development)
 
+* Occupancy fitting functions now select the augmented likelihood from
+  `make_flocker_data(type = "augmented")`. Remove the `augmented` argument
+  from calls to `flock()`, `flocker_stancode()`, `flocker_standata()`, and
+  `get_flocker_prior()`. Pass subsequent arguments such as `threads` by name
+  when migrating positional calls.
+
 * Removed the unused `ff_global_max_count` column and `ff_sum_count`
   auxiliary field from new N-mixture packed data. Existing packed data remain
   usable.

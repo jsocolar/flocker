@@ -14,7 +14,6 @@ flock(
   f_ex = NULL,
   multi_init = NULL,
   f_auto = NULL,
-  augmented = FALSE,
   threads = NULL,
   f_meta = NULL,
   ...
@@ -32,7 +31,8 @@ colo, ex, autologistic, and Omega). The \code{$formula} element of the
 This latter option unadvisable except when necessary (e.g. when a nonlinear 
 formula is desired), as input checking is less thorough.}
 
-\item{flocker_data}{data, generally the output of \code{make_flocker_data()}.}
+\item{flocker_data}{Data from \code{make_flocker_data()}. Data formatted with
+\code{type = "augmented"} select the augmented occupancy family.}
 
 \item{data2}{additional data (e.g. a covariance matrix for a phylogenetic 
 effect)}
@@ -61,9 +61,6 @@ extinction dynamics.}
 \item{f_auto}{Relevant only for autologistic models. A brms-type model 
 formula for the autologistic offset parameter (theta). If provided, must 
 begin with "~".}
-
-\item{augmented}{Logical. Must be TRUE if data are formatted for a 
-data-augmented multi-species model, and FALSE otherwise.}
 
 \item{threads}{NULL or positive integer. If integer, the number of threads
 to use per chain in within chain parallelization. Currently available only

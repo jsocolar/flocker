@@ -341,7 +341,6 @@ fd_augmented <- make_flocker_data(
 augmented <- flock(
   f_occ = ~ (1 | ff_species),
   f_det = ~ uc1 + ec1 + (1 + uc1 + ec1 | ff_species),
-  augmented = TRUE,
   flocker_data = fd_augmented,
   cores = 4,
   silent = 2,

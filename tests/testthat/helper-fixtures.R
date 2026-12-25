@@ -51,8 +51,7 @@ fixture_fit_args <- function(name) {
                     f_det = ~ 0 + Intercept + uc1 + (1 + uc1 | species)),
     twolevel = list(f_occ = ~ 1, f_det = ~ 1, f_meta = ~ 1, chains = 2, warmup = 6),
     aug = list(f_occ = ~ 0 + Intercept + (1 | ff_species),
-               f_det = ~ 0 + Intercept + uc1 + ec1 + (1 + uc1 + ec1 | ff_species),
-               augmented = TRUE),
+               f_det = ~ 0 + Intercept + uc1 + ec1 + (1 + uc1 + ec1 | ff_species)),
     {
       multi <- list(f_det = ~ 0 + Intercept + uc1 + ec1, f_col = ~ 0 + Intercept + uc1,
         multiseason = if (grepl("colex", name)) "colex" else "autologistic",

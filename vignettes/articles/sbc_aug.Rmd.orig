@@ -131,8 +131,7 @@ scode <- flocker_stancode(
       brms::set_prior("std_normal()", dpar = "occ") +
       brms::set_prior("std_normal()", class = "sd", dpar = "occ") +
       brms::set_prior("normal(0, 0.1)", class = "Intercept", dpar = "Omega"),
-    backend = "cmdstanr",
-    augmented = TRUE
+    backend = "cmdstanr"
   )
 writeLines(scode, model_name)
 
@@ -204,8 +203,7 @@ aug_generator <- function(N){
     generated = flocker_standata(
       f_occ = ~ 0 + Intercept + uc1 + (1 + uc1 || ff_species),
       f_det = ~ 0 + Intercept + uc1 + ec1 + (1 + uc1 + ec1 || ff_species),
-      flocker_data = flocker_data,
-      augmented = TRUE
+      flocker_data = flocker_data
     )
   )
 }
