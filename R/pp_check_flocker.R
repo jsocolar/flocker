@@ -179,7 +179,7 @@ ppc_observed_data <- function(object) {
 
   if (type == "single_C") {
     obs <- metadata$original_obs
-    if (is.null(obs)) stop("Posterior predictive checks require ordered visits.", call. = FALSE)
+    if (is.null(obs)) stop("Posterior predictive checks do not support rep-constant single-season fits from flocker versions prior to 2.0.", call. = FALSE)
   } else {
     dimnames(positions) <- metadata$original_dimnames
     obs <- array(data$ff_y[positions], dim(positions), dimnames(positions))
