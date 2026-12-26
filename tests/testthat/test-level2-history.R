@@ -43,7 +43,7 @@ test_that("two-level predictions use fitted group histories and fresh unit state
   expect_error(predict_flocker(fit, new_data = visits, history_condition = TRUE),
                "requires observed histories")
   expect_error(predict_flocker(fit, new_data = visits, history_condition = "group",
-                               mixed = TRUE), "requires mixed = FALSE")
+                               mixed = TRUE), "requires history_condition = FALSE")
   pred <- withr::with_seed(3, predict_flocker(
     fit, draw_ids = draws, new_data = visits, history_condition = "level2"
   ))
@@ -111,6 +111,8 @@ test_that("augmented predictions retain fitted species effects and pseudospecies
                               event_covs = list(ec1 = visit_covs))
   expect_error(predict_flocker(fit, new_data = visits, history_condition = TRUE),
                "requires observed histories")
+  expect_error(predict_flocker(fit, new_data = visits, history_condition = "species",
+                               mixed = TRUE), "requires history_condition = FALSE")
   theta <- fitted_flocker(fit, components = "det", new_data = visits, draw_ids = draws)
   expected <- withr::with_seed(8, {
     sampled <- get_Z(fit, draw_ids = draws, new_data = states,

@@ -18,18 +18,25 @@
 #'     In `"level2"` mode, any observations in `new_data` determine the
 #'     prediction layout only. Detections are simulated using the prediction
 #'     detection covariates.
-#' @param mixed When `new_data` is not provided, should random effect levels be
-#'     drawn from their posteriors (`FALSE`, the default) or re-sampled from 
-#'     their fitted hyperparameters (`TRUE`). The latter can be useful for mixed
-#'     predictive checking. Note that setting to TRUE is not available for
-#'     grouping terms involved in phylogenetic random effects or other random 
-#'     effects with specified covariance structures.
-#'     Level-2 history conditioning requires `mixed = FALSE`.
-#' @param allow_new_levels Should new_data be allowed to contain new levels for
-#'     random effects?
-#' @param sample_new_levels If new_data is provided and contains random effect
-#'     levels not present in the original data, how should predictions be
-#'     handled? Passed directly to brms::prepare_predictions, which see. 
+#' @param mixed With `FALSE` (the default), predictions for existing levels
+#'     use their fitted posterior effects. Use `TRUE` for a mixed predictive
+#'     check that draws fresh random effects for every grouping level from the
+#'     fitted hyperparameters. This works with the original data or with
+#'     `new_data`. Rows with the same grouping label still share an effect, so
+#'     you can reuse the labels when replicating a survey design.
+#'     Set `history_condition = FALSE`, `allow_new_levels = TRUE`, and
+#'     `sample_new_levels = "gaussian"`. Mixed predictive checks are unavailable
+#'     for grouping terms with specified covariance structures, such as
+#'     phylogenetic random effects.
+#' @param allow_new_levels Allow new levels for random effects? To draw fresh
+#'     effects only for specific groups in `new_data`, give those groups new
+#'     labels and set `allow_new_levels = TRUE`. Keep `mixed = FALSE` to use
+#'     the fitted effects for any existing labels.
+#' @param sample_new_levels How to sample effects for new levels.
+#'     `"uncertainty"` (the default) uses posterior draws from randomly chosen
+#'     existing levels. Use `"gaussian"` to draw fresh effects from the
+#'     distribution given the fitted hyperparameters. Passed directly to
+#'     code{brms::prepare_predictions()}.
 #' @return An array of posterior predictions in the same shape as the
 #'     observations passed to `make_flocker_data()` with posterior iterations
 #'     stacked along the final dimension. For single-season rep-constant
@@ -59,11 +66,11 @@ predict_flocker <- function(flocker_fit, draw_ids = NULL,
   
   lik_type <- type_flocker_fit(flocker_fit)
   history_condition <- validate_occupancy_history(flocker_fit, lik_type, history_condition)
+  if (mixed && !identical(history_condition, FALSE)) {
+    stop("Mixed predictive checking requires history_condition = FALSE.", call. = FALSE)
+  }
   condition_units <- isTRUE(history_condition)
   if (condition_units) require_observed_data(new_data, "History conditioning")
-  if (mixed && history_condition == "level2") {
-    stop("Level-2 history conditioning requires mixed = FALSE.", call. = FALSE)
-  }
   require_prediction_visits(new_data)
   new_data <- resolve_prediction_data(flocker_fit, new_data)
   draw_ids <- validate_flocker_draw_ids(flocker_fit, draw_ids)

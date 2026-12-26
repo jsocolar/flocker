@@ -38,20 +38,27 @@ In `"level2"` mode, any observations in `new_data` determine the
 prediction layout only. Detections are simulated using the prediction
 detection covariates.}
 
-\item{mixed}{When `new_data` is not provided, should random effect levels be
-drawn from their posteriors (`FALSE`, the default) or re-sampled from 
-their fitted hyperparameters (`TRUE`). The latter can be useful for mixed
-predictive checking. Note that setting to TRUE is not available for
-grouping terms involved in phylogenetic random effects or other random 
-effects with specified covariance structures.
-Level-2 history conditioning requires `mixed = FALSE`.}
+\item{mixed}{With `FALSE` (the default), predictions for existing levels
+use their fitted posterior effects. Use `TRUE` for a mixed predictive
+check that draws fresh random effects for every grouping level from the
+fitted hyperparameters. This works with the original data or with
+`new_data`. Rows with the same grouping label still share an effect, so
+you can reuse the labels when replicating a survey design.
+Set `history_condition = FALSE`, `allow_new_levels = TRUE`, and
+`sample_new_levels = "gaussian"`. Mixed predictive checks are unavailable
+for grouping terms with specified covariance structures, such as
+phylogenetic random effects.}
 
-\item{allow_new_levels}{Should new_data be allowed to contain new levels for
-random effects?}
+\item{allow_new_levels}{Allow new levels for random effects? To draw fresh
+effects only for specific groups in `new_data`, give those groups new
+labels and set `allow_new_levels = TRUE`. Keep `mixed = FALSE` to use
+the fitted effects for any existing labels.}
 
-\item{sample_new_levels}{If new_data is provided and contains random effect
-levels not present in the original data, how should predictions be
-handled? Passed directly to brms::prepare_predictions, which see.}
+\item{sample_new_levels}{How to sample effects for new levels.
+`"uncertainty"` (the default) uses posterior draws from randomly chosen
+existing levels. Use `"gaussian"` to draw fresh effects from the
+distribution given the fitted hyperparameters. Passed directly to
+\code{brms::prepare_predictions()}.}
 }
 \value{
 An array of posterior predictions in the same shape as the
