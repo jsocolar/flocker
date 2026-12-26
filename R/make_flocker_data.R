@@ -101,10 +101,11 @@
 #' For visit-level predictions, supply the event covariates required by the
 #' fitted model. For models with no event covariates, specify \code{n_visits}.
 #' With event covariates, use trailing \code{NA}s at the same visit positions
-#' in every covariate to mark unsampled visits. Single-season units need
-#' at least one sampled visit each. Multiseason predictions can include
-#' entirely unsampled seasons as long as there is at least one sampled visit
-#' in the data. Occupancy predictions are available in unsampled seasons.
+#' in every covariate to mark unsampled visits. When \code{event_covs} is supplied
+#' for a single-season model, each unit must have covariate values for at least
+#' one visit. Multiseason predictions can include entirely unsampled seasons as
+#' long as at least one visit in the data has covariate values. Occupancy
+#' predictions are available in unsampled seasons.
 #' The result is prediction-only and carries no observed histories.
 #' @export
 #' @examples
@@ -163,7 +164,8 @@ make_flocker_data <- function(obs = NULL, unit_covs = NULL, event_covs = NULL,
 #'   covariates, or \code{n_visits} for models with no event covariates.
 #'   Use trailing \code{NA}s at the same visit positions in every event
 #'   covariate to mark unsampled visits.
-#'   When \code{event_covs} is supplied, each unit needs at least one sampled visit.
+#'   When \code{event_covs} is supplied, each unit must have covariate values for
+#'   at least one visit.
 #' @export
 #' @examples
 #' counts <- rbind(c(2, 3, 0), c(0, 1, NA))

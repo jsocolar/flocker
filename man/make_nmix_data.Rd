@@ -60,7 +60,8 @@ Observed visits remain separate even without event covariates.
   covariates, or \code{n_visits} for models with no event covariates.
   Use trailing \code{NA}s at the same visit positions in every event
   covariate to mark unsampled visits.
-  When \code{event_covs} is supplied, each unit needs at least one sampled visit.
+  When \code{event_covs} is supplied, each unit must have covariate values for
+  at least one visit.
 }
 \examples{
 counts <- rbind(c(2, 3, 0), c(0, 1, NA))
