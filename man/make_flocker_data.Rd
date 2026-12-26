@@ -69,7 +69,7 @@ data-augmentation for never-observed pseudospecies, or
 \code{"twolevel_single"} for a two-level single-season model.}
 
 \item{n_aug}{Number of pseudo-species to augment. Only applicable if 
-\code{type = "augmented"} and observations are supplied.}
+\code{type = "augmented"}.}
 
 \item{quiet}{Hide progress bars and informational messages?}
 

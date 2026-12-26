@@ -46,7 +46,7 @@
 #'    data-augmentation for never-observed pseudospecies, or
 #'    \code{"twolevel_single"} for a two-level single-season model.
 #' @param n_aug Number of pseudo-species to augment. Only applicable if 
-#'    \code{type = "augmented"} and observations are supplied.
+#'    \code{type = "augmented"}.
 #' @param level2_group The name of a factor column in \code{unit_covs} and, if
 #'    supplied, \code{level2_covs}, identifying the level-two group. Only
 #'    applicable if \code{type = "twolevel_single"}.
@@ -189,7 +189,10 @@ make_flocker_data_ <- function(obs, unit_covs = NULL, event_covs = NULL,
     stop("N-mixture data currently support only single-season, one-level models.")
   }
   if (is.null(obs)) {
-    if (!is.null(n_aug)) stop("With obs = NULL, augmentation comes from the fit. Omit n_aug.")
+    if (!is.null(n_aug)) {
+      stop("n_aug requires observed data in obs. Omit n_aug when obs = NULL. ",
+           "Augmented predictions use the fitted species pool.", call. = FALSE)
+    }
     return(make_flocker_prediction_data_(
       unit_covs, event_covs, type, level2_group, level2_covs, model, n_visits, species
     ))

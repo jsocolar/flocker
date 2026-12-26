@@ -6,6 +6,8 @@ test_that("covariate-only data distinguish state targets from requested visits",
   expect_false(any(c("ff_y", "ff_Q") %in% names(states$data)))
   expect_equal(unname(get_positions(states, unit_level = TRUE)), 1:2)
   expect_error(flocker_standata(~ 1, ~ x, states), "requires observed histories")
+  expect_error(make_flocker_data(unit_covs = sites, type = "augmented", n_aug = 2),
+               "n_aug requires observed data in obs.*Omit n_aug.*fitted species pool")
 
   weather <- matrix(c(3, 4, 7, 8), 2, dimnames = list(NULL, c("am", "pm")))
   visits <- make_flocker_data(unit_covs = sites, event_covs = list(weather = weather))
