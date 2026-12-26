@@ -63,7 +63,7 @@ test_that("all four multiseason families use stable programs and aligned data", 
     if (model == "colex") args$f_ex <- ~ uc1 else args$f_auto <- ~ uc1
     args$flocker_data <- format_ragged_multi_fixture()
     code <- do.call(flocker_stancode, args)
-    expect_true(rstan::stanc(model_code = code)$status)
+    expect_true(check_stan_test_syntax(code))
     sd <- do.call(flocker_standata, args)
     d <- args$flocker_data$data
     for (i in 1:3) expect_equal(as.vector(sd[[paste0("vint", i)]]), d[[i + 3]])

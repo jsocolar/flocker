@@ -20,7 +20,7 @@ test_that("N-mixture formulas and auxiliary data reach the likelihood", {
   expect_match(code, "nmix_poisson_binomial_lpmf(Y | mu, abund,", fixed = TRUE)
   expect_match(code, "normal_lpdf(Intercept | 0, 1)", fixed = TRUE)
   expect_match(code, "normal_lpdf(Intercept_abund | 2, 1)", fixed = TRUE)
-  expect_true(rstan::stanc(model_code = code)$status)
+  expect_true(check_stan_test_syntax(code))
 
   # Formula-local transformations must remain resolvable.
   det <- local({ twice <- function(x) 2 * x; ~ twice(w) })
@@ -66,12 +66,13 @@ test_that("N-mixture fitting rejects incompatible data and formulas", {
 
 test_that("Poisson-binomial N-mixture models fit through the public interface", {
   skip_on_cran()
-  skip_on_os("windows")
+  skip_windows_rstan()
   set.seed(414)
   abundance <- rpois(60, 5)
   obs <- matrix(rbinom(180, rep(abundance, 3), 0.6), 60, 3)
   d <- make_nmix_data(obs, quiet = TRUE)
   fit <- nmix(~ 1, ~ 1, d, chains = 1, iter = 1200, warmup = 400,
+                backend = stan_test_backend(),
                 seed = 415, refresh = 0, cores = 1,
                 prior = c(brms::set_prior("normal(0, 1.5)", class = "Intercept"),
                           brms::set_prior("normal(1, 2)", class = "Intercept",
