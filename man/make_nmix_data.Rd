@@ -34,9 +34,9 @@ Missing covariates are allowed only at unsampled visits.}
 new data rather than fitting data. All other input checks still apply.}
 
 \item{n_visits}{Optional number of prediction visits when \code{obs = NULL}
-and \code{event_covs} is omitted. Supply one positive integer for all units
-or one per unit. When \code{event_covs} is supplied, its nonmissing entries
-define the prediction visits.}
+and \code{event_covs} is omitted.
+Supply a single positive integer or an integer vector with one element per unit.
+When \code{event_covs} is supplied, its nonmissing entries define the prediction visits.}
 }
 \value{
 A \code{flocker_data} list containing \code{data}, \code{metadata},

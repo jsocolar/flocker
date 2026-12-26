@@ -144,9 +144,9 @@ make_flocker_data <- function(obs = NULL, unit_covs = NULL, event_covs = NULL,
 #' @param newdata_checks Allow a single visit column and mark the result as
 #'   new data rather than fitting data. All other input checks still apply.
 #' @param n_visits Optional number of prediction visits when \code{obs = NULL}
-#'   and \code{event_covs} is omitted. Supply one positive integer for all units
-#'   or one per unit. When \code{event_covs} is supplied, its nonmissing entries
-#'   define the prediction visits.
+#'   and \code{event_covs} is omitted.
+#'   Supply a single positive integer or an integer vector with one element per unit.
+#'   When \code{event_covs} is supplied, its nonmissing entries define the prediction visits.
 #' @return A \code{flocker_data} list containing \code{data}, \code{metadata},
 #'   and, when observations are supplied, \code{auxiliary}. Metadata identify
 #'   the model as \code{nmix}.
