@@ -78,18 +78,19 @@ nmix_negbin2_betabinomial <- function() {
     vars = c("ff_unit_offsets", "ff_max_count", "ff_max_terms"))
 }
 
+read_nmix_data_declarations <- function(file) {
+  path <- system.file("stan", file, package = "flocker", mustWork = TRUE)
+  # Each line declares one data variable, whose name precedes the semicolon.
+  declarations <- readLines(path)
+  names(declarations) <- sub("^.*[[:space:]]+([[:alnum:]_]+);$", "\\1",
+                            declarations)
+  declarations
+}
+
 nmix_negbin2_binomial_stanvars <- function(auxiliary) {
   source <- paste(readLines(system.file("stan", "nmix_negbin2_binomial.stan",
     package = "flocker", mustWork = TRUE)), collapse = "\n")
-  declarations <- c(
-    ff_nunit = "int<lower=1> ff_nunit;",
-    ff_ncoef = "int<lower=1> ff_ncoef;",
-    ff_unit_offsets = "array[ff_nunit + 1] int<lower=1> ff_unit_offsets;",
-    ff_coef_offsets = "array[ff_nunit + 1] int<lower=1> ff_coef_offsets;",
-    ff_max_count = "array[ff_nunit] int<lower=0> ff_max_count;",
-    ff_log_factorial = "vector[ff_nunit] ff_log_factorial;",
-    ff_log_coef = "vector[ff_ncoef] ff_log_coef;"
-  )
+  declarations <- read_nmix_data_declarations("nmix_negbin2_binomial_data.stan")
   vars <- brms::stanvar(scode = source, block = "functions")
   for (name in names(declarations)) {
     value <- auxiliary[[name]]
@@ -108,13 +109,7 @@ nmix_betabinomial_stanvars <- function(auxiliary, max_terms, nb2 = FALSE) {
       "nmix_negbin2_betabinomial.stan", package = "flocker", mustWork = TRUE)),
       collapse = "\n"), sep = "\n")
   }
-  declarations <- c(
-    ff_nunit = "int<lower=1> ff_nunit;",
-    ff_unit_offsets = "array[ff_nunit + 1] int<lower=1> ff_unit_offsets;",
-    ff_max_count = "array[ff_nunit] int<lower=0> ff_max_count;",
-    ff_log_factorial = "vector[ff_nunit] ff_log_factorial;",
-    ff_max_terms = "int<lower=1> ff_max_terms;"
-  )
+  declarations <- read_nmix_data_declarations("nmix_betabinomial_data.stan")
   vars <- brms::stanvar(scode = source, block = "functions")
   for (name in names(declarations)) {
     if (name == "ff_max_terms") next
@@ -133,16 +128,7 @@ nmix_betabinomial_stanvars <- function(auxiliary, max_terms, nb2 = FALSE) {
 nmix_poisson_binomial_stanvars <- function(auxiliary) {
   source <- paste(readLines(system.file("stan", "nmix_poisson_binomial.stan",
     package = "flocker", mustWork = TRUE)), collapse = "\n")
-  declarations <- c(
-    ff_nunit = "int<lower=1> ff_nunit;",
-    ff_ncoef = "int<lower=1> ff_ncoef;",
-    ff_unit_offsets = "array[ff_nunit + 1] int<lower=1> ff_unit_offsets;",
-    ff_coef_offsets = "array[ff_nunit + 1] int<lower=1> ff_coef_offsets;",
-    ff_max_count = "array[ff_nunit] int<lower=0> ff_max_count;",
-    ff_log_factorial = "vector[ff_nunit] ff_log_factorial;",
-    ff_log_coef = "vector[ff_ncoef] ff_log_coef;",
-    ff_coef_power = "vector[ff_ncoef] ff_coef_power;"
-  )
+  declarations <- read_nmix_data_declarations("nmix_poisson_binomial_data.stan")
   vars <- brms::stanvar(scode = source, block = "functions")
   for (name in names(declarations)) {
     value <- auxiliary[[name]]
