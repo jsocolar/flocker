@@ -41,6 +41,8 @@
 #'     repeating unit-level values across visits. For multiseason models, this
 #'     also returns values for never-visited units that are not part of a
 #'     trailing block of never-visited units.
+#'     For data formatted with `obs = NULL` and no prediction visits,
+#'     unit-level output is automatic.
 #' @return A list of sets of expected values (one per component). If `new_data` 
 #'     is a dataframe, each element contains one row per row of `new_data`.
 #'     Otherwise, returns in the shape of the observation matrix/array used 
@@ -74,6 +76,11 @@ fitted_flocker <- function(
     flocker_fit, new_data, response, summarise, CI, draw_ids,
     allow_dataframe = TRUE
   )
+  new_data <- resolve_prediction_data(flocker_fit, new_data)
+  if (!has_prediction_visits(new_data)) {
+    if (missing(components)) components <- setdiff(components, "det")
+    unit_level <- TRUE
+  }
 
   predictors <- occupancy_linear_predictors(
     flocker_fit, type_flocker_fit(flocker_fit), new_data, draw_ids,
@@ -94,6 +101,7 @@ occupancy_linear_predictors <- function(
   dpars <- c(occ = "occ", colo = "colo", ex = "ex", auto = "autologistic",
              det = "mu", Omega = "Omega")
   dpars <- dpars[names(dpars) %in% intersect(components, params_by_type[[likelihood_type]])]
+  if ("det" %in% names(dpars)) require_prediction_visits(new_data)
   assertthat::assert_that(
     length(dpars) > 0L,
     msg = "none of the requested components is relevant to the supplied model type"
@@ -108,11 +116,7 @@ occupancy_linear_predictors <- function(
   }
   prediction_data <- restore_prediction_intercept(prediction_data, flocker_fit$data)
 
-  formula <- flocker_fit$formula
-  formulas <- c(list(mu = formula$formula), formula$pforms)
-  # Preserve the ability to predict selected components with partial covariates.
-  predictor_vars <- lapply(formulas[dpars], function(f) all.vars(f[[3L]]))
-  req_vars <- unique(as.character(unlist(predictor_vars, use.names = FALSE)))
+  req_vars <- prediction_required_vars(flocker_fit, dpars)
 
   # Each component uses the same simulated group-level effects for new levels.
   prep <- brms::prepare_predictions(
@@ -158,7 +162,8 @@ format_occupancy_predictors <- function(
   dn <- lapply(seq_along(prefixes), function(i) {
     paste0(prefixes[i], "_", seq_len(shape[i]))
   })
-  if (formatted_data && dt %in% c("single", "multi", "augmented")) {
+  if (formatted_data && (is_prediction_data(data_object) ||
+                         dt %in% c("single", "multi", "augmented"))) {
     original_names <- metadata$original_dimnames
     if (dt %in% c("multi", "augmented") && unit_level) original_names <- original_names[c(1, 3)]
     for (i in seq_along(dn)) {

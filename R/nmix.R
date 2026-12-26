@@ -201,6 +201,7 @@ nmix_ <- function(output, f_abund, f_det, data, data2, prior, threads,
     stop("nmix() requires N-mixture data from make_nmix_data().")
   }
   metadata <- get_flocker_metadata(data)
+  require_observed_data(data, "Fitting")
   validate_packed_schema(data)
   if (!identical(metadata$data_role, "model_data")) {
     stop("Fitting requires model_data; new_data cannot be used for fitting.")

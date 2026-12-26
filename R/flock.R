@@ -226,6 +226,7 @@ flock_ <- function(output, f_occ, f_det, flocker_data, data2 = NULL,
   }
   validate_no_time_series_terms(dots$autocor)
   metadata <- get_flocker_metadata(flocker_data)
+  require_observed_data(flocker_data, "Fitting")
   validate_packed_schema(flocker_data)
   if (!identical(metadata$data_role, "model_data")) {
     stop("Fitting requires model_data; new_data cannot be used for fitting.")

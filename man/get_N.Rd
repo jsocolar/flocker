@@ -23,13 +23,16 @@ get_N(
 \item{history_condition}{Condition on the observed visit history (TRUE), or
 use the fitted abundance distribution without directly conditioning
 on that history (FALSE). Model parameters always come from the fitted
-posterior, including when this argument is FALSE.}
+posterior, including when this argument is FALSE.
+Data formatted with \code{obs = NULL} require FALSE.}
 
 \item{sample}{Return integer abundance draws (TRUE), or the conditional mean
 abundance for each parameter draw (FALSE).}
 
 \item{new_data}{Optional formatted data from \code{make_nmix_data()}.
 Both model data and data made with \code{newdata_checks = TRUE} are accepted.
+Data formatted with \code{obs = NULL} support abundance and shape
+predictions.
 If NULL, use the fitted data.}
 
 \item{re_formula}{Group-level effects to include; NULL includes all effects,

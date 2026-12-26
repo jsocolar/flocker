@@ -1,5 +1,11 @@
 # flocker 2.0 (development)
 
+* `make_flocker_data()` and `make_nmix_data()` accept `obs = NULL` for
+  covariate-only predictions. Supply event covariates or `n_visits` for
+  visit-level predictions. Matching trailing `NA`s in the event covariates
+  mark unsampled visits. Fitting, history conditioning, and log-likelihood
+  evaluation require data with observed histories.
+
 * Occupancy fitting functions now select the augmented likelihood from
   `make_flocker_data(type = "augmented")`. Remove the `augmented` argument
   from calls to `flock()`, `flocker_stancode()`, `flocker_standata()`, and

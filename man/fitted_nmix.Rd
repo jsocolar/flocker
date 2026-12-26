@@ -26,6 +26,8 @@ NB2 fits support \code{"shape"}.}
 
 \item{new_data}{Optional formatted data from \code{make_nmix_data()}.
 Both model data and data made with \code{newdata_checks = TRUE} are accepted.
+Data formatted with \code{obs = NULL} support abundance and shape
+predictions.
 If NULL, use the fitted data.}
 
 \item{response}{Return abundance, detection probability, rho, and shape on

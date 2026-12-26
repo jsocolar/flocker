@@ -32,6 +32,7 @@ log_lik_flocker <- function(
     ) {
   assertthat::assert_that(is_flocker_fit(flocker_fit))
   validate_postprocessing_data(flocker_fit, new_data)
+  require_observed_data(new_data, "log_lik_flocker()")
   if (!is.null(draw_ids)) {
     assertthat::assert_that(
       max(draw_ids) <= brms::ndraws(flocker_fit),

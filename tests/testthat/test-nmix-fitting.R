@@ -64,6 +64,23 @@ test_that("N-mixture fitting rejects incompatible data and formulas", {
                "packed visits|infinite|NA|finite")
 })
 
+test_that("fitted N-mixture values require only the selected component predictors", {
+  skip_on_cran()
+  skip_windows_rstan()
+  counts <- matrix(c(0, 1, 2, 1, 2, 3, 1, 0, 3, 2, 0, 1), ncol = 2)
+  weather <- matrix(rep(c(-1, 1), each = nrow(counts)), nrow = nrow(counts))
+  data <- make_nmix_data(counts, event_covs = list(weather = weather))
+  fit <- suppressWarnings(nmix(~ 1, ~ weather, data, backend = stan_test_backend(),
+                               chains = 1, iter = 300, warmup = 200, cores = 1,
+                               seed = 416, refresh = 0))
+
+  new_data <- make_nmix_data(counts)
+  expected <- fitted_nmix(fit, components = "abund", draw_ids = 1)
+  expect_equal(fitted_nmix(fit, components = "abund", new_data = new_data, draw_ids = 1),
+               expected)
+  expect_error(fitted_nmix(fit, new_data = new_data, draw_ids = 1), "weather")
+})
+
 test_that("Poisson-binomial N-mixture models fit through the public interface", {
   skip_on_cran()
   skip_windows_rstan()
@@ -124,6 +141,24 @@ test_that("Poisson-binomial N-mixture models fit through the public interface", 
                1 + exp(new$abund[1, 1]) * plogis(-new$det[1, 1, 1]))
   singleton <- make_nmix_data(matrix(0, 1, 1), newdata_checks = TRUE, quiet = TRUE)
   expect_identical(dim(get_N(fit, new_data = singleton, draw_ids = 1)), c(1L, 1L))
+  targets <- data.frame(row.names = c("a", "b"))
+  abundance_only <- make_nmix_data(unit_covs = targets)
+  expect_equal(get_N(fit, new_data = abundance_only, draw_ids = 1,
+                     history_condition = FALSE), exp(new$abund))
+  expect_named(fitted_nmix(fit, new_data = abundance_only, draw_ids = 1), "abund")
+  expect_error(get_N(fit, new_data = abundance_only), "requires observed histories")
+  expect_error(predict_nmix(fit, new_data = abundance_only), "require event_covs or n_visits")
+  visits_only <- make_nmix_data(unit_covs = targets, n_visits = c(1, 2))
+  counts <- predict_nmix(fit, new_data = visits_only, draw_ids = 1)
+  expect_identical(dim(counts), c(2L, 2L, 1L))
+  expect_true(is.na(counts[1, 2, 1]))
+  weather <- matrix(c(1, 1, NA, 1), 2)
+  event_visits <- make_nmix_data(unit_covs = targets, event_covs = list(weather = weather))
+  event_counts <- predict_nmix(fit, new_data = event_visits, draw_ids = 1)
+  expect_identical(unname(is.na(event_counts[, , 1])), is.na(weather))
+  expect_error(predict_nmix(fit, new_data = visits_only, history_condition = TRUE),
+               "requires observed histories")
+  expect_error(log_lik_nmix(fit, new_data = visits_only), "requires observed histories")
   for (condition in c(FALSE, TRUE)) {
     predicted <- predict_nmix(fit, draw_ids = ids, history_condition = condition)
     expect_identical(dimnames(predicted), dimnames(fitted$det))

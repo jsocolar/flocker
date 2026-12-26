@@ -12,6 +12,7 @@
 log_lik_nmix <- function(nmix_fit, new_data = NULL, draw_ids = NULL,
                          re_formula = NULL, allow_new_levels = FALSE,
                          sample_new_levels = "uncertainty") {
+  require_observed_data(new_data, "Log-likelihood evaluation")
   lps <- fitted_nmix(nmix_fit, response = FALSE, new_data = new_data,
     draw_ids = draw_ids, re_formula = re_formula,
     allow_new_levels = allow_new_levels, sample_new_levels = sample_new_levels)
