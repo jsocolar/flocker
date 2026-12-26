@@ -1,3 +1,17 @@
+test_that("formatter checks covariate overlaps and reserved names on both input paths", {
+  sites <- data.frame(weather = c(1, 2))
+  weather <- matrix(1, 2, 2)
+  expect_error(make_flocker_data(obs = matrix(0, 2, 2), unit_covs = sites,
+                                 event_covs = list(weather = weather)),
+               "overlapping names")
+  expect_error(make_flocker_data(unit_covs = sites, event_covs = list(weather = weather)),
+               "names must be unique")
+  expect_error(make_flocker_data(obs = matrix(0, 2, 2), unit_covs = data.frame(ff_site = 1:2)),
+               "names of unit_covs include a reserved string")
+  expect_error(make_flocker_data(event_covs = list(ff_weather = weather)),
+               "use reserved flocker names")
+})
+
 test_that("covariate-only data distinguish state targets from requested visits", {
   sites <- data.frame(x = 1:2, row.names = c("oak", "ash"))
   states <- make_flocker_data(unit_covs = sites)

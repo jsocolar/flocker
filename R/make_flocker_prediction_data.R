@@ -1,107 +1,25 @@
 # Build the same visit and unit indices used by post-processing. The temporary
 # grid describes which rows to pack. Its values are discarded after packing.
-make_flocker_prediction_data_ <- function(unit_covs, event_covs, type,
+make_flocker_prediction_data_ <- function(unit_covs, layout, type,
                                           level2_group, level2_covs, model,
                                           n_visits, species) {
-  if (!is.null(species) &&
-      (type != "augmented" || !is.character(species) || !length(species) ||
-       anyNA(species) || any(!nzchar(species)) || anyDuplicated(species))) {
-    stop("species must contain unique, nonempty species names for augmented predictions.")
-  }
   multi <- type == "multi"
   unit_tables <- if (multi) unit_covs else list(unit_covs)
-  if (!is.null(unit_covs)) {
-    if (!is.list(unit_tables) || is.data.frame(unit_tables) || !length(unit_tables) ||
-        !all(vapply(unit_tables, is.data.frame, logical(1)))) {
-      stop(if (multi) "unit_covs must be a list of data frames, one per season."
-           else "unit_covs must be a data frame.")
-    }
-    unit_columns <- lapply(unit_tables[[1L]], class)
-    for (table in unit_tables) {
-      if (!identical(dim(table), dim(unit_tables[[1L]])) ||
-          !identical(lapply(table, class), unit_columns)) {
-        stop("Seasonal unit_covs must have the same dimensions, column names and types.")
-      }
-      if (anyNA(table)) stop("A unit covariate contains missing values.")
-    }
-  }
-  if (!is.null(event_covs)) {
-    if (!is.null(n_visits)) {
-      stop("Omit n_visits when supplying event_covs. The nonmissing entries in event_covs define the visits.",
-           call. = FALSE)
-    }
-    event_covs <- lapply(event_covs, function(x) if (is.data.frame(x)) as.matrix(x) else x)
-    event_dim <- dim(event_covs[[1L]])
-    expected_rank <- if (multi) 3L else 2L
-    if (length(event_dim) != expected_rank) {
-      stop(if (multi) "event_covs must contain site-by-visit-by-season arrays."
-           else "event_covs must contain unit-by-visit matrices.")
-    }
-    if (!all(vapply(event_covs, function(x) identical(dim(x), event_dim), logical(1)))) {
-      stop("All event_covs must have the same dimensions.")
-    }
-  }
-  unit_names <- if (is.null(unit_covs)) NULL else names(unit_tables[[1L]])
-  covariate_names <- c(unit_names, names(event_covs))
-  if (anyDuplicated(covariate_names) || anyNA(covariate_names) ||
-      any(!nzchar(covariate_names))) {
-    stop("Unit and event covariate names must be unique and nonempty.")
-  }
-  if (any(grepl(paste(flocker_reserved(), collapse = "|"), covariate_names))) {
-    stop("Unit or event covariates use reserved flocker names.")
-  }
-  if (type == "twolevel_single") {
-    validate_twolevel_covariates(
-      unit_covs, event_covs, level2_group, level2_covs, newdata_checks = TRUE
-    )
-  }
-  if (is.null(unit_covs) && is.null(event_covs)) {
-    stop("With obs = NULL, supply unit_covs or event_covs to define the prediction units.")
-  }
-
-  n_unit <- if (is.null(unit_covs)) event_dim[1L] else nrow(unit_tables[[1L]])
-  n_season <- if (!multi) 1L else if (is.null(unit_covs)) event_dim[3L] else length(unit_tables)
+  n_unit <- layout$n_unit
+  n_season <- layout$n_season
+  event_covs <- layout$event_covs
   has_visits <- !is.null(n_visits) || !is.null(event_covs)
-  if (n_unit < 1L || n_season < 1L) stop("Prediction data need at least one unit and season.")
-  if (!is.null(event_covs) &&
-      (event_dim[1L] != n_unit || (multi && event_dim[3L] != n_season))) {
-    stop("unit_covs and event_covs must describe the same units and seasons.")
-  }
-
-  if (is.null(event_covs)) {
+  visited <- layout$visited
+  if (is.null(visited)) {
     # Without visits, pack one row per state for occupancy/abundance predictors.
     if (is.null(n_visits)) n_visits <- 1L
-    if (!is.numeric(n_visits) || !length(n_visits) || anyNA(n_visits) ||
-        any(!is.finite(n_visits) | n_visits < 1 | n_visits > .Machine$integer.max |
-            n_visits != floor(n_visits))) {
-      stop("n_visits must contain positive integers.")
-    }
-    if (is.null(dim(n_visits)) && length(n_visits) %in% c(1L, n_unit)) {
-      n_visits <- matrix(n_visits, n_unit, n_season)
-    } else if (!multi || !identical(dim(n_visits), c(n_unit, n_season))) {
-      stop("n_visits must be a scalar, one count per unit, or a unit-by-season matrix for multiseason data.")
-    }
-    n_rep <- max(n_visits)
-    visited <- array(FALSE, c(n_unit, n_rep, n_season))
+    n_visits <- matrix(n_visits, n_unit, n_season)
+    visited <- array(FALSE, c(n_unit, max(n_visits), n_season))
     for (season in seq_len(n_season)) {
-      visited[, , season] <- outer(n_visits[, season], seq_len(n_rep), `>=`)
-    }
-  } else {
-    n_rep <- event_dim[2L]
-    visit_mask <- !is.na(as.vector(event_covs[[1L]]))
-    if (any(vapply(event_covs, function(x) !identical(!is.na(as.vector(x)), visit_mask),
-                   logical(1)))) {
-      stop("If any event covariate has an `NA` at a visit, all event covariates must have an `NA` at that visit.")
-    }
-    if (!any(visit_mask)) stop("`event_covs`, if supplied, must provide covariate values for at least one visit in the data.")
-    visited <- array(visit_mask, c(n_unit, n_rep, n_season))
-    if (any(!visited[, -n_rep, , drop = FALSE] & visited[, -1L, , drop = FALSE])) {
-      stop("Unsampled visits in event_covs must be trailing within each unit and season.")
-    }
-    if (!multi && any(!visited[, 1L, ])) {
-      stop("In single-season data, `event_covs` must provide covariate values for at least one visit per unit.")
+      visited[, , season] <- outer(n_visits[, season], seq_len(dim(visited)[2L]), `>=`)
     }
   }
+  n_rep <- dim(visited)[2L]
   event_dimnames <- dimnames(event_covs[[1L]])
   site_names <- event_dimnames[[1L]]
   if (is.null(site_names) && !is.null(unit_covs) && .row_names_info(unit_tables[[1L]], 1L) > 0L) {

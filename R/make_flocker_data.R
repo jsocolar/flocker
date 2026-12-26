@@ -184,12 +184,13 @@ make_flocker_data_ <- function(obs, unit_covs = NULL, event_covs = NULL,
                                quiet = FALSE, newdata_checks = FALSE,
                                level2_group = NULL, level2_covs = NULL,
                                model = "occupancy", n_visits = NULL, species = NULL) {
-  standard_mfd_checks(obs, unit_covs, event_covs, type, n_aug, quiet, newdata_checks,
-                      level2_group, level2_covs, model = model, n_visits = n_visits,
-                      species = species)
+  prediction_layout <- standard_mfd_checks(
+    obs, unit_covs, event_covs, type, n_aug, quiet, newdata_checks,
+    level2_group, level2_covs, model = model, n_visits = n_visits, species = species
+  )
   if (is.null(obs)) {
     return(make_flocker_prediction_data_(
-      unit_covs, event_covs, type, level2_group, level2_covs, model, n_visits, species
+      unit_covs, prediction_layout, type, level2_group, level2_covs, model, n_visits, species
     ))
   }
 
@@ -478,76 +479,77 @@ standard_mfd_checks <- function(
       (!is_named_list(event_covs) || anyNA(names(event_covs)))) {
     stop("event_covs must be a named list or NULL.", call. = FALSE)
   }
-  if (is.null(obs)) {
+  prediction_only <- is.null(obs)
+  multi <- type == "multi"
+  unit_tables <- if (prediction_only && !is.null(unit_covs)) {
+    if (multi) unit_covs else list(unit_covs)
+  }
+  if (prediction_only) {
     if (!is.null(n_aug)) {
       stop("n_aug requires observed data in obs. Omit n_aug when obs = NULL. ",
            "Augmented predictions use the fitted species pool.", call. = FALSE)
     }
-    return(invisible(NULL))
-  }
-  if (!is.null(species)) {
-    stop("species selects fitted species for prediction with obs = NULL. ",
-         "For augmented observations, put species names on the third dimension of obs.",
-         call. = FALSE)
-  }
-  if (!is.null(n_visits)) {
-    stop("n_visits is only available when obs = NULL.", call. = FALSE)
+    if (!is.null(species) &&
+        (type != "augmented" || !is.character(species) || !length(species) ||
+         anyNA(species) || any(!nzchar(species)) || anyDuplicated(species))) {
+      stop("species must contain unique, nonempty species names for augmented predictions.")
+    }
+    if (!is.null(unit_tables)) validate_prediction_unit_covariates(unit_tables, multi)
+  } else {
+    if (!is.null(species)) {
+      stop("species selects fitted species for prediction with obs = NULL. ",
+           "For augmented observations, put species names on the third dimension of obs.",
+           call. = FALSE)
+    }
+    if (!is.null(n_visits)) {
+      stop("n_visits is only available when obs = NULL.", call. = FALSE)
+    }
+
+    # unique() on a data.frame returns unique rows, not values; flatten first so
+    # matrix-like data.frames pass the same value check as matrices and arrays.
+    unique_y <- unique(as.vector(if (is.data.frame(obs)) as.matrix(obs) else obs))
+    if (model == "nmix") {
+      observed <- unique_y[!is.na(unique_y)]
+      assertthat::assert_that(
+        is.numeric(unique_y) && !any(is.nan(unique_y)) &&
+          all(is.finite(observed) & observed >= 0 & observed == floor(observed) &
+                observed <= .Machine$integer.max - 1),
+        msg = "obs must contain finite nonnegative integer counts or NA, within the supported integer range"
+      )
+    } else {
+      assertthat::assert_that(
+        all(unique_y %in% c(0, 1, NA)),
+        msg = "obs may only contain the values 0, 1, or NA"
+      )
+    }
   }
 
-  # unique() on a data.frame returns unique rows, not values; flatten first so
-  # matrix-like data.frames pass the same value check as matrices and arrays.
-  unique_y <- unique(as.vector(if (is.data.frame(obs)) as.matrix(obs) else obs))
-  if (model == "nmix") {
-    observed <- unique_y[!is.na(unique_y)]
-    assertthat::assert_that(
-      is.numeric(unique_y) && !any(is.nan(unique_y)) &&
-        all(is.finite(observed) & observed >= 0 & observed == floor(observed) &
-              observed <= .Machine$integer.max - 1),
-      msg = "obs must contain finite nonnegative integer counts or NA, within the supported integer range"
-    )
+  unit_names <- if (prediction_only) {
+    names(unit_tables[[1L]])
   } else {
+    # Preserve the observed-data checks on the outer list and first table.
+    c(names(unit_covs), if (length(unit_covs)) names(unit_covs[[1L]]))
+  }
+  validate_formatter_covariate_names(unit_names, names(event_covs), prediction_only)
+  if (!prediction_only) {
     assertthat::assert_that(
-      all(unique_y %in% c(0, 1, NA)),
-      msg = "obs may only contain the values 0, 1, or NA"
+      is_one_logical(quiet),
+      msg = "quiet must be TRUE or FALSE"
+    )
+    assertthat::assert_that(
+      is_one_logical(newdata_checks),
+      msg = "newdata_checks must be TRUE or FALSE"
     )
   }
-  
-  assertthat::assert_that(
-    !any(names(unit_covs) %in% names(event_covs)) &
-      !any(names(unit_covs[[1]]) %in% names(event_covs)),
-    msg = "overlapping names detected between unit_covs and event_covs"
-  )
-  
-  for (i in seq_along(flocker_reserved())) {
-    assertthat::assert_that(
-      !any(grepl(flocker_reserved()[i], names(unit_covs))),
-      msg = paste0("names of unit_covs include a reserved string matching ",
-                   "the following regular expression: ", 
-                   flocker_reserved()[i])
-    )
-    assertthat::assert_that(
-      !any(grepl(flocker_reserved()[i], names(unit_covs[[1]]))),
-      msg = paste0("names of unit_covs include a reserved string matching ",
-                   "the following regular expression: ", 
-                   flocker_reserved()[i])
-    )
-    assertthat::assert_that(
-      !any(grepl(flocker_reserved()[i], names(event_covs))),
-      msg = paste0("names of event_covs include a reserved string matching ",
-                   "the following regular expression: ", 
-                   flocker_reserved()[i])
-    )
+  if (type == "twolevel_single") {
+    validate_twolevel_covariates(unit_covs, event_covs, level2_group, level2_covs,
+                                 newdata_checks = prediction_only || newdata_checks)
   }
-  
-  assertthat::assert_that(
-    is_one_logical(quiet),
-    msg = "quiet must be TRUE or FALSE"
-  )
-  assertthat::assert_that(
-    is_one_logical(newdata_checks),
-    msg = "newdata_checks must be TRUE or FALSE"
-  )
-  
+
+  if (prediction_only) {
+    return(invisible(validate_prediction_layout(unit_tables, event_covs, multi, n_visits)))
+  }
+
   #### type specific checks ####
   if (!quiet & !is.null(n_aug) & (type != "augmented")) {
     warning(paste0("n_aug is set but will be ignored for type = '", type, "'."))
@@ -746,8 +748,6 @@ standard_mfd_checks <- function(
       length(dim(obs)) == 2,
       msg = "in a two-level single-season model, obs must have exactly two dimensions"
     )
-    validate_twolevel_covariates(unit_covs, event_covs, level2_group,
-                                 level2_covs, newdata_checks)
     assertthat::assert_that(
       nrow(unit_covs) == nrow(obs),
       msg = "Different numbers of rows found for obs and unit_covs."
@@ -871,6 +871,109 @@ standard_mfd_checks <- function(
     }
     validate_event_covariates(event_covs, obs1)
   }
+}
+
+validate_formatter_covariate_names <- function(unit_names, event_names, prediction_only) {
+  if (prediction_only &&
+      (anyDuplicated(unit_names) || anyNA(unit_names) || any(!nzchar(unit_names)))) {
+    stop("Unit and event covariate names must be unique and nonempty.")
+  }
+  if (any(unit_names %in% event_names)) {
+    stop(if (prediction_only) "Unit and event covariate names must be unique and nonempty."
+         else "overlapping names detected between unit_covs and event_covs")
+  }
+  for (reserved in flocker_reserved()) {
+    if (any(grepl(reserved, unit_names))) {
+      stop(if (prediction_only) "Unit or event covariates use reserved flocker names." else
+        paste0("names of unit_covs include a reserved string matching the following regular expression: ",
+               reserved))
+    }
+    if (any(grepl(reserved, event_names))) {
+      stop(if (prediction_only) "Unit or event covariates use reserved flocker names." else
+        paste0("names of event_covs include a reserved string matching the following regular expression: ",
+               reserved))
+    }
+  }
+}
+
+validate_prediction_unit_covariates <- function(unit_tables, multi) {
+  if (!is.list(unit_tables) || is.data.frame(unit_tables) || !length(unit_tables) ||
+      !all(vapply(unit_tables, is.data.frame, logical(1)))) {
+    stop(if (multi) "unit_covs must be a list of data frames, one per season."
+         else "unit_covs must be a data frame.")
+  }
+  unit_columns <- lapply(unit_tables[[1L]], class)
+  for (table in unit_tables) {
+    if (!identical(dim(table), dim(unit_tables[[1L]])) ||
+        !identical(lapply(table, class), unit_columns)) {
+      stop("Seasonal unit_covs must have the same dimensions, column names and types.")
+    }
+    if (anyNA(table)) stop("A unit covariate contains missing values.")
+  }
+}
+
+validate_prediction_layout <- function(unit_tables, event_covs, multi, n_visits) {
+  if (!is.null(event_covs)) {
+    if (!is.null(n_visits)) {
+      stop("Omit n_visits when supplying event_covs. The nonmissing entries in event_covs define the visits.",
+           call. = FALSE)
+    }
+    event_covs <- lapply(event_covs, function(x) if (is.data.frame(x)) as.matrix(x) else x)
+    event_dim <- dim(event_covs[[1L]])
+    expected_rank <- if (multi) 3L else 2L
+    if (length(event_dim) != expected_rank) {
+      stop(if (multi) "event_covs must contain site-by-visit-by-season arrays."
+           else "event_covs must contain unit-by-visit matrices.")
+    }
+    if (!all(vapply(event_covs, function(x) identical(dim(x), event_dim), logical(1)))) {
+      stop("All event_covs must have the same dimensions.")
+    }
+  }
+  if (is.null(unit_tables) && is.null(event_covs)) {
+    stop("With obs = NULL, supply unit_covs or event_covs to define the prediction units.")
+  }
+
+  n_unit <- if (is.null(unit_tables)) event_dim[1L] else nrow(unit_tables[[1L]])
+  n_season <- if (!multi) 1L else if (is.null(unit_tables)) event_dim[3L] else length(unit_tables)
+  if (n_unit < 1L || n_season < 1L) stop("Prediction data need at least one unit and season.")
+  if (!is.null(event_covs) &&
+      (event_dim[1L] != n_unit || (multi && event_dim[3L] != n_season))) {
+    stop("unit_covs and event_covs must describe the same units and seasons.")
+  }
+
+  # Pass the validated layout to the prediction packer.
+  visited <- NULL
+  if (!is.null(event_covs)) {
+    n_rep <- event_dim[2L]
+    visit_mask <- !is.na(as.vector(event_covs[[1L]]))
+    if (any(vapply(event_covs, function(x) !identical(!is.na(as.vector(x)), visit_mask),
+                   logical(1)))) {
+      stop("If any event covariate has an `NA` at a visit, all event covariates must have an `NA` at that visit.")
+    }
+    if (!any(visit_mask)) stop("`event_covs`, if supplied, must provide covariate values for at least one visit in the data.")
+    visited <- array(visit_mask, c(n_unit, n_rep, n_season))
+    if (any(!visited[, -n_rep, , drop = FALSE] & visited[, -1L, , drop = FALSE])) {
+      stop("Unsampled visits in event_covs must be trailing within each unit and season.")
+    }
+    if (!multi && any(!visited[, 1L, ])) {
+      stop("In single-season data, `event_covs` must provide covariate values for at least one visit per unit.")
+    }
+  } else if (!is.null(n_visits)) {
+    if (!is.numeric(n_visits) || !length(n_visits) || anyNA(n_visits) ||
+        any(!is.finite(n_visits) | n_visits < 1 | n_visits > .Machine$integer.max |
+            n_visits != floor(n_visits))) {
+      stop("n_visits must contain positive integers.")
+    }
+    if (is.null(dim(n_visits))) {
+      valid_shape <- length(n_visits) %in% c(1L, n_unit)
+    } else {
+      valid_shape <- multi && identical(dim(n_visits), c(n_unit, n_season))
+    }
+    if (!valid_shape) {
+      stop("n_visits must be a scalar, one count per unit, or a unit-by-season matrix for multiseason data.")
+    }
+  }
+  list(n_unit = n_unit, n_season = n_season, event_covs = event_covs, visited = visited)
 }
 
 validate_event_covariates <- function(event_covs, obs) {
