@@ -85,7 +85,7 @@ pp_check_flocker <- function(fit, check = detection_history(), ndraws = NULL,
     }
     list(statistic = check, name = "custom")
   } else {
-    stop("check must be a check configured with detection_history(), ",
+    stop("check must be a built-in check configuration, ",
          "a discrepancy function, or 'help'.", call. = FALSE)
   }
 

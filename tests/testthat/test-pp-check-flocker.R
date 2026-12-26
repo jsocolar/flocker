@@ -103,7 +103,7 @@ test_that("the built-in history check compares observed and predictive counts", 
   expect_identical(pp_check_flocker(full_fit, draw_ids = draws),
                    pp_check_flocker(full_fit, detection_history(), draw_ids = draws))
   expect_error(pp_check_flocker(full_fit, check = "detection_history", draw_ids = draws),
-               "check must be a check configured")
+               "check must be a built-in check configuration")
 })
 
 test_that("a custom N-mixture discrepancy receives original covariates and extra inputs", {
