@@ -466,6 +466,11 @@ standard_mfd_checks <- function(
       !model %in% c("occupancy", "nmix")) {
     stop('model must be "occupancy" or "nmix".')
   }
+  if (!is.character(type) || length(type) != 1L ||
+      !type %in% flocker_data_input_types()) {
+    stop("Invalid type argument. Supply one of ",
+         paste(flocker_data_input_types(), collapse = ", "), ".", call. = FALSE)
+  }
   if (model == "nmix" && type != "single") {
     stop("N-mixture data currently support only single-season, one-level models.")
   }
@@ -507,13 +512,6 @@ standard_mfd_checks <- function(
     is.null(event_covs) | is_named_list(event_covs),
     msg = "event_covs must be a named list or NULL"
     )
-  
-  assertthat::assert_that(
-    type %in% flocker_data_input_types(),
-    msg = paste0("Invalid type argument. Type given as '", type, "' but must ",
-                 "be one of the following: ", 
-                 paste(flocker_data_input_types(), collapse = ", "))
-  )
   
   assertthat::assert_that(
     !any(names(unit_covs) %in% names(event_covs)) &

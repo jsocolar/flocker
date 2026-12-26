@@ -3,10 +3,6 @@
 make_flocker_prediction_data_ <- function(unit_covs, event_covs, type,
                                           level2_group, level2_covs, model,
                                           n_visits, species) {
-  if (!is.character(type) || length(type) != 1L ||
-      !type %in% flocker_data_input_types()) {
-    stop("Invalid type for prediction data.")
-  }
   if (!is.null(species) &&
       (type != "augmented" || !is.character(species) || !length(species) ||
        anyNA(species) || any(!nzchar(species)) || anyDuplicated(species))) {
