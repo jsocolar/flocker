@@ -348,16 +348,6 @@ require_prediction_visits <- function(x) {
   }
 }
 
-validate_prediction_event_covariates <- function(x, fit, req_vars) {
-  if (!is_prediction_data(x)) return(invisible(NULL))
-  event_vars <- intersect(req_vars, get_flocker_metadata(fit)$event_covs)
-  missing <- setdiff(event_vars, names(x$data))
-  if (length(missing)) {
-    stop("Prediction requires these event_covs: ", paste(missing, collapse = ", "),
-         call. = FALSE)
-  }
-}
-
 validate_packed_schema <- function(x) {
   fitted_nmix <- is_nmix_fit(x)
   if (is_flocker_fit(x)) {

@@ -68,7 +68,6 @@ fitted_nmix <- function(nmix_fit, components = c("abund", "det"),
                               use.names = FALSE))
     # brms interprets NULL as a request to validate all components.
     req_vars <- as.character(req_vars)
-    if (is.null(re_formula)) validate_prediction_event_covariates(new_data, nmix_fit, req_vars)
   }
 
   # Prepare once so correlated effects for new levels are sampled jointly

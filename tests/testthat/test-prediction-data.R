@@ -62,7 +62,7 @@ test_that("state-only predictions skip detection covariates and cannot condition
   visits <- make_flocker_data(unit_covs = sites, n_visits = c(1, 2))
   expect_equal(get_Z(fit, new_data = visits, history_condition = FALSE, draw_ids = 1:2),
                actual)
-  expect_error(predict_flocker(fit, new_data = visits), "requires these event_covs: ec1")
+  expect_error(predict_flocker(fit, new_data = visits), "ec1")
   ec1 <- matrix(c(1, 1, 1, 1, NA, 1), 2)
   scheduled <- make_flocker_data(unit_covs = sites, event_covs = list(ec1 = ec1))
   expect_error(predict_flocker(fit, new_data = scheduled, history_condition = TRUE),

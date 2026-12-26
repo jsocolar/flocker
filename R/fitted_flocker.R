@@ -121,7 +121,6 @@ occupancy_linear_predictors <- function(
   # Preserve the ability to predict selected components with partial covariates.
   predictor_vars <- lapply(formulas[dpars], function(f) all.vars(f[[3L]]))
   req_vars <- unique(as.character(unlist(predictor_vars, use.names = FALSE)))
-  if (is.null(re_formula)) validate_prediction_event_covariates(new_data, flocker_fit, req_vars)
 
   # Each component uses the same simulated group-level effects for new levels.
   prep <- brms::prepare_predictions(
