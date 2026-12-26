@@ -42,7 +42,7 @@
 #'     also returns values for never-visited units that are not part of a
 #'     trailing block of never-visited units.
 #'     For data formatted with `obs = NULL` and no prediction visits,
-#'     unit-level output is automatic and the default components omit detection.
+#'     unit-level output is automatic.
 #' @return A list of sets of expected values (one per component). If `new_data` 
 #'     is a dataframe, each element contains one row per row of `new_data`.
 #'     Otherwise, returns in the shape of the observation matrix/array used 
