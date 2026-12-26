@@ -4,6 +4,41 @@ ppc_test_fit <- function(data) {
             flocker_metadata = data$metadata, data_type = data$metadata$type)
 }
 
+test_that("check help lists configured checks without a fitted model", {
+  expect_output(pp_check_flocker(check = "help"), "detection_history()", fixed = TRUE)
+})
+
+test_that("custom discrepancies receive only the covariate arguments they declare", {
+  obs <- rbind(c(1, 0), c(1, NA))
+  fit <- ppc_test_fit(make_nmix_data(obs, unit_covs = data.frame(x = c(4, 6)),
+                                     event_covs = list(effort = obs + 1), quiet = TRUE))
+  local_mocked_bindings(
+    validate_flocker_draw_ids = function(fit, draw_ids) draw_ids,
+    predict_nmix = function(...) array(obs * 2, c(dim(obs), 1L))
+  )
+  response_only <- function(obs, column) sum(obs[, column], na.rm = TRUE)
+  result <- pp_check_flocker(fit, response_only, draw_ids = 1,
+                             discrepancy_args = list(column = 1))
+  expect_equal(result$observed, c(statistic = 2))
+  expect_equal(unname(result$replicated), matrix(4))
+
+  event_only <- function(obs, event_covs) {
+    c(sum(obs, na.rm = TRUE), sum(event_covs$effort, na.rm = TRUE))
+  }
+  result <- pp_check_flocker(fit, event_only, draw_ids = 1)
+  expect_equal(result$observed, c(statistic_1 = 2, statistic_2 = 5))
+  expect_equal(unname(result$replicated), matrix(c(4, 5), nrow = 1))
+
+  expect_error(pp_check_flocker(fit, function(unit_covs) 1, draw_ids = 1),
+               "must declare an obs argument")
+  changing_length <- function(obs) seq_len(sum(obs, na.rm = TRUE))
+  expect_error(pp_check_flocker(fit, changing_length, draw_ids = 1),
+               "same length and names")
+  changing_names <- function(obs) stats::setNames(1, as.character(sum(obs, na.rm = TRUE)))
+  expect_error(pp_check_flocker(fit, changing_names, draw_ids = 1),
+               "same length and names")
+})
+
 test_that("ordered histories use disjoint cohorts and trim rare extra visits", {
   make_obs <- function(effort) {
     obs <- outer(effort, seq_len(max(effort)), function(x, y) ifelse(x >= y, 0, NA))

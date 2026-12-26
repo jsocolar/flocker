@@ -17,12 +17,19 @@ pp_check_flocker(
 \arguments{
 \item{fit}{A fit returned by \code{\link[=flock]{flock()}} or \code{\link[=nmix]{nmix()}}.}
 
-\item{check}{A check configured with \code{\link[=detection_history]{detection_history()}} (the default),
-or a discrepancy function with arguments \code{obs}, \code{unit_covs},
-and \code{event_covs}. The function must return a numeric scalar or vector
-with the same length and names in every dataset. For visit-level fits,
-\code{obs} is a unit-by-visit matrix or a site-by-visit-by-season/species
-array, in the original layout, with NA at unsampled visits. For
+\item{check}{What posterior predictive check to perform. Either a built-in
+check configuration or a user-supplied discrepancy function. Passing
+\code{"help"} outputs a list of built-in checks. The default is
+\code{\link[=detection_history]{detection_history()}}. A user-supplied discrepancy function must have
+argument \code{obs} and can optionally declare one or more of \code{unit_covs},
+\code{event_covs}, and \code{level2_covs} in the format supplied to
+\code{\link[=make_flocker_data]{make_flocker_data()}} or \code{\link[=make_nmix_data]{make_nmix_data()}}. The function must return a
+numeric scalar or vector with the same length and, if named, the same
+names for the observed data and every posterior predictive replicate.
+
+For visit-level fits, \code{obs} is a unit-by-visit matrix or a
+site-by-visit-by-season/species array in the original layout, with NA
+at unsampled visits. For
 older rep-constant single-season fits without retained ordered histories,
 a custom check receives a one-column matrix of detection totals.
 To use visit histories with those fits, reformat the original survey
@@ -31,8 +38,7 @@ from the comparison data or from those retained by the fit. Unit
 covariates are a data frame or, for dynamic fits, a list of data frames
 by season. Event covariates are a named list of matrices or arrays
 in the observation layout (site-by-visit matrices in augmented fits).
-A discrepancy can also declare an argument named \code{level2_covs}.
-For two-level single-season models, it receives a data frame with one
+For two-level single-season models, \code{level2_covs} is a data frame with one
 row per group, the grouping column, and the available group covariates.
 The grouping column is also in \code{unit_covs} for matching units to groups.
 Group covariates remain available in \code{unit_covs} repeated by unit.
@@ -67,20 +73,23 @@ Configure built-in checks with their helper functions.}
 A \code{flocker_pp_check} object with the observed discrepancy
 (\code{observed}), a draw-by-statistic matrix (\code{replicated}), the \code{draw_ids},
 the check and conditioning mode, and any check-specific \code{details}.
-Use \code{\link[=plot]{plot()}} for a graphical comparison.
+Use \code{\link[=plot]{plot()}} for a graphical comparison. With \code{check = "help"}, prints
+the list of built-in checks and returns NULL invisibly.
 }
 \description{
 Compare a discrepancy measured on observed data with the same discrepancy
 measured on each posterior predictive replicate.
 }
 \examples{
+pp_check_flocker(check = "help")
+
 \dontrun{
 result <- pp_check_flocker(fit, check = detection_history(max_visits = 4),
                            ndraws = 100)
 plot(result)
 
 # For a fit that retains visits, count detections at a chosen subset of sites.
-detections <- function(obs, unit_covs, event_covs, sites) {
+detections <- function(obs, sites) {
   c(detections = sum(obs[sites, ], na.rm = TRUE))
 }
 pp_check_flocker(fit, check = detections,

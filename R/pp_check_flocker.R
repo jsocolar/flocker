@@ -3,12 +3,19 @@
 #' Compare a discrepancy measured on observed data with the same discrepancy
 #' measured on each posterior predictive replicate.
 #' @param fit A fit returned by [flock()] or [nmix()].
-#' @param check A check configured with [detection_history()] (the default),
-#'   or a discrepancy function with arguments `obs`, `unit_covs`,
-#'   and `event_covs`. The function must return a numeric scalar or vector
-#'   with the same length and names in every dataset. For visit-level fits,
-#'   `obs` is a unit-by-visit matrix or a site-by-visit-by-season/species
-#'   array, in the original layout, with NA at unsampled visits. For
+#' @param check What posterior predictive check to perform. Either a built-in
+#'   check configuration or a user-supplied discrepancy function. Passing
+#'   `"help"` outputs a list of built-in checks. The default is
+#'   [detection_history()]. A user-supplied discrepancy function must have
+#'   argument `obs` and can optionally declare one or more of `unit_covs`,
+#'   `event_covs`, and `level2_covs` in the format supplied to
+#'   [make_flocker_data()] or [make_nmix_data()]. The function must return a
+#'   numeric scalar or vector with the same length and, if named, the same
+#'   names for the observed data and every posterior predictive replicate.
+#'
+#'   For visit-level fits, `obs` is a unit-by-visit matrix or a
+#'   site-by-visit-by-season/species array in the original layout, with NA
+#'   at unsampled visits. For
 #'   older rep-constant single-season fits without retained ordered histories,
 #'   a custom check receives a one-column matrix of detection totals.
 #'   To use visit histories with those fits, reformat the original survey
@@ -17,8 +24,7 @@
 #'   covariates are a data frame or, for dynamic fits, a list of data frames
 #'   by season. Event covariates are a named list of matrices or arrays
 #'   in the observation layout (site-by-visit matrices in augmented fits).
-#'   A discrepancy can also declare an argument named `level2_covs`.
-#'   For two-level single-season models, it receives a data frame with one
+#'   For two-level single-season models, `level2_covs` is a data frame with one
 #'   row per group, the grouping column, and the available group covariates.
 #'   The grouping column is also in `unit_covs` for matching units to groups.
 #'   Group covariates remain available in `unit_covs` repeated by unit.
@@ -46,17 +52,20 @@
 #' @return A `flocker_pp_check` object with the observed discrepancy
 #'   (`observed`), a draw-by-statistic matrix (`replicated`), the `draw_ids`,
 #'   the check and conditioning mode, and any check-specific `details`.
-#'   Use [plot()] for a graphical comparison.
+#'   Use [plot()] for a graphical comparison. With `check = "help"`, prints
+#'   the list of built-in checks and returns NULL invisibly.
 #' @md
 #' @export
 #' @examples
+#' pp_check_flocker(check = "help")
+#'
 #' \dontrun{
 #' result <- pp_check_flocker(fit, check = detection_history(max_visits = 4),
 #'                            ndraws = 100)
 #' plot(result)
 #'
 #' # For a fit that retains visits, count detections at a chosen subset of sites.
-#' detections <- function(obs, unit_covs, event_covs, sites) {
+#' detections <- function(obs, sites) {
 #'   c(detections = sum(obs[sites, ], na.rm = TRUE))
 #' }
 #' pp_check_flocker(fit, check = detections,
@@ -65,6 +74,10 @@
 pp_check_flocker <- function(fit, check = detection_history(), ndraws = NULL,
                              draw_ids = NULL, new_data = NULL,
                              history_condition = FALSE, discrepancy_args = list()) {
+  if (identical(check, "help")) {
+    cat("Built-in posterior predictive checks:\n  detection_history()\n")
+    return(invisible(NULL))
+  }
   nmix_fit <- is_nmix_fit(fit)
   if (!nmix_fit && !is_flocker_fit(fit)) {
     stop("fit must be a fitted model returned by flock() or nmix().", call. = FALSE)
@@ -94,10 +107,13 @@ pp_check_flocker <- function(fit, check = detection_history(), ndraws = NULL,
     }
     setup_detection_history(check, data$obs, get_flocker_metadata(object)$type)
   } else if (is.function(check)) {
+    if (!"obs" %in% names(formals(check))) {
+      stop("A discrepancy function must declare an obs argument.", call. = FALSE)
+    }
     list(statistic = check, name = "custom")
   } else {
     stop("check must be a check configured with detection_history(), ",
-         "or a discrepancy function.", call. = FALSE)
+         "a discrepancy function, or 'help'.", call. = FALSE)
   }
 
   draw_ids_given <- !is.null(draw_ids)
@@ -110,11 +126,9 @@ pp_check_flocker <- function(fit, check = detection_history(), ndraws = NULL,
     draw_ids <- sort(sample(draw_ids, ndraws))
   }
 
-  covariates <- list(unit_covs = data$unit_covs, event_covs = data$event_covs)
-  if ("level2_covs" %in% names(formals(setup$statistic)) &&
-      !"level2_covs" %in% names(discrepancy_args)) {
-    covariates["level2_covs"] <- list(data$level2_covs)
-  }
+  covariate_names <- intersect(c("unit_covs", "event_covs", "level2_covs"),
+                               names(formals(setup$statistic)))
+  covariates <- data[setdiff(covariate_names, names(discrepancy_args))]
   evaluate <- function(obs) {
     value <- do.call(setup$statistic, c(list(obs = obs), covariates, discrepancy_args))
     if (!is.numeric(value) || !is.null(dim(value)) || !length(value) ||
@@ -122,11 +136,7 @@ pp_check_flocker <- function(fit, check = detection_history(), ndraws = NULL,
       stop("The discrepancy must return a nonempty numeric scalar or vector ",
            "with finite or missing values.", call. = FALSE)
     }
-    if (is.null(names(value))) {
-      names(value) <- if (length(value) == 1L) "statistic" else
-        paste0("statistic_", seq_along(value))
-    } else if (anyNA(names(value)) || any(!nzchar(names(value))) ||
-               anyDuplicated(names(value))) {
+    if (anyNA(names(value)) || any(!nzchar(names(value))) || anyDuplicated(names(value))) {
       stop("Discrepancy names must be nonempty and unique.", call. = FALSE)
     }
     value
@@ -159,12 +169,19 @@ pp_check_flocker <- function(fit, check = detection_history(), ndraws = NULL,
     observed <- comparisons[1L, ]
     replicated <- comparisons[-1L, , drop = FALSE]
   } else {
-    if (!all(vapply(replicated, function(x) identical(names(x), names(observed)),
-                    logical(1)))) {
+    matches_observed <- vapply(replicated, function(x) {
+      length(x) == length(observed) && identical(names(x), names(observed))
+    }, logical(1))
+    if (!all(matches_observed)) {
       stop("The discrepancy must return the same length and names for observed ",
            "and replicated data.", call. = FALSE)
     }
     replicated <- do.call(rbind, replicated)
+    if (is.null(names(observed))) {
+      names(observed) <- if (length(observed) == 1L) "statistic" else
+        paste0("statistic_", seq_along(observed))
+      colnames(replicated) <- names(observed)
+    }
   }
   rownames(replicated) <- paste0("draw_", draw_ids)
   structure(list(observed = observed, replicated = replicated, draw_ids = draw_ids,
@@ -362,7 +379,7 @@ setup_detection_history <- function(check, obs, type) {
          effort_summary, ".", call. = FALSE)
   }
 
-  counts <- function(obs, unit_covs, event_covs) {
+  counts <- function(obs) {
     histories <- history_matrix(obs, species)
     values <- Map(function(units, visits) {
       entries <- do.call(paste0, as.data.frame(histories[units, seq_len(visits), drop = FALSE]))
