@@ -9,8 +9,7 @@
 #' @param new_data Optional formatted data from \code{make_nmix_data()}.
 #'   Both model data and data made with \code{newdata_checks = TRUE} are accepted.
 #'   Data formatted with \code{obs = NULL} support abundance and shape
-#'   predictions. Detection and beta-binomial dispersion require prediction
-#'   visits. Without prediction visits, the default components omit them.
+#'   predictions.
 #'   If NULL, use the fitted data.
 #' @param response Return abundance, detection probability, rho, and shape on
 #'   their natural scales (TRUE), or their linear predictors (FALSE). For NB2,

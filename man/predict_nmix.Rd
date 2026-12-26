@@ -28,8 +28,7 @@ Data formatted with \code{obs = NULL} require FALSE.}
 \item{new_data}{Optional formatted data from \code{make_nmix_data()}.
 Both model data and data made with \code{newdata_checks = TRUE} are accepted.
 Data formatted with \code{obs = NULL} support abundance and shape
-predictions. Detection and beta-binomial dispersion require prediction
-visits. Without prediction visits, the default components omit them.
+predictions.
 If NULL, use the fitted data.}
 
 \item{re_formula}{Group-level effects to include; NULL includes all effects,
