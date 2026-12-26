@@ -56,7 +56,8 @@ test_that("state-only predictions skip detection covariates and cannot condition
   expect_equal(unname(actual), unname(expected))
   expect_named(fitted_flocker(fit, new_data = states, draw_ids = 1), "linpred_occ")
   expect_error(get_Z(fit, new_data = states), "requires observed histories")
-  expect_error(log_lik_flocker(fit, new_data = states), "requires observed histories")
+  expect_error(log_lik_flocker(fit, new_data = states),
+               "requires observed histories.*Supply obs")
   expect_error(predict_flocker(fit, new_data = states), "require event_covs or n_visits")
 
   visits <- make_flocker_data(unit_covs = sites, n_visits = c(1, 2))

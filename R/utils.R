@@ -340,7 +340,7 @@ is_prediction_data <- function(x) {
 
 require_observed_data <- function(x, operation) {
   if (is_prediction_data(x)) {
-    stop(operation, " requires observed histories. This data was formatted with obs = NULL.",
+    stop(operation, " requires observed histories. Supply obs when formatting the data.",
          call. = FALSE)
   }
 }

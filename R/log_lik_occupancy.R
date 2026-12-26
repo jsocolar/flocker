@@ -2,7 +2,7 @@
 #' @param flocker_fit A flocker_fit object
 #' @param new_data Optional new data at which to compute log likelihood. If
 #'   supplied, it must be a flocker_data object produced by
-#'   `make_flocker_data()` with observed detection histories.
+#'   `make_flocker_data()`.
 #' @param allow_new_levels allow new levels for random effect terms in 
 #'    'new_data'? Will error if set to 'FALSE' and new levels are provided in 
 #'    'new_data'.
@@ -32,7 +32,7 @@ log_lik_flocker <- function(
     ) {
   assertthat::assert_that(is_flocker_fit(flocker_fit))
   validate_postprocessing_data(flocker_fit, new_data)
-  require_observed_data(new_data, "Log-likelihood evaluation")
+  require_observed_data(new_data, "log_lik_flocker()")
   if (!is.null(draw_ids)) {
     assertthat::assert_that(
       max(draw_ids) <= brms::ndraws(flocker_fit),
