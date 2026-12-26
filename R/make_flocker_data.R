@@ -162,7 +162,8 @@ make_flocker_data <- function(obs = NULL, unit_covs = NULL, event_covs = NULL,
 #'   abundance. For visit-level predictions, supply the required event
 #'   covariates, or \code{n_visits} for models with no event covariates.
 #'   Use trailing \code{NA}s at the same visit positions in every event
-#'   covariate to mark unsampled visits. Each unit needs at least one sampled visit.
+#'   covariate to mark unsampled visits.
+#'   When \code{event_covs} is supplied, each unit needs at least one sampled visit.
 #' @export
 #' @examples
 #' counts <- rbind(c(2, 3, 0), c(0, 1, NA))
