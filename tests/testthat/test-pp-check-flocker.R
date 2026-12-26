@@ -105,7 +105,8 @@ test_that("the built-in history check compares observed and predictive counts", 
       simulated
     }
   )
-  result <- pp_check_flocker(fit, detection_history(min_cohort = 1), draw_ids = draws)
+  result <- pp_check_flocker(fit, detection_history(min_cohort = 1),
+                            draw_ids = draws, ndraws = 999)
   expect_equal(result$observed[c("4:1100", "4:1001", "4:1111", "3:000")],
                c("4:1100" = 1, "4:1001" = 1, "4:1111" = 0, "3:000" = 1))
   expect_equal(result$replicated[, "4:1100"], c(draw_3 = 2, draw_1 = 1))
@@ -183,19 +184,15 @@ test_that("ordered histories reduce observed and predicted N-mixture counts to d
   expect_identical(result$details$cohorts$units, c(2L, 1L))
 })
 
-test_that("older rep-constant fits expose totals to a custom discrepancy", {
+test_that("rep-constant checks require compatible metadata and ordered visits", {
   obs <- rbind(c(0, 1), c(1, NA))
   fit <- ppc_test_fit(make_flocker_data(obs, quiet = TRUE))
   attr(fit, "flocker_metadata")$original_obs <- NULL
-  local_mocked_bindings(
-    validate_flocker_draw_ids = function(fit, draw_ids) draw_ids,
-    predict_flocker = function(...) array(c(obs, 1, 1, 1, NA), c(2, 2, 2))
-  )
-  expect_error(pp_check_flocker(fit), "No detection-history cohort")
-  result <- pp_check_flocker(fit, function(obs, unit_covs, event_covs) sum(obs),
-                            draw_ids = c(2, 1), ndraws = 999)
-  expect_equal(result$observed, c(statistic = 2))
-  expect_equal(result$replicated[, 1], c(draw_2 = 2, draw_1 = 3))
+  expect_error(pp_check_flocker(fit), "require ordered visits")
+  expect_error(pp_check_flocker(fit, function(obs) sum(obs)), "require ordered visits")
+
+  attr(fit, "flocker_metadata")$schema_version <- NULL
+  expect_error(pp_check_flocker(fit), "Incompatible rep-constant single-season")
 })
 
 test_that("rep-constant checks use retained histories from fits and new data", {

@@ -111,10 +111,6 @@ pp_check_flocker <- function(fit, check = detection_history(), ndraws = NULL,
   predict <- if (nmix_fit) predict_nmix else predict_flocker
   replicated_obs <- predict(fit, draw_ids = draw_ids,
                             history_condition = history_condition, new_data = new_data)
-  if (data$totals_only) {
-    replicated_obs <- array(colSums(aperm(replicated_obs, c(2, 1, 3)), na.rm = TRUE),
-                            dim = c(nrow(data$obs), 1L, length(draw_ids)))
-  }
   if (!identical(dim(replicated_obs), c(dim(data$obs), length(draw_ids)))) {
     stop("Replicated observations do not match the observed layout.", call. = FALSE)
   }
@@ -181,11 +177,9 @@ ppc_observed_data <- function(object) {
   unit_positions <- get_positions(object, unit_level = TRUE)
   unit_names <- metadata$original_dimnames[[1L]]
 
-  totals_only <- type == "single_C" && is.null(metadata$original_obs)
-  if (totals_only) {
-    obs <- matrix(data$ff_n_suc, ncol = 1L, dimnames = list(unit_names, "detections"))
-  } else if (type == "single_C") {
+  if (type == "single_C") {
     obs <- metadata$original_obs
+    if (is.null(obs)) stop("Posterior predictive checks require ordered visits.", call. = FALSE)
   } else {
     dimnames(positions) <- metadata$original_dimnames
     obs <- array(data$ff_y[positions], dim(positions), dimnames(positions))
@@ -234,8 +228,8 @@ ppc_observed_data <- function(object) {
     dimnames(values) <- dimnames(positions)
     values
   })
-  list(obs = obs, unit_covs = unit_covs, event_covs = event_covs, level2_covs = level2_covs,
-       totals_only = totals_only, type = type)
+  list(obs = obs, unit_covs = unit_covs, event_covs = event_covs,
+       level2_covs = level2_covs, type = type)
 }
 
 #### Generic PPC plotting ####
