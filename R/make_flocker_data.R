@@ -191,25 +191,14 @@ make_flocker_data_ <- function(obs, unit_covs = NULL, event_covs = NULL,
   if (model == "nmix" && type != "single") {
     stop("N-mixture data currently support only single-season, one-level models.")
   }
+  standard_mfd_checks(obs, unit_covs, event_covs, type, n_aug, quiet, newdata_checks,
+                      level2_group, level2_covs, model = model, n_visits = n_visits,
+                      species = species)
   if (is.null(obs)) {
-    if (!is.null(n_aug)) {
-      stop("n_aug requires observed data in obs. Omit n_aug when obs = NULL. ",
-           "Augmented predictions use the fitted species pool.", call. = FALSE)
-    }
     return(make_flocker_prediction_data_(
       unit_covs, event_covs, type, level2_group, level2_covs, model, n_visits, species
     ))
   }
-  if (!is.null(species)) {
-    stop("species selects fitted species for prediction with obs = NULL. ",
-         "For augmented observations, put species names on the third dimension of obs.",
-         call. = FALSE)
-  }
-  if (!is.null(n_visits)) {
-    stop("n_visits is only available when obs = NULL.", call. = FALSE)
-  }
-  standard_mfd_checks(obs, unit_covs, event_covs, type, n_aug, quiet, newdata_checks,
-                      level2_group, level2_covs, model = model)
 
   if (!quiet) {
     if (model == "nmix") {
@@ -477,9 +466,25 @@ make_flocker_data_twolevel_single_ <- function(
 #' @inheritParams make_flocker_data
 standard_mfd_checks <- function(
     obs, unit_covs, event_covs, type, n_aug, quiet, newdata_checks,
-    level2_group = NULL, level2_covs = NULL, model = "occupancy"
+    level2_group = NULL, level2_covs = NULL, model = "occupancy",
+    n_visits = NULL, species = NULL
 ) {
-  
+  if (is.null(obs)) {
+    if (!is.null(n_aug)) {
+      stop("n_aug requires observed data in obs. Omit n_aug when obs = NULL. ",
+           "Augmented predictions use the fitted species pool.", call. = FALSE)
+    }
+    return(invisible(NULL))
+  }
+  if (!is.null(species)) {
+    stop("species selects fitted species for prediction with obs = NULL. ",
+         "For augmented observations, put species names on the third dimension of obs.",
+         call. = FALSE)
+  }
+  if (!is.null(n_visits)) {
+    stop("n_visits is only available when obs = NULL.", call. = FALSE)
+  }
+
   # unique() on a data.frame returns unique rows, not values; flatten first so
   # matrix-like data.frames pass the same value check as matrices and arrays.
   unique_y <- unique(as.vector(if (is.data.frame(obs)) as.matrix(obs) else obs))

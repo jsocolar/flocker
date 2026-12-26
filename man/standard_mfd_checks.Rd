@@ -14,7 +14,9 @@ standard_mfd_checks(
   newdata_checks,
   level2_group = NULL,
   level2_covs = NULL,
-  model = "occupancy"
+  model = "occupancy",
+  n_visits = NULL,
+  species = NULL
 )
 }
 \arguments{
@@ -88,6 +90,16 @@ constructed from the groups represented in \code{unit_covs}. Only applicable if
 \code{type = "twolevel_single"}.}
 
 \item{model}{Internal model selector: occupancy or nmix.}
+
+\item{n_visits}{Optional number of prediction visits when \code{obs = NULL}
+and \code{event_covs} is omitted.
+Supply a single positive integer, an integer vector with one element per unit,
+or a unit-by-season matrix for multiseason predictions. When \code{event_covs} is supplied,
+its nonmissing entries define the prediction visits.}
+
+\item{species}{Optional character vector of fitted species names to predict
+in the supplied order when \code{type = "augmented"}.
+Defaults to the full fitted pool, including pseudospecies.}
 }
 \description{
 input checking for make_flocker_data
