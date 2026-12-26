@@ -61,14 +61,8 @@ resolve_prediction_data <- function(fit, new_data) {
   fit_metadata <- get_flocker_metadata(fit)
   group_names <- get_level2_group_names(fit$data, fit_metadata, "augmented")
   species <- metadata$prediction_species
-  species_idx <- seq_along(group_names)
-  if (!is.null(species)) {
-    species_idx <- match(species, group_names)
-    ambiguous <- group_names[duplicated(group_names)]
-    unmatched <- species[is.na(species_idx) | species %in% ambiguous]
-    if (length(unmatched)) {
-      stop("Species must match unique fitted species names: ", paste(unmatched, collapse = ", "))
-    }
+  species_idx <- if (is.null(species)) seq_along(group_names) else {
+    match_level2_names(species, group_names, "augmented")
   }
   species_ids <- as.character(fit$data$ff_species[fit_metadata$group_start])[species_idx]
   positions <- metadata$original_to_packed

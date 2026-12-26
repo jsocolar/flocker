@@ -5,6 +5,88 @@ occupancy_observations <- function(data_object, lik_type) {
   new_array(positions, data$ff_y[positions])
 }
 
+validate_occupancy_history <- function(fit, lik_type, history_condition) {
+  if (is_one_logical(history_condition)) return(history_condition)
+  alias <- switch(lik_type,
+    twolevel_single = get_flocker_metadata(fit)$level2_group,
+    augmented = "species"
+  )
+  if (is.null(alias)) {
+    stop("history_condition must be TRUE or FALSE for this model. ",
+         "Level-2 history conditioning requires a two-level single-season or augmented model.",
+         call. = FALSE)
+  }
+  if (is.character(history_condition) && length(history_condition) == 1L &&
+      history_condition %in% c("level2", alias)) {
+    return("level2")
+  }
+  stop("history_condition must be TRUE, FALSE, or one of ",
+       paste(sQuote(unique(c("level2", alias))), collapse = ", "), ".",
+       call. = FALSE)
+}
+
+prepare_level2_history <- function(fit, new_data, lik_type, draw_ids) {
+  fit_metadata <- get_flocker_metadata(fit)
+  fit_names <- get_level2_group_names(fit$data, fit_metadata, lik_type)
+  groups <- seq_along(fit_names)
+  if (!is.null(new_data)) {
+    metadata <- get_flocker_metadata(new_data)
+    if (!identical(metadata$level2_group, fit_metadata$level2_group)) {
+      stop("new_data must use the same level2_group column as the fit.", call. = FALSE)
+    }
+    group_names <- get_level2_group_names(new_data$data, metadata, lik_type)
+    groups <- match_level2_names(group_names, fit_names, lik_type)
+    if (lik_type == "augmented" && !is_prediction_data(new_data)) {
+      # The observed-data formatter numbers species within its own input.
+      # Translate those local IDs before evaluating fitted species effects.
+      local_ids <- new_data$data$ff_species
+      local_groups <- match(local_ids, local_ids[metadata$group_start])
+      fit_ids <- fit$data$ff_species[fit_metadata$group_start]
+      new_data$data$ff_species <- fit_ids[groups[local_groups]]
+    }
+  } else {
+    match_level2_names(fit_names, fit_names, lik_type)
+  }
+
+  predictors <- occupancy_linear_predictors(
+    fit, lik_type, NULL, draw_ids, allow_new_levels = FALSE,
+    sample_new_levels = "uncertainty"
+  )
+  state_lps <- format_occupancy_predictors(
+    predictors[c("linpred_occ", "linpred_Omega")], fit, draw_ids,
+    unit_level = TRUE, response = FALSE
+  )
+  det_lp <- format_occupancy_predictors(
+    predictors["linpred_det"], fit, draw_ids, response = FALSE
+  )$linpred_det
+  components <- format_twolevel_postprocessing(
+    state_lps, det_lp, occupancy_observations(fit, lik_type),
+    lik_type, fit$data, fit_metadata
+  )
+  emissions <- occupancy_emission_components(
+    inv_logit(components$occ_lp), inv_logit(components$det_lp), components$obs
+  )
+  prob <- conditioned_level2_prob(
+    inv_logit(components$Omega_lp), components$group_id,
+    components$group_known_present, emissions$unit_lik_available
+  )
+  list(new_data = new_data, prob = prob[groups, , drop = FALSE])
+}
+
+match_level2_names <- function(requested, fitted, lik_type) {
+  index <- match(requested, fitted)
+  invalid <- is.na(index) | is.na(requested) | !nzchar(requested) |
+    requested %in% fitted[duplicated(fitted)] |
+    requested %in% requested[duplicated(requested)]
+  if (any(invalid)) {
+    label <- if (lik_type == "augmented") "Species" else "Level-2 groups"
+    identity <- if (lik_type == "augmented") "species names" else "level2_group labels"
+    stop(label, " must match unique fitted ", identity, ": ",
+         paste(unique(sQuote(requested[invalid])), collapse = ", "), call. = FALSE)
+  }
+  index
+}
+
 occupancy_transitions <- function(state_lps, lik_type) {
   colo <- inv_logit(state_lps$linpred_col)
   ex <- if (startsWith(lik_type, "multi_colex")) {
@@ -29,11 +111,12 @@ format_twolevel_postprocessing <- function(
     ) {
   n_unit <- length(flocker_metadata$unit_order)
   unit_rows <- seq_len(n_unit)
-  Omega_lp <- group_level_Omega(
-    unit_lps, lik_type, flocker_data_data, flocker_metadata
-  )
-  n_group <- nrow(Omega_lp)
-  n_draw <- ncol(Omega_lp)
+  Omega_lp <- if ("linpred_Omega" %in% names(unit_lps)) {
+    group_level_Omega(unit_lps, lik_type, flocker_data_data, flocker_metadata)
+  }
+  group_names <- get_level2_group_names(flocker_data_data, flocker_metadata, lik_type)
+  n_group <- length(group_names)
+  n_draw <- length(unit_lps$linpred_occ) / n_unit
   group_known_present <- flocker_data_data$ff_group_Q[flocker_metadata$group_start]
 
   if(lik_type == "twolevel_single") {
@@ -79,9 +162,7 @@ format_twolevel_postprocessing <- function(
     group_id = group_id,
     group_known_present = group_known_present,
     obs = obs_use,
-    group_names = get_level2_group_names(
-      flocker_data_data, flocker_metadata, lik_type
-    ),
+    group_names = group_names,
     unit_site = unit_site,
     n_site = n_site
   )

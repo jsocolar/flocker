@@ -20,33 +20,45 @@ predict_flocker(
 \item{draw_ids}{Vector of indices of the posterior draws to be 
 used. If `NULL` (the default) all draws are used in their native order.}
 
-\item{history_condition}{Logical indicator of whether to directly condition the 
-posterior for the occupancy state on the observed detection histories.
-For example, at sites with at least one detection, the true occupancy 
-state conditioned on the history is one with absolute certainty. Without 
-directly conditioning on the history, the occupancy state is controlled 
-exclusively by the posterior distribution for the occupancy probability 
-psi.}
+\item{history_condition}{With `TRUE`, condition occupancy states directly
+on the observed detection histories. With `FALSE` (the default), draw
+states from the modeled probabilities. For two-level single-season and
+augmented models, `"level2"` conditions group presence on the full
+fitted histories and predicts fresh unit occupancy given group presence.
+The fitted `level2_group` column name is an alias for generic two-level
+models, and `"species"` is an alias for augmented models. See
+\code{\link{get_Z}()}.}
 
 \item{new_data}{Optional new data at which to predict. If `NULL`, predictions
 are given at the data points used for model fitting. Otherwise, must
 be a flocker_data object produced by `make_flocker_data`.
 With `obs = NULL`, specify prediction visits via event covariates or
-`n_visits` and use `history_condition = FALSE`.}
+`n_visits` and use `FALSE` or, for the supported models, `"level2"`.
+In `"level2"` mode, any observations in `new_data` determine the
+prediction layout only. Detections are simulated using the prediction
+detection covariates.}
 
-\item{mixed}{When `new_data` is not provided, should random effect levels be
-drawn from their posteriors (`FALSE`, the default) or re-sampled from 
-their fitted hyperparameters (`TRUE`). The latter can be useful for mixed
-predictive checking. Note that setting to TRUE is not available for
-grouping terms involved in phylogenetic random effects or other random 
-effects with specified covariance structures.}
+\item{mixed}{With `FALSE` (the default), predictions for existing levels
+use their fitted posterior effects. Use `TRUE` for a mixed predictive
+check that draws fresh random effects for every grouping level from the
+fitted hyperparameters. This works with the original data or with
+`new_data`. Rows with the same grouping label still share an effect, so
+you can reuse the labels when replicating a survey design.
+Set `history_condition = FALSE`, `allow_new_levels = TRUE`, and
+`sample_new_levels = "gaussian"`. Mixed predictive checks are unavailable
+for grouping terms with specified covariance structures, such as
+phylogenetic random effects.}
 
-\item{allow_new_levels}{Should new_data be allowed to contain new levels for
-random effects?}
+\item{allow_new_levels}{Allow new levels for random effects? To draw fresh
+effects only for specific groups in `new_data`, give those groups new
+labels and set `allow_new_levels = TRUE`. Keep `mixed = FALSE` to use
+the fitted effects for any existing labels.}
 
-\item{sample_new_levels}{If new_data is provided and contains random effect
-levels not present in the original data, how should predictions be
-handled? Passed directly to brms::prepare_predictions, which see.}
+\item{sample_new_levels}{How to sample effects for new levels.
+`"uncertainty"` (the default) uses posterior draws from randomly chosen
+existing levels. Use `"gaussian"` to draw fresh effects from the
+distribution given the fitted hyperparameters. Passed directly to
+\code{brms::prepare_predictions()}.}
 }
 \value{
 An array of posterior predictions in the same shape as the

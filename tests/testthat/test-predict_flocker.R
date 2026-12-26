@@ -75,3 +75,12 @@ test_that("mixed checks work", {
   )
   expect_true(all(p_single_mixed %in% c(0,1)))
 })
+
+test_that("mixed predictive checks require unconditioned histories", {
+  for (family in fixture_names) {
+    expect_error(
+      predict_flocker(fixture_fit(family), history_condition = TRUE, mixed = TRUE),
+      "requires history_condition = FALSE"
+    )
+  }
+})
