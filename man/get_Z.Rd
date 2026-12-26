@@ -20,22 +20,30 @@ get_Z(
 \item{draw_ids}{Vector of indices of the posterior draws to be 
 used. If `NULL` (the default) all draws are used in their native order.}
 
-\item{history_condition}{Should the posterior distribution for Z directly 
-condition on the observed detection history (`TRUE`) or not (`FALSE`)?
-For example, at sites with at least one detection, the true occupancy 
-state conditioned on the history is one with absolute certainty. Without 
-directly conditioning on the history, the occupancy state is controlled 
-by the posterior distribution for the occupancy probability psi.}
+\item{history_condition}{With `TRUE` (the default), condition the states
+directly on the observed detection histories. Units with at least one
+detection are known occupied, and units with no detections are occupied
+with a probability lower than their fitted occupancy probability. With
+`FALSE`, condition only on the fitted occupancy probability. For
+two-level models (including augmented models), `TRUE` and `FALSE` apply
+to both group-level and unit-level predictions. To condition the group
+level but not the unit level, instead use `"level2"` or a string giving
+the name of the `level2_group` column (or `"species"` in augmented
+models). In an augmented model, for example, `"level2"` or `"species"`
+conditions species presence on the observed history, enabling predictions
+that account for the known presence of observed species without
+conditioning site-level occupancy on the site-level detection history.}
 
 \item{sample}{Should the return be posterior probabilities of occupancy (FALSE),
 or bernoulli samples from those probabilities (TRUE)}
 
-\item{new_data}{Optional new data at which to predict the Z matrix. Can be 
-the output of `make_flocker_data` or the `unit_covs` input to 
-`make_flocker_data` provided that `history_condition` is `FALSE` and the 
-occupancy model is a one-level single-season model. Two-level,
-augmented, and multiseason models require a `flocker_data` object.
-With data formatted using `obs = NULL`, set `history_condition = FALSE`.}
+\item{new_data}{Optional new data for prediction, generally the output of
+`make_flocker_data`. For one-level single-season models with
+`history_condition = FALSE`, you can supply `unit_covs` directly. With
+`history_condition = TRUE`, both group-level and unit-level predictions
+use the histories in `new_data` when supplied, or the fitted histories
+when `new_data` is omitted. With `history_condition = "level2"`, any
+supplied `new_data` must be formatted with `obs = NULL`.}
 
 \item{allow_new_levels}{allow new levels for random effect terms in `new_data`?
 Will error if set to `FALSE` and new levels are provided in `new_data`.}
