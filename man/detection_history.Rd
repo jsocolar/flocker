@@ -33,6 +33,6 @@ For cohorts of up to four visits, all possible histories are included.
 For longer cohorts, histories absent from both the observed survey and
 every replicate are omitted.
 
-The check requires a visit-level occupancy fit. Rep-constant fits store
-totals and cannot recover the ordered histories.
+The check requires ordered histories from an occupancy fit or from
+\code{new_data}, including for rep-constant single-season models.
 }

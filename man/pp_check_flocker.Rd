@@ -23,8 +23,10 @@ and \code{event_covs}. The function must return a numeric scalar or vector
 with the same length and names in every dataset. For visit-level fits,
 \code{obs} is a unit-by-visit matrix or a site-by-visit-by-season/species
 array, in the original layout, with NA at unsampled visits. For
-rep-constant single-season occupancy fits, a custom check receives a
-one-column matrix of detection totals. Covariates are reconstructed
+older rep-constant single-season fits without retained ordered histories,
+a custom check receives a one-column matrix of detection totals.
+To use visit histories with those fits, reformat the original survey
+and supply it as \code{new_data}. Covariates are reconstructed
 from the comparison data or from those retained by the fit. Unit
 covariates are a data frame or, for dynamic fits, a list of data frames
 by season. Event covariates are a named list of matrices or arrays

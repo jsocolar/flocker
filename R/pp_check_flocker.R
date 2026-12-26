@@ -9,8 +9,10 @@
 #'   with the same length and names in every dataset. For visit-level fits,
 #'   `obs` is a unit-by-visit matrix or a site-by-visit-by-season/species
 #'   array, in the original layout, with NA at unsampled visits. For
-#'   rep-constant single-season occupancy fits, a custom check receives a
-#'   one-column matrix of detection totals. Covariates are reconstructed
+#'   older rep-constant single-season fits without retained ordered histories,
+#'   a custom check receives a one-column matrix of detection totals.
+#'   To use visit histories with those fits, reformat the original survey
+#'   and supply it as `new_data`. Covariates are reconstructed
 #'   from the comparison data or from those retained by the fit. Unit
 #'   covariates are a data frame or, for dynamic fits, a list of data frames
 #'   by season. Event covariates are a named list of matrices or arrays
@@ -86,6 +88,10 @@ pp_check_flocker <- function(fit, check = detection_history(), ndraws = NULL,
     if (length(discrepancy_args)) {
       stop("Configure the ordered history check with detection_history().", call. = FALSE)
     }
+    if (data$totals_only) {
+      stop("detection_history() requires ordered visits. Reformat the original ",
+           "survey and supply it as new_data.", call. = FALSE)
+    }
     setup_detection_history(check, data$obs, get_flocker_metadata(object)$type)
   } else if (is.function(check)) {
     list(statistic = check, name = "custom")
@@ -130,7 +136,7 @@ pp_check_flocker <- function(fit, check = detection_history(), ndraws = NULL,
   predict <- if (nmix_fit) predict_nmix else predict_flocker
   replicated_obs <- predict(fit, draw_ids = draw_ids,
                             history_condition = history_condition, new_data = new_data)
-  if (identical(get_flocker_metadata(object)$type, "single_C")) {
+  if (data$totals_only) {
     replicated_obs <- array(colSums(aperm(replicated_obs, c(2, 1, 3)), na.rm = TRUE),
                             dim = c(nrow(data$obs), 1L, length(draw_ids)))
   }
@@ -174,8 +180,11 @@ ppc_observed_data <- function(object) {
   unit_positions <- get_positions(object, unit_level = TRUE)
   unit_names <- metadata$original_dimnames[[1L]]
 
-  if (type == "single_C") {
+  totals_only <- type == "single_C" && is.null(metadata$original_obs)
+  if (totals_only) {
     obs <- matrix(data$ff_n_suc, ncol = 1L, dimnames = list(unit_names, "detections"))
+  } else if (type == "single_C") {
+    obs <- metadata$original_obs
   } else {
     dimnames(positions) <- metadata$original_dimnames
     obs <- array(data$ff_y[positions], dim(positions), dimnames(positions))
@@ -224,7 +233,8 @@ ppc_observed_data <- function(object) {
     dimnames(values) <- dimnames(positions)
     values
   })
-  list(obs = obs, unit_covs = unit_covs, event_covs = event_covs, level2_covs = level2_covs)
+  list(obs = obs, unit_covs = unit_covs, event_covs = event_covs, level2_covs = level2_covs,
+       totals_only = totals_only)
 }
 
 #' Plot a flocker posterior predictive check
@@ -299,8 +309,8 @@ utils::globalVariables(".data")
 #'   For longer cohorts, histories absent from both the observed survey and
 #'   every replicate are omitted.
 #'
-#'   The check requires a visit-level occupancy fit. Rep-constant fits store
-#'   totals and cannot recover the ordered histories.
+#'   The check requires ordered histories from an occupancy fit or from
+#'   `new_data`, including for rep-constant single-season models.
 #' @return A check specification for [pp_check_flocker()].
 #' @md
 #' @export
@@ -321,12 +331,6 @@ setup_detection_history <- function(check, obs, type) {
   if (type == "nmix") {
     stop("detection_history() requires an occupancy fit.", call. = FALSE)
   }
-  if (type == "single_C") {
-    stop("detection_history() requires ordered visits. Rep-constant occupancy fits ",
-         "store detection totals; use a custom discrepancy on those totals.",
-         call. = FALSE)
-  }
-
   species <- if (type == "augmented") {
     which(!grepl("^pseudospecies[0-9]+$", dimnames(obs)[[3L]]))
   }

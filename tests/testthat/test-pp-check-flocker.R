@@ -105,9 +105,10 @@ test_that("a custom N-mixture discrepancy receives original covariates and extra
                "requires observed histories")
 })
 
-test_that("rep-constant fits expose totals to a custom discrepancy", {
+test_that("older rep-constant fits expose totals to a custom discrepancy", {
   obs <- rbind(c(0, 1), c(1, NA))
   fit <- ppc_test_fit(make_flocker_data(obs, quiet = TRUE))
+  attr(fit, "flocker_metadata")$original_obs <- NULL
   local_mocked_bindings(
     validate_flocker_draw_ids = function(fit, draw_ids) draw_ids,
     predict_flocker = function(...) array(c(obs, 1, 1, 1, NA), c(2, 2, 2))
@@ -117,6 +118,34 @@ test_that("rep-constant fits expose totals to a custom discrepancy", {
                             draw_ids = c(2, 1), ndraws = 999)
   expect_equal(result$observed, c(statistic = 2))
   expect_equal(result$replicated[, 1], c(draw_2 = 2, draw_1 = 3))
+})
+
+test_that("rep-constant checks use retained histories from fits and new data", {
+  obs <- rbind(oak = c(1L, 1L, 0L, 0L), ash = c(1L, 0L, 0L, 1L),
+               elm = c(0L, 1L, 0L, NA_integer_))
+  colnames(obs) <- paste0("visit", 1:4)
+  new_data <- make_flocker_data(obs, newdata_checks = TRUE, quiet = TRUE)
+  # Exercise the retained-history format independently of the formatter change.
+  new_data$metadata$original_obs <- obs
+  fit <- ppc_test_fit(new_data)
+  local_mocked_bindings(
+    validate_flocker_draw_ids = function(fit, draw_ids) draw_ids,
+    predict_flocker = function(...) array(obs, c(dim(obs), 1L))
+  )
+  check <- detection_history(min_cohort = 1)
+  expected <- pp_check_flocker(fit, check, draw_ids = 1)
+  expect_equal(expected$observed[c("4:1100", "4:1001", "3:010")],
+               c("4:1100" = 1, "4:1001" = 1, "3:010" = 1))
+  expect_equal(expected$observed, expected$replicated[1, ])
+
+  attr(fit, "flocker_metadata")$original_obs <- NULL
+  expect_identical(pp_check_flocker(fit, check, draw_ids = 1, new_data = new_data), expected)
+  first_visit <- function(obs, unit_covs, event_covs) {
+    expect_identical(dimnames(obs), dimnames(new_data$metadata$original_obs))
+    sum(obs[, "visit1"])
+  }
+  expect_equal(pp_check_flocker(fit, first_visit, draw_ids = 1, new_data = new_data)$observed,
+               c(statistic = 2))
 })
 
 test_that("large cohorts keep histories seen in either dataset", {
