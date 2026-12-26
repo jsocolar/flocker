@@ -1,18 +1,17 @@
-test_that("single-season new data can retain ordered visits without event covariates", {
+test_that("constant event covariates preserve ordered visits in single-season new data", {
   obs <- rbind(c(1L, NA_integer_), c(0L, 1L))
-  covs <- data.frame(x = c(2, 3))
-  collapsed <- make_flocker_data(obs, covs, quiet = TRUE, newdata_checks = TRUE)
-  packed <- make_flocker_data(obs, covs, quiet = TRUE, newdata_checks = TRUE,
-                              force_rep_varying = TRUE)
+  collapsed <- make_flocker_data(obs, unit_covs = data.frame(x = c(2, 3)),
+                                 quiet = TRUE, newdata_checks = TRUE)
+  packed <- make_flocker_data(obs, event_covs = list(x = rbind(c(2, NA), c(3, 3))),
+                              quiet = TRUE, newdata_checks = TRUE)
   expect_identical(collapsed$metadata$type, "single_C")
   expect_identical(packed$metadata$type, "single")
   expect_identical(packed$metadata$data_role, "new_data")
-  expect_identical(packed$metadata$unit_covs, "x")
-  expect_null(packed$metadata$event_covs)
+  expect_null(packed$metadata$unit_covs)
+  expect_identical(packed$metadata$event_covs, "x")
   expect_identical(packed$data$ff_y, c(1L, 0L, 1L))
   expect_identical(packed$data$x, c(2, 3, 3))
   expect_identical(occupancy_observations(packed, "single"), obs)
-  expect_error(make_flocker_data(obs, force_rep_varying = NA), "must be TRUE or FALSE")
 })
 
 test_that("make_flocker_data works correctly", {

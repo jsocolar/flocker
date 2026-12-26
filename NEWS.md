@@ -4,9 +4,6 @@
   occupancy and N-mixture fits, and `detection_history()` for comparing ordered
   binary histories across cohorts of comparable survey effort.
 
-* `make_flocker_data(force_rep_varying = TRUE)` keeps single-season
-  visits separate even when all covariates are supplied at the unit level.
-
 * `get_Z()` and `predict_flocker()` support `history_condition = "level2"`
   for two-level single-season and augmented occupancy models. They condition
   group presence on the full fitted survey histories and predict fresh unit

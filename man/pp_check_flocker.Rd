@@ -46,7 +46,9 @@ NULL uses all draws. Ignored if \code{draw_ids} is supplied.}
 \item{draw_ids}{Posterior draw indices, in the desired order.}
 
 \item{new_data}{Optional flocker data formatted with observed outcomes.
-The replicates use this survey layout. NULL uses the fitted survey.}
+The replicates use this survey layout. NULL uses the fitted survey.
+For a rep-varying single-season fit, supply event covariates when
+formatting these data, even if their values are constant within units.}
 
 \item{history_condition}{Passed to \code{\link[=predict_flocker]{predict_flocker()}} or \code{\link[=predict_nmix]{predict_nmix()}}.
 The default draws fresh latent states or abundances. Full history

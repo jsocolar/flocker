@@ -30,6 +30,8 @@
 #' @param draw_ids Posterior draw indices, in the desired order.
 #' @param new_data Optional flocker data formatted with observed outcomes.
 #'   The replicates use this survey layout. NULL uses the fitted survey.
+#'   For a rep-varying single-season fit, supply event covariates when
+#'   formatting these data, even if their values are constant within units.
 #' @param history_condition Passed to [predict_flocker()] or [predict_nmix()].
 #'   The default draws fresh latent states or abundances. Full history
 #'   conditioning uses the observed histories to reconstruct latent states or

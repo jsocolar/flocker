@@ -68,15 +68,11 @@
 #' @param species Optional character vector of fitted species names to predict
 #'   in the supplied order when \code{type = "augmented"}.
 #'   Defaults to the full fitted pool, including pseudospecies.
-#' @param force_rep_varying If TRUE, keep observed visits separate when
-#'   \code{type = "single"}, even when \code{event_covs} is omitted. Use this to
-#'   format observed new data for a rep-varying single-season fit when all
-#'   covariates in the new data are supplied as unit covariates.
 #' @return A \code{flocker_data} list for fitting or prediction, depending on
 #'   the inputs.
-#' @details For one-level single-season data with event covariates or
-#' \code{force_rep_varying = TRUE}, and for multiseason, two-level, and augmented
-#' data, the object contains \code{data} and \code{metadata}. Observed visits are packed
+#' @details For one-level single-season data with event covariates and for
+#' multiseason, two-level, and augmented data, the object
+#' contains \code{data} and \code{metadata}. Observed visits are packed
 #' contiguously within units, with unit covariates repeated at their actual
 #' values on every visit. Consequently, brms centers unit-formula predictors
 #' and constructs spline bases from covariates expanded to the visit level.
@@ -123,16 +119,12 @@ make_flocker_data <- function(obs = NULL, unit_covs = NULL, event_covs = NULL,
                               type = "single", n_aug = NULL,
                               quiet = FALSE, newdata_checks = FALSE,
                               level2_group = NULL, level2_covs = NULL,
-                              n_visits = NULL, species = NULL,
-                              force_rep_varying = FALSE) {
-  if (!is_one_logical(force_rep_varying)) {
-    stop("force_rep_varying must be TRUE or FALSE.", call. = FALSE)
-  }
+                              n_visits = NULL, species = NULL) {
   make_flocker_data_(
     obs = obs, unit_covs = unit_covs, event_covs = event_covs,
     type = type, n_aug = n_aug, quiet = quiet, newdata_checks = newdata_checks,
     level2_group = level2_group, level2_covs = level2_covs, model = "occupancy",
-    n_visits = n_visits, species = species, force_rep_varying = force_rep_varying
+    n_visits = n_visits, species = species
   )
 }
 
@@ -191,8 +183,7 @@ make_flocker_data_ <- function(obs, unit_covs = NULL, event_covs = NULL,
                                type = "single", n_aug = NULL,
                                quiet = FALSE, newdata_checks = FALSE,
                                level2_group = NULL, level2_covs = NULL,
-                               model = "occupancy", n_visits = NULL, species = NULL,
-                               force_rep_varying = FALSE) {
+                               model = "occupancy", n_visits = NULL, species = NULL) {
   prediction_layout <- standard_mfd_checks(
     obs, unit_covs, event_covs, type, n_aug, quiet, newdata_checks,
     level2_group, level2_covs, model = model, n_visits = n_visits, species = species
@@ -222,8 +213,7 @@ make_flocker_data_ <- function(obs, unit_covs = NULL, event_covs = NULL,
   
   if (type == "single") {
     out <- make_flocker_data_static_(
-      obs, unit_covs, event_covs, newdata_checks, model,
-      force_rep_varying = force_rep_varying
+      obs, unit_covs, event_covs, newdata_checks, model
       )
   } else if (type == "multi") {
     out <- make_flocker_data_dynamic_(
@@ -245,11 +235,10 @@ make_flocker_data_ <- function(obs, unit_covs = NULL, event_covs = NULL,
 # Inputs have been checked by the shared model dispatcher.
 # Both models execute the same visit-level packing branch.
 make_flocker_data_static_ <- function(obs, unit_covs, event_covs,
-                                      newdata_checks, model, has_obs = TRUE,
-                                      force_rep_varying = FALSE) {
+                                      newdata_checks, model, has_obs = TRUE) {
   n_rep <- ncol(obs)
 
-  if (model == "occupancy" && is.null(event_covs) && has_obs && !force_rep_varying) {
+  if (model == "occupancy" && is.null(event_covs) && has_obs) {
     n_trial <- rowSums(!is.na(obs))
     n_suc <- rowSums(obs, na.rm = T)
     flocker_data <- data.frame(ff_n_suc = n_suc, ff_n_trial = n_trial)
