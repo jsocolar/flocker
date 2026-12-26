@@ -152,7 +152,7 @@ test_that("older rep-constant fits expose totals to a custom discrepancy", {
     validate_flocker_draw_ids = function(fit, draw_ids) draw_ids,
     predict_flocker = function(...) array(c(obs, 1, 1, 1, NA), c(2, 2, 2))
   )
-  expect_error(pp_check_flocker(fit), "requires ordered visits")
+  expect_error(pp_check_flocker(fit), "No detection-history cohort")
   result <- pp_check_flocker(fit, function(obs, unit_covs, event_covs) sum(obs),
                             draw_ids = c(2, 1), ndraws = 999)
   expect_equal(result$observed, c(statistic = 2))

@@ -78,13 +78,6 @@ pp_check_flocker <- function(fit, check = detection_history(), ndraws = NULL,
   object <- if (is.null(new_data)) fit else new_data
   data <- ppc_observed_data(object)
   setup <- if (inherits(check, "flocker_detection_history")) {
-    if (length(discrepancy_args)) {
-      stop("Configure the ordered history check with detection_history().", call. = FALSE)
-    }
-    if (data$totals_only) {
-      stop("detection_history() requires ordered visits. Reformat the original ",
-           "survey and supply it as new_data.", call. = FALSE)
-    }
     setup_detection_history(check, data$obs, get_flocker_metadata(object)$type)
   } else if (is.function(check)) {
     if (!"obs" %in% names(formals(check))) {
