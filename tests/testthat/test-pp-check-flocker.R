@@ -244,4 +244,7 @@ test_that("a two-level discrepancy can receive group covariates in group order",
   group_total <- function(obs, unit_covs, event_covs, level2_covs) sum(level2_covs$area)
   expect_equal(pp_check_flocker(fit, group_total, draw_ids = 1, new_data = new_data)$observed,
                c(statistic = 300))
+  expect_error(pp_check_flocker(fit, group_total, draw_ids = 1,
+                                discrepancy_args = list(level2_covs = groups)),
+               "other than obs, unit_covs, event_covs, and level2_covs")
 })

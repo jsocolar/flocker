@@ -26,7 +26,8 @@
 #'   is available for the fitted survey of a two-level or augmented fit.
 #' @param discrepancy_args Named list of additional inputs for a
 #'   user-supplied discrepancy. The inputs are held fixed across replicates.
-#'   A supplied `level2_covs` overrides the automatically reconstructed table.
+#'   The names `obs`, `unit_covs`, `event_covs`, and `level2_covs` are
+#'   reserved for inputs supplied by the check.
 #'   Configure built-in checks with their helper functions.
 #' @return A `flocker_pp_check` object with the observed discrepancy
 #'   (`observed`), a draw-by-statistic matrix (`replicated`), the `draw_ids`,
@@ -64,13 +65,14 @@ pp_check_flocker <- function(fit, check = detection_history(), ndraws = NULL,
   validate_new_data_type(new_data)
   validate_postprocessing_data(fit, new_data)
   require_observed_data(new_data, "Posterior predictive checking")
+  covariate_names <- c("unit_covs", "event_covs", "level2_covs")
   if (length(discrepancy_args) || !is.list(discrepancy_args)) {
     arg_names <- names(discrepancy_args)
     if (!is.list(discrepancy_args) || is.null(arg_names) || anyNA(arg_names) ||
         any(!nzchar(arg_names)) || anyDuplicated(arg_names) ||
-        any(arg_names %in% c("obs", "unit_covs", "event_covs"))) {
+        any(arg_names %in% c("obs", covariate_names))) {
       stop("discrepancy_args must be a named list with unique names other than ",
-           "obs, unit_covs, and event_covs.", call. = FALSE)
+           "obs, unit_covs, event_covs, and level2_covs.", call. = FALSE)
     }
   }
 
@@ -105,9 +107,7 @@ pp_check_flocker <- function(fit, check = detection_history(), ndraws = NULL,
     draw_ids <- sort(sample(draw_ids, ndraws))
   }
 
-  covariate_names <- intersect(c("unit_covs", "event_covs", "level2_covs"),
-                               names(formals(setup$statistic)))
-  covariates <- data[setdiff(covariate_names, names(discrepancy_args))]
+  covariates <- data[intersect(covariate_names, names(formals(setup$statistic)))]
   evaluate <- function(obs) {
     value <- do.call(setup$statistic, c(list(obs = obs), covariates, discrepancy_args))
     if (!is.numeric(value) || !is.null(dim(value)) || !length(value) ||

@@ -45,7 +45,8 @@ is available for the fitted survey of a two-level or augmented fit.}
 
 \item{discrepancy_args}{Named list of additional inputs for a
 user-supplied discrepancy. The inputs are held fixed across replicates.
-A supplied \code{level2_covs} overrides the automatically reconstructed table.
+The names \code{obs}, \code{unit_covs}, \code{event_covs}, and \code{level2_covs} are
+reserved for inputs supplied by the check.
 Configure built-in checks with their helper functions.}
 }
 \value{
