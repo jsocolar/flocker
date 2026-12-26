@@ -1,0 +1,183 @@
+ppc_test_fit <- function(data) {
+  structure(list(data = data$data),
+            class = c("brmsfit", if (is_nmix_data(data)) "nmix_fit" else "flocker_fit"),
+            flocker_metadata = data$metadata, data_type = data$metadata$type)
+}
+
+test_that("ordered histories use disjoint cohorts and trim rare extra visits", {
+  make_obs <- function(effort) {
+    obs <- outer(effort, seq_len(max(effort)), function(x, y) ifelse(x >= y, 0, NA))
+    obs[1:2, 1:4] <- rbind(c(1, 1, 0, 0), c(1, 0, 0, 1))
+    obs
+  }
+  obs <- make_obs(c(rep(4, 100), rep(5, 3)))
+  check <- detection_history()
+  spec <- setup_detection_history(check, obs, "single")
+  expect_equal(spec$details$cohorts, data.frame(visits = 4, units = 103, visits_trimmed = 3))
+  expect_equal(spec$statistic(obs)[c("4:1100", "4:1001")], c("4:1100" = 1, "4:1001" = 1))
+  obs <- make_obs(c(rep(4, 100), rep(3, 3)))
+  spec <- setup_detection_history(check, obs, "single")
+  expect_equal(spec$details$cohorts$units, 100)
+  expect_equal(spec$details$n_excluded, 3)
+
+  obs <- make_obs(c(rep(4, 6), rep(3, 30), rep(2, 80)))
+  spec <- setup_detection_history(check, obs, "single")
+  expect_equal(spec$details$cohorts$visits, c(3, 2))
+  expect_equal(spec$details$cohorts$units, c(36, 80))
+  expect_equal(spec$details$cohorts$visits_trimmed, c(6, 0))
+  expect_error(setup_detection_history(detection_history(4, 4), obs, "single"),
+               "No detection-history cohort")
+  expect_equal(setup_detection_history(detection_history(4, 4, 1), obs, "single")$
+                 details$cohorts$units, 6)
+})
+
+test_that("the built-in history check compares observed and predictive counts", {
+  obs <- rbind(c(1, 1, 0, 0), c(1, 0, 0, 1), c(0, 0, 0, NA))
+  fit <- ppc_test_fit(make_flocker_data(obs, event_covs = list(x = obs), quiet = TRUE))
+  draws <- c(3, 1)
+  simulated <- array(rep(obs, 2), c(dim(obs), 2))
+  simulated[2, , 1] <- c(1, 1, 0, 0)
+  local_mocked_bindings(
+    validate_flocker_draw_ids = function(fit, draw_ids) draw_ids,
+    predict_flocker = function(flocker_fit, draw_ids, history_condition, new_data) {
+      expect_identical(draw_ids, draws)
+      expect_false(history_condition)
+      simulated
+    }
+  )
+  result <- pp_check_flocker(fit, detection_history(min_cohort = 1), draw_ids = draws)
+  expect_equal(result$observed[c("4:1100", "4:1001", "4:1111", "3:000")],
+               c("4:1100" = 1, "4:1001" = 1, "4:1111" = 0, "3:000" = 1))
+  expect_equal(result$replicated[, "4:1100"], c(draw_3 = 2, draw_1 = 1))
+  expect_equal(rowSums(result$replicated), c(draw_3 = 3, draw_1 = 3))
+  if (requireNamespace("ggplot2", quietly = TRUE)) {
+    expect_s3_class(plot(result), "ggplot")
+    expect_length(ggplot2::ggplot_build(plot(result))$data, 3)
+  }
+
+  # The default shorthand resolves through the same comparison path.
+  full_obs <- obs[rep(1, 10), ]
+  full_fit <- ppc_test_fit(make_flocker_data(
+    full_obs, event_covs = list(x = full_obs), quiet = TRUE
+  ))
+  simulated <- array(rep(full_obs, 2), c(dim(full_obs), 2))
+  expect_identical(pp_check_flocker(full_fit, draw_ids = draws),
+                   pp_check_flocker(full_fit, detection_history(), draw_ids = draws))
+})
+
+test_that("a custom N-mixture discrepancy receives original covariates and extra inputs", {
+  obs <- matrix(c(1, 3, 0, NA), 2,
+                dimnames = list(c("oak", "ash"), c("early", "late")))
+  units <- data.frame(habitat = c("wood", "grass"), row.names = rownames(obs))
+  events <- list(effort = obs + 1)
+  new_data <- make_nmix_data(obs, units, events, quiet = TRUE)
+  expected_data <- new_data
+  fit <- ppc_test_fit(new_data)
+  calls <- 0L
+  discrepancy <- function(obs, unit_covs, event_covs, sites) {
+    calls <<- calls + 1L
+    expect_identical(dimnames(obs), dimnames(events$effort))
+    expect_equal(unit_covs, units)
+    expect_equal(event_covs, events)
+    c(total = sum(obs[sites, ], na.rm = TRUE), maximum = max(obs[sites, ], na.rm = TRUE))
+  }
+  local_mocked_bindings(
+    validate_flocker_draw_ids = function(fit, draw_ids) if (is.null(draw_ids)) 1:3 else draw_ids,
+    predict_nmix = function(nmix_fit, draw_ids, history_condition, new_data) {
+      expect_true(history_condition)
+      expect_identical(new_data, expected_data)
+      array(obs * 2, c(dim(obs), length(draw_ids)))
+    }
+  )
+  result <- pp_check_flocker(fit, discrepancy, ndraws = 1,
+                            new_data = new_data, history_condition = TRUE,
+                            discrepancy_args = list(sites = "ash"))
+  expect_equal(calls, 2L)
+  expect_equal(result$observed, c(total = 3, maximum = 3))
+  expect_equal(unname(result$replicated), matrix(c(6, 6), nrow = 1))
+  expect_error(pp_check_flocker(fit, discrepancy, discrepancy_args = list(obs = obs)),
+               "named list")
+  expect_error(pp_check_flocker(fit), "requires an occupancy fit")
+  scheduled <- make_nmix_data(unit_covs = units, n_visits = 2)
+  expect_error(pp_check_flocker(fit, discrepancy, new_data = scheduled),
+               "requires observed histories")
+})
+
+test_that("rep-constant fits expose totals to a custom discrepancy", {
+  obs <- rbind(c(0, 1), c(1, NA))
+  fit <- ppc_test_fit(make_flocker_data(obs, quiet = TRUE))
+  local_mocked_bindings(
+    validate_flocker_draw_ids = function(fit, draw_ids) draw_ids,
+    predict_flocker = function(...) array(c(obs, 1, 1, 1, NA), c(2, 2, 2))
+  )
+  expect_error(pp_check_flocker(fit), "requires ordered visits")
+  result <- pp_check_flocker(fit, function(obs, unit_covs, event_covs) sum(obs),
+                            draw_ids = c(2, 1), ndraws = 999)
+  expect_equal(result$observed, c(statistic = 2))
+  expect_equal(result$replicated[, 1], c(draw_2 = 2, draw_1 = 3))
+})
+
+test_that("large cohorts keep histories seen in either dataset", {
+  obs <- rbind(c(1, 1, rep(0, 28)), c(1, rep(0, 28), 1))
+  spec <- setup_detection_history(detection_history(30, 30, 1), obs, "single")
+  counts <- spec$statistic(obs)
+  simulated <- spec$statistic(obs[c(1, 1), ])
+  out <- align_detection_histories(list(counts, simulated), spec$details)
+  expect_identical(dim(out), c(2L, 2L))
+  expect_equal(unname(out[, names(counts)]), rbind(c(1, 1), c(0, 2)))
+})
+
+test_that("augmented histories ignore pseudospecies and retain site-level covariates", {
+  obs <- array(rep(c(1, 0, 0, 1, 0, 0), 2), c(2, 3, 2),
+               dimnames = list(c("a", "b"), c("early", "mid", "late"), c("owl", "hawk")))
+  events <- factor(rep(c("day", "night"), 3))
+  dim(events) <- c(2, 3)
+  data <- make_flocker_data(obs, type = "augmented", n_aug = 2, quiet = TRUE,
+                            event_covs = list(time = events))
+  out <- ppc_observed_data(data)
+  expect_identical(dimnames(out$obs)[[3]],
+                   c("owl", "hawk", "pseudospecies1", "pseudospecies2"))
+  expect_identical(as.vector(out$event_covs$time), as.vector(events))
+  expect_true(is.factor(out$event_covs$time))
+  spec <- setup_detection_history(detection_history(min_cohort = 1), out$obs, "augmented")
+  expect_equal(spec$details$cohorts$units, 4)
+  expect_equal(spec$statistic(out$obs), c("3:010" = 2, "3:100" = 2))
+})
+
+test_that("a two-level discrepancy can receive group covariates in group order", {
+  obs <- rbind(c(1, 0), c(1, 1), c(0, 1), c(0, 0))
+  units <- data.frame(region = factor(c("north", "south", "north", "south"),
+                                      levels = c("south", "north")))
+  groups <- data.frame(region = units$region[1:2], area = c(10, 20))
+  formatted <- make_flocker_data(obs, units, type = "twolevel_single",
+                                 level2_group = "region", level2_covs = groups, quiet = TRUE)
+  # The fitted model frame can drop the grouping column when formulas omit it.
+  fit <- ppc_test_fit(formatted)
+  fit$data$region <- NULL
+  local_mocked_bindings(
+    validate_flocker_draw_ids = function(fit, draw_ids) draw_ids,
+    predict_flocker = function(...) array(obs, c(dim(obs), 1L))
+  )
+  discrepancy <- function(obs, unit_covs, event_covs, level2_covs) {
+    expect_identical(unit_covs$region, units$region)
+    expect_identical(as.character(level2_covs$region), c("south", "north"))
+    expect_identical(level2_covs$area, c(20, 10))
+    c(weighted = sum(rowSums(obs) * level2_covs$area[match(unit_covs$region,
+                                                         level2_covs$region)]))
+  }
+  result <- pp_check_flocker(fit, discrepancy, draw_ids = 1)
+  expect_equal(result$observed, c(weighted = 60))
+  expect_equal(result$replicated, matrix(60, 1, 1,
+                                         dimnames = list("draw_1", "weighted")))
+
+  legacy <- function(obs, unit_covs, event_covs) sum(unit_covs$area)
+  expect_equal(pp_check_flocker(fit, legacy, draw_ids = 1)$observed, c(statistic = 60))
+
+  groups$area <- c(100, 200)
+  new_data <- make_flocker_data(obs, units, type = "twolevel_single",
+                               level2_group = "region", level2_covs = groups,
+                               newdata_checks = TRUE, quiet = TRUE)
+  group_total <- function(obs, unit_covs, event_covs, level2_covs) sum(level2_covs$area)
+  expect_equal(pp_check_flocker(fit, group_total, draw_ids = 1, new_data = new_data)$observed,
+               c(statistic = 300))
+})

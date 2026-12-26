@@ -15,7 +15,8 @@ make_flocker_data(
   level2_group = NULL,
   level2_covs = NULL,
   n_visits = NULL,
-  species = NULL
+  species = NULL,
+  force_rep_varying = FALSE
 )
 }
 \arguments{
@@ -97,6 +98,11 @@ its nonmissing entries define the prediction visits.}
 \item{species}{Optional character vector of fitted species names to predict
 in the supplied order when \code{type = "augmented"}.
 Defaults to the full fitted pool, including pseudospecies.}
+
+\item{force_rep_varying}{If TRUE, keep observed visits separate when
+\code{type = "single"}, even when \code{event_covs} is omitted. Use this to
+format observed new data for a rep-varying single-season fit when all
+covariates in the new data are supplied as unit covariates.}
 }
 \value{
 A \code{flocker_data} list for fitting or prediction, depending on
@@ -106,9 +112,9 @@ A \code{flocker_data} list for fitting or prediction, depending on
 Format data for occupancy model with \code{flock()}.
 }
 \details{
-For one-level single-season data with event covariates and for
-multiseason, two-level, and augmented data, the object
-contains \code{data} and \code{metadata}. Observed visits are packed
+For one-level single-season data with event covariates or
+\code{force_rep_varying = TRUE}, and for multiseason, two-level, and augmented
+data, the object contains \code{data} and \code{metadata}. Observed visits are packed
 contiguously within units, with unit covariates repeated at their actual
 values on every visit. Consequently, brms centers unit-formula predictors
 and constructs spline bases from covariates expanded to the visit level.
