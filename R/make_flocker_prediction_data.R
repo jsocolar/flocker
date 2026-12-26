@@ -100,7 +100,7 @@ make_flocker_prediction_data_ <- function(unit_covs, event_covs, type,
                    logical(1)))) {
       stop("event_covs must have missing values at the same visit positions.")
     }
-    if (!any(visit_mask)) stop("event_covs must define at least one sampled visit.")
+    if (!any(visit_mask)) stop("`event_covs`, if supplied, must provide covariate values for at least one visit in the data.")
     visited <- array(visit_mask, c(n_unit, n_rep, n_season))
     if (any(!visited[, -n_rep, , drop = FALSE] & visited[, -1L, , drop = FALSE])) {
       stop("Unsampled visits in event_covs must be trailing within each unit and season.")
