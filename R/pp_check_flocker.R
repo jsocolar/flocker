@@ -236,14 +236,31 @@ ppc_observed_data <- function(object) {
 #'
 #' @param x A result from [pp_check_flocker()].
 #' @param prob Probability covered by the central posterior predictive
-#'   interval. The plot also shows the observed values and predictive medians.
+#'   interval when `style = "interval"`.
 #' @param ... Unused.
-#' @return A ggplot object.
+#' @param style For ordered detection histories, `"distribution"` (the
+#'   default) shows a panel for each history, with rows grouped by the number
+#'   of detections. Panels have their own count scales. `"interval"` shows
+#'   observed counts, predictive medians, intervals, and shallow
+#'   distributions on a shared count scale. Bar heights in both views are
+#'   scaled within each history. Custom discrepancies use interval plots.
+#' @return A grid grob for the distribution view or a ggplot object for the
+#'   interval view.
 #' @md
 #' @export
-plot.flocker_pp_check <- function(x, prob = 0.9, ...) {
+plot.flocker_pp_check <- function(x, prob = 0.9, ..., style = NULL) {
   if (!requireNamespace("ggplot2", quietly = TRUE)) {
     stop("Install ggplot2 to plot a flocker posterior predictive check.", call. = FALSE)
+  }
+  history_check <- identical(x$check, "detection_history")
+  if (is.null(style)) style <- if (history_check) "distribution" else "interval"
+  style <- match.arg(style, c("distribution", "interval"))
+  if (style == "distribution") {
+    if (!history_check) {
+      stop("The distribution style is available for ordered detection histories.",
+           call. = FALSE)
+    }
+    return(plot_history_distributions(x))
   }
   if (!is.numeric(prob) || length(prob) != 1L || !is.finite(prob) ||
       prob <= 0 || prob >= 1) {
@@ -253,33 +270,142 @@ plot.flocker_pp_check <- function(x, prob = 0.9, ...) {
   intervals <- apply(x$replicated, 2L, stats::quantile, probs = probs,
                      names = FALSE, na.rm = TRUE)
   labels <- names(x$observed)
-  history_check <- identical(x$check, "detection_history")
   if (history_check) labels <- sub("^[^:]+:", "", labels)
-  plotted <- data.frame(label = factor(labels, levels = rev(unique(labels))),
+  positions <- rev(seq_along(labels))
+  plotted <- data.frame(position = positions,
                         observed = unname(x$observed), lower = intervals[1L, ],
                         median = intervals[2L, ], upper = intervals[3L, ])
+  out <- ggplot2::ggplot(plotted, ggplot2::aes(y = .data$position))
   if (history_check) {
     visits <- as.integer(sub(":.*$", "", names(x$observed)))
     cohorts <- x$details$cohorts
     panels <- paste0(cohorts$visits, " visits (", cohorts$units, " units)")
     plotted$cohort <- factor(panels[match(visits, cohorts$visits)], levels = panels)
+    bars <- do.call(rbind, lapply(seq_along(labels), function(i) {
+      bins <- history_plot_bins(x$replicated[, i])
+      bins$position <- positions[i] + 0.06
+      bins$cohort <- plotted$cohort[i]
+      bins
+    }))
+    out <- ggplot2::ggplot(plotted, ggplot2::aes(y = .data$position)) +
+      ggplot2::geom_rect(data = bars, inherit.aes = FALSE,
+                         ggplot2::aes(xmin = .data$left, xmax = .data$right,
+                                      ymin = .data$position,
+                                      ymax = .data$position + 0.19 * .data$height),
+                         fill = "#9CBFD0") +
+      ggplot2::facet_grid(rows = ggplot2::vars(.data$cohort),
+                          scales = "free_y", space = "free_y")
   }
 
-  out <- ggplot2::ggplot(plotted, ggplot2::aes(y = .data$label)) +
+  out +
     ggplot2::geom_segment(ggplot2::aes(x = .data$lower, xend = .data$upper,
-                                      yend = .data$label), colour = "#47788D") +
+                                      yend = .data$position), colour = "#47788D") +
     ggplot2::geom_point(ggplot2::aes(x = .data$median), colour = "#47788D", shape = 21) +
     ggplot2::geom_point(ggplot2::aes(x = .data$observed)) +
+    ggplot2::scale_y_continuous(breaks = positions, labels = labels,
+                               expand = ggplot2::expansion(add = 0.4)) +
     ggplot2::labs(x = if (history_check) "Number of units" else "Discrepancy",
                   y = if (history_check) "Detection history" else NULL,
                   caption = paste0("Black points: observed. Blue: predictive median and ",
-                                   format(100 * prob), "% interval.")) +
+                                   format(100 * prob), "% interval.",
+                                   if (history_check) " Light blue bars: replicated counts.")) +
     ggplot2::theme_minimal()
-  if (history_check) {
-    out <- out + ggplot2::facet_grid(rows = ggplot2::vars(.data$cohort),
-                                     scales = "free_y", space = "free_y")
+}
+
+history_plot_bins <- function(counts) {
+  # Keep small counts discrete and cap the number of bins for wide ranges.
+  first <- min(counts)
+  width <- max(1, ceiling((max(counts) - first + 1) / 30))
+  frequencies <- table((counts - first) %/% width)
+  left <- first + width * as.numeric(names(frequencies)) - 0.5
+  data.frame(left = left, right = left + width,
+             height = as.numeric(frequencies) / max(frequencies))
+}
+
+plot_history_distributions <- function(x) {
+  # Building panel grobs needs a graphics device. Avoid opening a plot file.
+  if (grDevices::dev.cur() == 1L) {
+    grDevices::pdf(file = NULL)
+    on.exit(grDevices::dev.off(), add = TRUE)
   }
-  out
+  histories <- sub("^[^:]+:", "", names(x$observed))
+  visits <- nchar(histories)
+  detections <- nchar(gsub("0", "", histories))
+  cohorts <- x$details$cohorts
+  # Keep histories with the same detection count together. Wrap wide rows.
+  columns <- min(6L, max(table(visits, detections)))
+  rows <- list()
+  for (cohort in seq_len(nrow(cohorts))) {
+    rows[[length(rows) + 1L]] <- list(
+      label = paste0(cohorts$visits[cohort], " visits (", cohorts$units[cohort], " units)")
+    )
+    i <- which(visits == cohorts$visits[cohort])
+    for (group in split(i, detections[i])) {
+      k <- detections[group[1L]]
+      label <- paste(k, if (k == 1L) "detection" else "detections")
+      for (panels in split(group, (seq_along(group) - 1L) %/% columns)) {
+        rows[[length(rows) + 1L]] <- list(label = label, panels = panels)
+        label <- ""
+      }
+    }
+  }
+
+  header <- vapply(rows, function(row) is.null(row$panels), logical(1))
+  layout <- grid::grid.layout(length(rows) + 1L, columns + 1L,
+    widths = grid::unit(c(0.85, rep(1, columns)), "null"),
+    heights = grid::unit(c(ifelse(header, 0.45, 1), 0.5), "null"))
+  grobs <- list()
+  for (i in seq_along(rows)) {
+    row <- rows[[i]]
+    grobs[[length(grobs) + 1L]] <- grid::textGrob(
+      row$label, x = grid::unit(8, "pt"), just = "left",
+      gp = grid::gpar(fontsize = if (header[i]) 11 else 9,
+                      fontface = if (header[i]) "bold" else "plain"),
+      vp = grid::viewport(layout.pos.row = i,
+                          layout.pos.col = if (header[i]) seq_len(columns + 1L) else 1L)
+    )
+    for (j in seq_along(row$panels)) {
+      k <- row$panels[j]
+      panel <- history_distribution_panel(histories[k], x$observed[k], x$replicated[, k])
+      grobs[[length(grobs) + 1L]] <- grid::grobTree(ggplot2::ggplotGrob(panel),
+        vp = grid::viewport(layout.pos.row = i, layout.pos.col = j + 1L))
+    }
+  }
+  grobs[[length(grobs) + 1L]] <- grid::textGrob(
+    paste("Number of units with each history. Panels have separate count scales.",
+          "Black lines mark the observed counts."),
+    x = grid::unit(8, "pt"), just = "left", gp = grid::gpar(fontsize = 9),
+    vp = grid::viewport(layout.pos.row = length(rows) + 1L)
+  )
+  grid::gTree(children = do.call(grid::gList, grobs),
+              vp = grid::viewport(layout = layout), cl = "flocker_ppc_distribution")
+}
+
+history_distribution_panel <- function(history, observed, replicated) {
+  bins <- history_plot_bins(replicated)
+  ggplot2::ggplot(bins) +
+    ggplot2::geom_rect(ggplot2::aes(xmin = .data$left, xmax = .data$right,
+                                   ymax = .data$height), ymin = 0, fill = "#79A9C0") +
+    ggplot2::geom_vline(xintercept = observed, linewidth = 0.4) +
+    ggplot2::scale_x_continuous(breaks = function(limits) {
+      ticks <- unique(round(pretty(limits, n = 3)))
+      ticks[ticks >= 0]
+    }) +
+    ggplot2::scale_y_continuous(expand = ggplot2::expansion(mult = c(0, 0.4))) +
+    ggplot2::labs(title = history) +
+    ggplot2::theme_minimal(base_size = 9) +
+    ggplot2::theme(plot.title = ggplot2::element_text(hjust = 0.5, face = "bold"),
+                   axis.title = ggplot2::element_blank(),
+                   axis.text.y = ggplot2::element_blank(),
+                   axis.line.x = ggplot2::element_line(linewidth = 0.25),
+                   panel.grid = ggplot2::element_blank())
+}
+
+#' @export
+print.flocker_ppc_distribution <- function(x, ...) {
+  grid::grid.newpage()
+  grid::grid.draw(x)
+  invisible(x)
 }
 
 utils::globalVariables(".data")

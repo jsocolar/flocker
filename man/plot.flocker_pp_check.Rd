@@ -4,18 +4,26 @@
 \alias{plot.flocker_pp_check}
 \title{Plot a flocker posterior predictive check}
 \usage{
-\method{plot}{flocker_pp_check}(x, prob = 0.9, ...)
+\method{plot}{flocker_pp_check}(x, prob = 0.9, ..., style = NULL)
 }
 \arguments{
 \item{x}{A result from \code{\link[=pp_check_flocker]{pp_check_flocker()}}.}
 
 \item{prob}{Probability covered by the central posterior predictive
-interval. The plot also shows the observed values and predictive medians.}
+interval when \code{style = "interval"}.}
 
 \item{...}{Unused.}
+
+\item{style}{For ordered detection histories, \code{"distribution"} (the
+default) shows a panel for each history, with rows grouped by the number
+of detections. Panels have their own count scales. \code{"interval"} shows
+observed counts, predictive medians, intervals, and shallow
+distributions on a shared count scale. Bar heights in both views are
+scaled within each history. Custom discrepancies use interval plots.}
 }
 \value{
-A ggplot object.
+A grid grob for the distribution view or a ggplot object for the
+interval view.
 }
 \description{
 Plot a flocker posterior predictive check

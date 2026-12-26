@@ -29,6 +29,8 @@ Imports:
     abind,
     assertthat,
     brms (>= 2.20.3),
+    grDevices,
+    grid,
     loo (>= 2.0.0),
     MASS,
     matrixStats,
