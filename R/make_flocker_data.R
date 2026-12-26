@@ -474,6 +474,10 @@ standard_mfd_checks <- function(
   if (model == "nmix" && type != "single") {
     stop("N-mixture data currently support only single-season, one-level models.")
   }
+  if (!is.null(event_covs) &&
+      (!is_named_list(event_covs) || anyNA(names(event_covs)))) {
+    stop("event_covs must be a named list or NULL.", call. = FALSE)
+  }
   if (is.null(obs)) {
     if (!is.null(n_aug)) {
       stop("n_aug requires observed data in obs. Omit n_aug when obs = NULL. ",
@@ -507,11 +511,6 @@ standard_mfd_checks <- function(
       msg = "obs may only contain the values 0, 1, or NA"
     )
   }
-  
-  assertthat::assert_that(
-    is.null(event_covs) | is_named_list(event_covs),
-    msg = "event_covs must be a named list or NULL"
-    )
   
   assertthat::assert_that(
     !any(names(unit_covs) %in% names(event_covs)) &

@@ -18,6 +18,11 @@ test_that("covariate-only data distinguish state targets from requested visits",
                "Invalid type argument")
 
   weather <- matrix(c(3, 4, 7, 8), 2, dimnames = list(NULL, c("am", "pm")))
+  expect_error(make_flocker_data(unit_covs = sites, event_covs = list(weather)),
+               "event_covs must be a named list or NULL")
+  expect_error(make_flocker_data(obs = matrix(0, 2, 2),
+                                 event_covs = setNames(list(weather), NA_character_)),
+               "event_covs must be a named list or NULL")
   visits <- make_flocker_data(unit_covs = sites, event_covs = list(weather = weather))
   expect_equal(visits$data$weather, c(3, 7, 4, 8))
   expect_identical(dimnames(get_positions(visits)), list(c("oak", "ash"), c("am", "pm")))

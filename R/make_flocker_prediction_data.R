@@ -30,9 +30,6 @@ make_flocker_prediction_data_ <- function(unit_covs, event_covs, type,
       stop("Omit n_visits when supplying event_covs. The nonmissing entries in event_covs define the visits.",
            call. = FALSE)
     }
-    if (!is_named_list(event_covs) || anyNA(names(event_covs))) {
-      stop("event_covs must be a named list or NULL.")
-    }
     event_covs <- lapply(event_covs, function(x) if (is.data.frame(x)) as.matrix(x) else x)
     event_dim <- dim(event_covs[[1L]])
     expected_rank <- if (multi) 3L else 2L
