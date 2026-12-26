@@ -128,6 +128,9 @@ Added pseudospecies share the observed species' sampling mask and covariates;
 metadata reconstruct the site-by-visit-by-species arrays and species names.
 Setting \code{newdata_checks = TRUE} marks this representation as
 \code{new_data}, which cannot be used for fitting.
+Rep-constant single-season data retain the original ordered detection
+histories in metadata for post-processing. The likelihood uses the number
+of detections and surveyed visits per unit.
 
 With \code{obs = NULL}, supply \code{unit_covs} or \code{event_covs} to
 define the prediction units. For an intercept-only model, a zero-column
