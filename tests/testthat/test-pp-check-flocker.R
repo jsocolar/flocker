@@ -28,6 +28,10 @@ test_that("custom discrepancies receive only the covariate arguments they declar
   result <- pp_check_flocker(fit, event_only, draw_ids = 1)
   expect_equal(result$observed, c(statistic_1 = 2, statistic_2 = 5))
   expect_equal(unname(result$replicated), matrix(c(4, 5), nrow = 1))
+  expect_identical(result, pp_check_flocker(fit, event_only, draw_ids = 1,
+                                              discrepancy_args = NULL))
+  expect_identical(result, pp_check_flocker(fit, event_only, draw_ids = 1,
+                                              discrepancy_args = list()))
 
   expect_error(pp_check_flocker(fit, function(unit_covs) 1, draw_ids = 1),
                "must declare an obs argument")

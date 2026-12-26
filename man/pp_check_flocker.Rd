@@ -11,7 +11,7 @@ pp_check_flocker(
   draw_ids = NULL,
   new_data = NULL,
   history_condition = FALSE,
-  discrepancy_args = list()
+  discrepancy_args = NULL
 )
 }
 \arguments{
@@ -44,7 +44,8 @@ abundances before simulating new observations. Level-two-only conditioning
 is available for the fitted survey of a two-level or augmented fit.}
 
 \item{discrepancy_args}{Named list of additional inputs for a
-user-supplied discrepancy. The inputs are held fixed across replicates.
+user-supplied discrepancy. NULL (the default) supplies no extra inputs.
+The inputs are held fixed across replicates.
 The names \code{obs}, \code{unit_covs}, \code{event_covs}, and \code{level2_covs} are
 reserved for inputs supplied by the check.}
 }

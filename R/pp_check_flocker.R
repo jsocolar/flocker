@@ -27,7 +27,8 @@
 #'   abundances before simulating new observations. Level-two-only conditioning
 #'   is available for the fitted survey of a two-level or augmented fit.
 #' @param discrepancy_args Named list of additional inputs for a
-#'   user-supplied discrepancy. The inputs are held fixed across replicates.
+#'   user-supplied discrepancy. NULL (the default) supplies no extra inputs.
+#'   The inputs are held fixed across replicates.
 #'   The names `obs`, `unit_covs`, `event_covs`, and `level2_covs` are
 #'   reserved for inputs supplied by the check.
 #' @return A `flocker_pp_check` object with the observed discrepancy
@@ -54,7 +55,7 @@
 #' }
 pp_check_flocker <- function(fit, check = detection_history(), ndraws = NULL,
                              draw_ids = NULL, new_data = NULL,
-                             history_condition = FALSE, discrepancy_args = list()) {
+                             history_condition = FALSE, discrepancy_args = NULL) {
   if (identical(check, "help")) {
     cat("Built-in posterior predictive checks:\n  detection_history()\n")
     return(invisible(NULL))
@@ -67,7 +68,8 @@ pp_check_flocker <- function(fit, check = detection_history(), ndraws = NULL,
   validate_postprocessing_data(fit, new_data)
   require_observed_data(new_data, "Posterior predictive checking")
   covariate_names <- c("unit_covs", "event_covs", "level2_covs")
-  if (length(discrepancy_args) || !is.list(discrepancy_args)) {
+  if (!is.null(discrepancy_args) &&
+      (!is.list(discrepancy_args) || length(discrepancy_args))) {
     arg_names <- names(discrepancy_args)
     if (!is.list(discrepancy_args) || is.null(arg_names) || anyNA(arg_names) ||
         any(!nzchar(arg_names)) || anyDuplicated(arg_names) ||
