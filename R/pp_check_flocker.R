@@ -28,7 +28,6 @@
 #'   user-supplied discrepancy. The inputs are held fixed across replicates.
 #'   The names `obs`, `unit_covs`, `event_covs`, and `level2_covs` are
 #'   reserved for inputs supplied by the check.
-#'   Configure built-in checks with their helper functions.
 #' @return A `flocker_pp_check` object with the observed discrepancy
 #'   (`observed`), a draw-by-statistic matrix (`replicated`), the `draw_ids`,
 #'   the check and conditioning mode, and any check-specific `details`.
