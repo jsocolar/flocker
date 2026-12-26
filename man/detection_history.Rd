@@ -33,6 +33,7 @@ For cohorts of up to four visits, all possible histories are included.
 For longer cohorts, histories absent from both the observed survey and
 every replicate are omitted.
 
-The check requires ordered histories from an occupancy fit or from
-\code{new_data}, including for rep-constant single-season models.
+The check requires ordered histories from the fit or from \code{new_data}.
+For N-mixture models, positive counts are treated as detections and
+zero counts as nondetections in both observed and replicated histories.
 }

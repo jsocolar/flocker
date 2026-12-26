@@ -423,8 +423,9 @@ utils::globalVariables(".data")
 #'   For longer cohorts, histories absent from both the observed survey and
 #'   every replicate are omitted.
 #'
-#'   The check requires ordered histories from an occupancy fit or from
-#'   `new_data`, including for rep-constant single-season models.
+#'   The check requires ordered histories from the fit or from `new_data`.
+#'   For N-mixture models, positive counts are treated as detections and
+#'   zero counts as nondetections in both observed and replicated histories.
 #' @return A check specification for [pp_check_flocker()].
 #' @md
 #' @export
@@ -442,9 +443,6 @@ detection_history <- function(max_visits = 4, min_visits = 2, min_cohort = NULL)
 }
 
 setup_detection_history <- function(check, obs, type) {
-  if (type == "nmix") {
-    stop("detection_history() requires an occupancy fit.", call. = FALSE)
-  }
   species <- if (type == "augmented") {
     which(!grepl("^pseudospecies[0-9]+$", dimnames(obs)[[3L]]))
   }
@@ -477,7 +475,7 @@ setup_detection_history <- function(check, obs, type) {
   }
 
   counts <- function(obs) {
-    histories <- history_matrix(obs, species)
+    histories <- 1L * (history_matrix(obs, species) > 0L)
     values <- Map(function(units, visits) {
       entries <- do.call(paste0, as.data.frame(histories[units, seq_len(visits), drop = FALSE]))
       out <- table(entries)

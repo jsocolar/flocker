@@ -138,10 +138,24 @@ test_that("a custom N-mixture discrepancy receives original covariates and extra
   expect_equal(unname(result$replicated), matrix(c(6, 6), nrow = 1))
   expect_error(pp_check_flocker(fit, discrepancy, discrepancy_args = list(obs = obs)),
                "named list")
-  expect_error(pp_check_flocker(fit), "requires an occupancy fit")
   scheduled <- make_nmix_data(unit_covs = units, n_visits = 2)
   expect_error(pp_check_flocker(fit, discrepancy, new_data = scheduled),
                "requires observed histories")
+})
+
+test_that("ordered histories reduce observed and predicted N-mixture counts to detections", {
+  obs <- rbind(c(2, 0, 8), c(0, 7, 1), c(4, 0, NA))
+  fit <- ppc_test_fit(make_nmix_data(obs, quiet = TRUE))
+  simulated <- rbind(c(9, 0, 3), c(0, 2, 0), c(0, 6, NA))
+  local_mocked_bindings(
+    validate_flocker_draw_ids = function(fit, draw_ids) draw_ids,
+    predict_nmix = function(...) array(simulated, c(dim(obs), 1L))
+  )
+  result <- pp_check_flocker(fit, detection_history(min_cohort = 1), draw_ids = 1)
+  expect_equal(result$observed[c("3:101", "3:011", "2:10")],
+               c("3:101" = 1, "3:011" = 1, "2:10" = 1))
+  expect_equal(unname(result$replicated[1, c("3:101", "3:010", "2:01")]), rep(1, 3))
+  expect_identical(result$details$cohorts$units, c(2L, 1L))
 })
 
 test_that("older rep-constant fits expose totals to a custom discrepancy", {
