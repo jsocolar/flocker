@@ -106,7 +106,7 @@ make_flocker_prediction_data_ <- function(unit_covs, event_covs, type,
       stop("Unsampled visits in event_covs must be trailing within each unit and season.")
     }
     if (!multi && any(!visited[, 1L, ])) {
-      stop("event_covs must define at least one sampled visit per unit in single-season data.")
+      stop("In single-season data, `event_covs` must provide covariate values for at least one visit per unit.")
     }
   }
   event_dimnames <- dimnames(event_covs[[1L]])

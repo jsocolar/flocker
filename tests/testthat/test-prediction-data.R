@@ -30,7 +30,7 @@ test_that("covariate-only data distinguish state targets from requested visits",
   expect_error(make_flocker_data(event_covs = list(weather = cbind(weather, 9))),
                "must be trailing")
   expect_error(make_flocker_data(event_covs = list(weather = rbind(weather, NA_real_))),
-               "at least one sampled visit per unit")
+               "In single-season data, `event_covs` must provide covariate values for at least one visit per unit.")
   expect_error(make_flocker_data(event_covs = list(weather = matrix(NA_real_, 2, 2))),
                "at least one sampled visit")
   expect_error(make_flocker_data(unit_covs = sites, n_visits = 0), "positive integers")
