@@ -8,7 +8,6 @@
 #' @details These are marginal likelihoods, not probabilities conditional on
 #'   reconstructed abundance. Missing visits are omitted. For new data, the
 #'   supplied counts are evaluated under the fitted parameter posterior.
-#'   Observed counts are required.
 #' @export
 log_lik_nmix <- function(nmix_fit, new_data = NULL, draw_ids = NULL,
                          re_formula = NULL, allow_new_levels = FALSE,

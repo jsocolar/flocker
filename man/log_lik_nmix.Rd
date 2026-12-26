@@ -46,5 +46,4 @@ Marginal log likelihoods for N-mixture models
 These are marginal likelihoods, not probabilities conditional on
   reconstructed abundance. Missing visits are omitted. For new data, the
   supplied counts are evaluated under the fitted parameter posterior.
-  Observed counts are required.
 }
