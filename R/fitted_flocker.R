@@ -116,11 +116,7 @@ occupancy_linear_predictors <- function(
   }
   prediction_data <- restore_prediction_intercept(prediction_data, flocker_fit$data)
 
-  formula <- flocker_fit$formula
-  formulas <- c(list(mu = formula$formula), formula$pforms)
-  # Preserve the ability to predict selected components with partial covariates.
-  predictor_vars <- lapply(formulas[dpars], function(f) all.vars(f[[3L]]))
-  req_vars <- unique(as.character(unlist(predictor_vars, use.names = FALSE)))
+  req_vars <- prediction_required_vars(flocker_fit, dpars)
 
   # Each component uses the same simulated group-level effects for new levels.
   prep <- brms::prepare_predictions(

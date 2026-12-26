@@ -294,6 +294,14 @@ validate_flocker_draw_ids <- function(fit, draw_ids) {
   draw_ids
 }
 
+prediction_required_vars <- function(fit, dpars) {
+  formula <- fit$formula
+  formulas <- c(list(mu = formula$formula), formula$pforms)
+  predictor_vars <- lapply(formulas[dpars], function(f) all.vars(f[[3L]]))
+  # Keep character(0) for intercept-only formulas. brms treats NULL as all variables.
+  unique(as.character(unlist(predictor_vars, use.names = FALSE)))
+}
+
 restore_prediction_intercept <- function(prediction_data, fitted_data) {
   if ("Intercept" %in% names(fitted_data)) {
     if (!all(prediction_data[["Intercept"]] %in% 1)) {
