@@ -66,7 +66,7 @@
 #'   matrix for multiseason predictions. When \code{event_covs} is supplied,
 #'   its nonmissing entries define the prediction visits.
 #' @param species Optional character vector of fitted species names to predict
-#'   in the supplied order when \code{type = "augmented"} and \code{obs = NULL}.
+#'   in the supplied order when \code{type = "augmented"}.
 #'   Defaults to the full fitted pool, including pseudospecies.
 #' @return A \code{flocker_data} list for fitting or prediction, depending on
 #'   the inputs.
@@ -197,8 +197,13 @@ make_flocker_data_ <- function(obs, unit_covs = NULL, event_covs = NULL,
       unit_covs, event_covs, type, level2_group, level2_covs, model, n_visits, species
     ))
   }
-  if (!is.null(n_visits) || !is.null(species)) {
-    stop("n_visits and species are only available when obs = NULL.")
+  if (!is.null(species)) {
+    stop("species selects fitted species for prediction with obs = NULL. ",
+         "For augmented observations, put species names on the third dimension of obs.",
+         call. = FALSE)
+  }
+  if (!is.null(n_visits)) {
+    stop("n_visits is only available when obs = NULL.", call. = FALSE)
   }
   standard_mfd_checks(obs, unit_covs, event_covs, type, n_aug, quiet, newdata_checks,
                       level2_group, level2_covs, model = model)

@@ -95,7 +95,7 @@ matrix for multiseason predictions. When \code{event_covs} is supplied,
 its nonmissing entries define the prediction visits.}
 
 \item{species}{Optional character vector of fitted species names to predict
-in the supplied order when \code{type = "augmented"} and \code{obs = NULL}.
+in the supplied order when \code{type = "augmented"}.
 Defaults to the full fitted pool, including pseudospecies.}
 }
 \value{

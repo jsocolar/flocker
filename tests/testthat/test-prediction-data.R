@@ -8,6 +8,9 @@ test_that("covariate-only data distinguish state targets from requested visits",
   expect_error(flocker_standata(~ 1, ~ x, states), "requires observed histories")
   expect_error(make_flocker_data(unit_covs = sites, type = "augmented", n_aug = 2),
                "n_aug requires observed data in obs.*Omit n_aug.*fitted species pool")
+  expect_error(make_flocker_data(obs = array(1L, c(2, 2, 2)), type = "augmented",
+                                 n_aug = 1, species = "wren"),
+               "species selects fitted species.*third dimension of obs")
 
   weather <- matrix(c(3, 4, 7, 8), 2, dimnames = list(NULL, c("am", "pm")))
   visits <- make_flocker_data(unit_covs = sites, event_covs = list(weather = weather))
