@@ -24,7 +24,7 @@ test_that("beta-binomial N-mixture uses rho and its triangular prior", {
   expect_match(code,
     "flocker_logit_beta_lpdf(Intercept_rho | 1, 2)",
     fixed = TRUE)
-  expect_true(rstan::stanc(model_code = code)$status)
+  expect_true(check_stan_test_syntax(code))
   stan_data <- nmix_standata(~ 1, ~ 1, data,
     family = "poisson_betabinomial")
   expect_false("ff_sum_count" %in% names(stan_data))
@@ -68,7 +68,7 @@ test_that("the triangular rho default applies only to the brms Intercept class",
       code <- nmix_stancode(~ 1, ~ 1, data, family = family, f_rho = f, prior = rho)
       expect_false(grepl("flocker_logit_beta", code, fixed = TRUE))
       expect_match(code, "normal_lpdf(b_rho[1] | 0, 1)", fixed = TRUE)
-      expect_true(rstan::stanc(model_code = code)$status)
+      expect_true(check_stan_test_syntax(code))
     }
   }
 })

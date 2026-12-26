@@ -42,7 +42,7 @@ fixture_data <- local({
 fixture_fit_args <- function(name) {
   args <- list(flocker_data = fixture_data(name), cores = 2, iter = 8,
                save_warmup = FALSE, refresh = 0, silent = 2, seed = 1,
-               backend = "rstan")
+               backend = stan_test_backend())
   formulas <- switch(name,
     single = list(f_occ = ~ 0 + Intercept + uc1 + (1 + uc1 | species),
                   f_det = ~ 0 + Intercept + uc1 + ec1 + (1 + uc1 + ec1 | species),
@@ -102,10 +102,12 @@ fixture_signature <- function(name) {
   args <- fixture_fit_args(name)
   # Formula environments contain test state; only their syntax affects the fit.
   args <- lapply(args, function(x) if (inherits(x, "formula")) deparse(x) else x)
+  packages <- c("flocker", "brms", "rstan", "StanHeaders", "Rcpp", "RcppEigen")
+  if (args$backend == "stanli") packages <- c(packages, args$backend)
   list(version = 1L, family = name, args = fixture_hash(args),
        source = fixture_source_signature(), R = R.version.string,
        platform = R.version$platform, os = Sys.info()[["sysname"]],
-       packages = vapply(c("flocker", "brms", "rstan", "StanHeaders", "Rcpp", "RcppEigen"),
+       packages = vapply(packages,
                          function(x) as.character(utils::packageVersion(x)), character(1)))
 }
 

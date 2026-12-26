@@ -1,6 +1,6 @@
 test_that("complete-block slices preserve occupancy likelihoods and gradients", {
   skip_on_cran()
-  skip_on_os("windows")
+  skip_windows_rstan()
   source <- paste(make_occupancy_twolevel_single_lpmf(),
                   make_occupancy_multi_lpmf(),
                   # The augmented wrapper delegates to the two-level function.
@@ -37,7 +37,7 @@ test_that("complete-block slices preserve occupancy likelihoods and gradients", 
       'a = b + 1;
       }
     }')
-  model <- rstan::stan_model(model_code = code)
+  model <- compile_stan_test_model(code)
   single <- make_flocker_data(rbind(c(1, 0, 0), c(0, NA, NA), c(0, 0, NA), c(1, 1, NA)),
     event_covs = list(w = matrix(0, 4, 3)), quiet = TRUE)
   multi <- format_ragged_multi_fixture()

@@ -47,7 +47,7 @@ test_that("auxiliary data reach a fixed Stan likelihood independently of visit r
   a <- build(list(c(2, 3), 0, c(0, 1, 2)))
   b <- build(list(0))
   expect_identical(a$code, b$code)
-  expect_true(rstan::stanc(model_code = a$code)$status)
+  expect_true(check_stan_test_syntax(a$code))
   expect_identical(a$auxiliary$ff_unit_offsets, c(1L, 3L, 4L, 7L))
   expect_identical(a$auxiliary$ff_coef_offsets, c(1L, 4L, 5L, 7L))
   for (name in names(a$auxiliary)) {
@@ -65,7 +65,7 @@ test_that("auxiliary data reach a fixed Stan likelihood independently of visit r
 
 test_that("compiled exact likelihood and gradients agree with independent calculations", {
   skip_on_cran()
-  skip_on_os("windows")
+  skip_windows_rstan()
   source <- paste(readLines(system.file("stan", "nmix_poisson_binomial.stan",
     package = "flocker", mustWork = TRUE)), collapse = "\n")
   code <- paste0("functions {", source, "}
@@ -78,7 +78,7 @@ test_that("compiled exact likelihood and gradients agree with independent calcul
     parameters { real log_lambda; vector[T] eta; }
     model { target += nmix_poisson_binomial_lpmf(y | eta, rep_vector(log_lambda, T),
       ff_unit_offsets, ff_coef_offsets, ff_max_count, ff_log_factorial, ff_log_coef, ff_coef_power); }")
-  model <- rstan::stan_model(model_code = code)
+  model <- compile_stan_test_model(code)
   cases <- list(
     list(y = c(3, 5, 2, 0), eta = c(-1, 0.5, 1, -2), log_lambda = log(8)),
     list(y = c(2, 2), eta = c(0.3, -0.8), log_lambda = log(3)),
@@ -130,7 +130,7 @@ test_that("compiled exact likelihood and gradients agree with independent calcul
 
 test_that("compiled beta-binomial likelihood agrees with independent sums", {
   skip_on_cran()
-  skip_on_os("windows")
+  skip_windows_rstan()
   source <- paste(readLines(system.file("stan", "nmix_poisson_betabinomial.stan",
     package = "flocker", mustWork = TRUE)), collapse = "\n")
   code <- paste0("functions {", source, "}
@@ -153,7 +153,7 @@ test_that("compiled beta-binomial likelihood agrees with independent sums", {
         lp_abund, ff_unit_offsets, ff_max_count,
         ff_log_factorial, ff_max_terms);
     }")
-  model <- rstan::stan_model(model_code = code)
+  model <- compile_stan_test_model(code)
   cases <- list(
     list(counts = list(c(2, 1, 3)), mu = qlogis(c(.25, .7, .45)),
          rho_lp = -log(c(2, 5, 10)), log_abund = log(8)),

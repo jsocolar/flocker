@@ -20,7 +20,7 @@ test_that("fixed-input single-season source integrates with brms", {
   stanvars <- brms::stanvar(scode = source, block = "functions")
   code <- brms::make_stancode(formula, data, family = family, stanvars = stanvars)
   expect_match(code, source, fixed = TRUE)
-  expect_true(rstan::stanc(model_code = code)$status)
+  expect_true(check_stan_test_syntax(code))
   # The same source also accepts a single unit with a single event.
   single <- data[4, , drop = FALSE]
   single$unit_size <- 1L
@@ -30,7 +30,7 @@ test_that("fixed-input single-season source integrates with brms", {
     family = family, stanvars = stanvars
   )
   expect_match(code_single, source, fixed = TRUE)
-  expect_true(rstan::stanc(model_code = code_single)$status)
+  expect_true(check_stan_test_syntax(code_single))
   # When every unit has one event, starts fill the column with no padding.
   singletons <- data[1:3, , drop = FALSE]
   singletons$unit_size <- rep(1L, 3)
@@ -39,5 +39,5 @@ test_that("fixed-input single-season source integrates with brms", {
     brms::bf(y | vint(unit_size, Q) ~ 1, occ ~ 1), singletons,
     family = family, stanvars = stanvars
   )
-  expect_true(rstan::stanc(model_code = code_singletons)$status)
+  expect_true(check_stan_test_syntax(code_singletons))
 })
