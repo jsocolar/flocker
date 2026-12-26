@@ -98,7 +98,7 @@ make_flocker_prediction_data_ <- function(unit_covs, event_covs, type,
     visit_mask <- !is.na(as.vector(event_covs[[1L]]))
     if (any(vapply(event_covs, function(x) !identical(!is.na(as.vector(x)), visit_mask),
                    logical(1)))) {
-      stop("event_covs must have missing values at the same visit positions.")
+      stop("If any event covariate has an `NA` at a visit, all event covariates must have an `NA` at that visit.")
     }
     if (!any(visit_mask)) stop("`event_covs`, if supplied, must provide covariate values for at least one visit in the data.")
     visited <- array(visit_mask, c(n_unit, n_rep, n_season))

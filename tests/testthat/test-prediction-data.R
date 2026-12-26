@@ -26,7 +26,7 @@ test_that("covariate-only data distinguish state targets from requested visits",
   expect_equal(visits$data$weather, c(3, 4, 8))
   expect_identical(unname(is.na(get_positions(visits))), unname(is.na(weather)))
   expect_error(make_flocker_data(event_covs = list(weather = weather, wind = matrix(1, 2, 2))),
-               "same visit positions")
+               "If any event covariate has an `NA` at a visit, all event covariates must have an `NA` at that visit.")
   expect_error(make_flocker_data(event_covs = list(weather = cbind(weather, 9))),
                "must be trailing")
   expect_error(make_flocker_data(event_covs = list(weather = rbind(weather, NA_real_))),
