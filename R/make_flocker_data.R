@@ -184,13 +184,6 @@ make_flocker_data_ <- function(obs, unit_covs = NULL, event_covs = NULL,
                                quiet = FALSE, newdata_checks = FALSE,
                                level2_group = NULL, level2_covs = NULL,
                                model = "occupancy", n_visits = NULL, species = NULL) {
-  if (!is.character(model) || length(model) != 1L ||
-      !model %in% c("occupancy", "nmix")) {
-    stop('model must be "occupancy" or "nmix".')
-  }
-  if (model == "nmix" && type != "single") {
-    stop("N-mixture data currently support only single-season, one-level models.")
-  }
   standard_mfd_checks(obs, unit_covs, event_covs, type, n_aug, quiet, newdata_checks,
                       level2_group, level2_covs, model = model, n_visits = n_visits,
                       species = species)
@@ -469,6 +462,13 @@ standard_mfd_checks <- function(
     level2_group = NULL, level2_covs = NULL, model = "occupancy",
     n_visits = NULL, species = NULL
 ) {
+  if (!is.character(model) || length(model) != 1L ||
+      !model %in% c("occupancy", "nmix")) {
+    stop('model must be "occupancy" or "nmix".')
+  }
+  if (model == "nmix" && type != "single") {
+    stop("N-mixture data currently support only single-season, one-level models.")
+  }
   if (is.null(obs)) {
     if (!is.null(n_aug)) {
       stop("n_aug requires observed data in obs. Omit n_aug when obs = NULL. ",
