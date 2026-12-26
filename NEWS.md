@@ -1,10 +1,17 @@
 # flocker 2.0 (development)
 
+* `get_Z()` and `predict_flocker()` support `history_condition = "level2"`
+  for two-level single-season and augmented occupancy models. They condition
+  group presence on the full fitted survey histories and predict fresh unit
+  occupancy at the requested covariates. Augmented predictions can use fitted
+  observed species and pseudospecies. In this mode, `predict_flocker()`
+  requires `mixed = FALSE`.
+
 * `make_flocker_data()` and `make_nmix_data()` accept `obs = NULL` for
   covariate-only predictions. Supply event covariates or `n_visits` for
   visit-level predictions. Matching trailing `NA`s in the event covariates
-  mark unsampled visits. Fitting, history conditioning, and log-likelihood
-  evaluation require data with observed histories.
+  mark unsampled visits. Fitting, `history_condition = TRUE`, and
+  log-likelihood evaluation require data with observed histories.
 
 * Occupancy fitting functions now select the augmented likelihood from
   `make_flocker_data(type = "augmented")`. Remove the `augmented` argument

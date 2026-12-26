@@ -20,12 +20,14 @@ get_Z(
 \item{draw_ids}{Vector of indices of the posterior draws to be 
 used. If `NULL` (the default) all draws are used in their native order.}
 
-\item{history_condition}{Should the posterior distribution for Z directly 
-condition on the observed detection history (`TRUE`) or not (`FALSE`)?
-For example, at sites with at least one detection, the true occupancy 
-state conditioned on the history is one with absolute certainty. Without 
-directly conditioning on the history, the occupancy state is controlled 
-by the posterior distribution for the occupancy probability psi.}
+\item{history_condition}{With `TRUE` (the default), condition the states
+directly on the observed detection histories. A detection fixes occupancy
+at that unit to one. With `FALSE`, use the modeled probabilities.
+For two-level single-season and augmented models,
+`"level2"` conditions group presence on the full fitted histories and
+predicts fresh unit occupancy given group presence. The fitted
+`level2_group` column name is an alias for generic two-level models,
+and `"species"` is an alias for augmented models.}
 
 \item{sample}{Should the return be posterior probabilities of occupancy (FALSE),
 or bernoulli samples from those probabilities (TRUE)}
@@ -35,7 +37,8 @@ the output of `make_flocker_data` or the `unit_covs` input to
 `make_flocker_data` provided that `history_condition` is `FALSE` and the 
 occupancy model is a one-level single-season model. Two-level,
 augmented, and multiseason models require a `flocker_data` object.
-With data formatted using `obs = NULL`, set `history_condition = FALSE`.}
+With data formatted using `obs = NULL`, use `FALSE` or, for the
+supported models, `"level2"`. Neither mode requires prediction visits.}
 
 \item{allow_new_levels}{allow new levels for random effect terms in `new_data`?
 Will error if set to `FALSE` and new levels are provided in `new_data`.}
@@ -56,6 +59,17 @@ For one-level and multiseason models, the posterior Z matrix in the
 }
 \description{
 Get posterior distribution of the Z matrix
+}
+\details{
+With `history_condition = "level2"`, group presence uses the
+    original survey covariates and all fitted histories for each requested
+    group, including fitted pseudospecies. Match groups by their fitted
+    labels or species names. Unit occupancy uses the prediction covariates.
+    Any observations in `new_data` determine the layout only.
+    Within a draw, the marginal unit probability is the group presence
+    probability times the unit occupancy probability given group presence.
+    When sampling, all requested units in a group share one group state per
+    draw.
 }
 \examples{
 \dontrun{

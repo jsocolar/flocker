@@ -2,12 +2,14 @@
 #' @param flocker_fit A flocker_fit object
 #' @param draw_ids Vector of indices of the posterior draws to be 
 #'     used. If `NULL` (the default) all draws are used in their native order. 
-#' @param history_condition Should the posterior distribution for Z directly 
-#'     condition on the observed detection history (`TRUE`) or not (`FALSE`)?
-#'     For example, at sites with at least one detection, the true occupancy 
-#'     state conditioned on the history is one with absolute certainty. Without 
-#'     directly conditioning on the history, the occupancy state is controlled 
-#'     by the posterior distribution for the occupancy probability psi.
+#' @param history_condition With `TRUE` (the default), condition the states
+#'     directly on the observed detection histories. A detection fixes occupancy
+#'     at that unit to one. With `FALSE`, use the modeled probabilities.
+#'     For two-level single-season and augmented models,
+#'     `"level2"` conditions group presence on the full fitted histories and
+#'     predicts fresh unit occupancy given group presence. The fitted
+#'     `level2_group` column name is an alias for generic two-level models,
+#'     and `"species"` is an alias for augmented models.
 #' @param sample Should the return be posterior probabilities of occupancy (FALSE),
 #'     or bernoulli samples from those probabilities (TRUE)
 #' @param new_data Optional new data at which to predict the Z matrix. Can be 
@@ -15,7 +17,8 @@
 #'     `make_flocker_data` provided that `history_condition` is `FALSE` and the 
 #'     occupancy model is a one-level single-season model. Two-level,
 #'     augmented, and multiseason models require a `flocker_data` object.
-#'     With data formatted using `obs = NULL`, set `history_condition = FALSE`.
+#'     With data formatted using `obs = NULL`, use `FALSE` or, for the
+#'     supported models, `"level2"`. Neither mode requires prediction visits.
 #' @param allow_new_levels allow new levels for random effect terms in `new_data`?
 #'     Will error if set to `FALSE` and new levels are provided in `new_data`.
 #' @param sample_new_levels If `new_data` is provided and contains random effect
@@ -29,6 +32,15 @@
 #'     `level2` element is a matrix with one row per level-two group and
 #'     posterior iterations in columns. Group dimensions are named using the
 #'     level-two grouping factor, or species names for augmented models.
+#' @details With `history_condition = "level2"`, group presence uses the
+#'     original survey covariates and all fitted histories for each requested
+#'     group, including fitted pseudospecies. Match groups by their fitted
+#'     labels or species names. Unit occupancy uses the prediction covariates.
+#'     Any observations in `new_data` determine the layout only.
+#'     Within a draw, the marginal unit probability is the group presence
+#'     probability times the unit occupancy probability given group presence.
+#'     When sampling, all requested units in a group share one group state per
+#'     draw.
 #' @export
 #' @examples
 #' \dontrun{
@@ -39,17 +51,14 @@ get_Z <- function (flocker_fit, draw_ids = NULL, history_condition = TRUE,
                    new_data = NULL, allow_new_levels = FALSE, 
                    sample_new_levels = "uncertainty") {
   validate_postprocessing_data(flocker_fit, new_data)
-  # Input checking and processing
+  lik_type <- type_flocker_fit(flocker_fit)
+  history_condition <- validate_occupancy_history(flocker_fit, lik_type, history_condition)
+  condition_units <- isTRUE(history_condition)
+  if (condition_units) require_observed_data(new_data, "History conditioning")
   assertthat::assert_that(
-    is_one_logical(history_condition),
-    msg = "history_condition must be a single logical value"
-  )
-  if (history_condition) require_observed_data(new_data, "History conditioning")
-  assertthat::assert_that(
-    !history_condition | is_flocker_data(new_data) | is.null(new_data),
+    !condition_units | is_flocker_data(new_data) | is.null(new_data),
     msg = "conditioning on observed detection histories while using the `new_data` argument requires passing a `flocker_data` object, not a dataframe"
   )
-  lik_type <- type_flocker_fit(flocker_fit)
   is_multi <- fdtl()$data_output_type[fdtl()$model_type == lik_type] == "multi"
   is_aug <- fdtl()$data_output_type[fdtl()$model_type == lik_type] == "augmented"
   is_twolevel <- fdtl()$data_output_type[fdtl()$model_type == lik_type] == "twolevel_single"
@@ -69,25 +78,32 @@ get_Z <- function (flocker_fit, draw_ids = NULL, history_condition = TRUE,
   new_data <- resolve_prediction_data(flocker_fit, new_data)
 
   draw_ids <- validate_flocker_draw_ids(flocker_fit, draw_ids)
+  level2_history <- if (history_condition == "level2") {
+    prepare_level2_history(flocker_fit, new_data, lik_type, draw_ids)
+  }
+  if (!is.null(level2_history)) new_data <- level2_history$new_data
   components <- params_by_type[[lik_type]]
-  if (!history_condition) components <- setdiff(components, "det")
+  if (!condition_units) components <- setdiff(components, "det")
+  if (!is.null(level2_history)) components <- setdiff(components, "Omega")
   predictors <- occupancy_linear_predictors(
     flocker_fit, lik_type, new_data, draw_ids, allow_new_levels,
     sample_new_levels, components
   )
   data_object <- if (is.null(new_data)) flocker_fit else new_data
-  det_lp <- if (history_condition) {
+  det_lp <- if (condition_units) {
     format_occupancy_predictors(
       predictors["linpred_det"], data_object, draw_ids, response = FALSE
     )$linpred_det
   }
   occupancy_states_from_predictors(
-    predictors, det_lp, data_object, lik_type, draw_ids, history_condition, sample
+    predictors, det_lp, data_object, lik_type, draw_ids, condition_units, sample,
+    level2_prob = level2_history$prob
   )
 }
 
 occupancy_states_from_predictors <- function(
-    predictors, det_lp, data_object, lik_type, draw_ids, history_condition, sample
+    predictors, det_lp, data_object, lik_type, draw_ids, history_condition, sample,
+    level2_prob = NULL
     ) {
   state_lps <- format_occupancy_predictors(
     predictors[names(predictors) != "linpred_det"], data_object, draw_ids,
@@ -109,7 +125,9 @@ occupancy_states_from_predictors <- function(
       state_lps, det_lp, obs, lik_type, data_object$data,
       get_flocker_metadata(data_object)
     )
-    Z <- get_twolevel_states(components, lik_type, data_object, history_condition, sample)
+    Z <- get_twolevel_states(
+      components, lik_type, data_object, history_condition, sample, level2_prob
+    )
   } else {
     transitions <- occupancy_transitions(state_lps, lik_type)
     det <- if (history_condition) inv_logit(det_lp)
@@ -125,25 +143,24 @@ occupancy_states_from_predictors <- function(
 
 #' Get unit- and level-two occupancy states for a two-level model
 #' @noRd
-get_twolevel_states <- function(components, lik_type, data_object, history_condition, sample) {
+get_twolevel_states <- function(components, lik_type, data_object, history_condition,
+                                sample, level2_prob) {
   psi <- inv_logit(components$occ_lp)
-  theta <- if(history_condition) {
-    inv_logit(components$det_lp)
+  states <- if (is.null(level2_prob)) {
+    theta <- if (history_condition) inv_logit(components$det_lp)
+    get_twolevel_states_from_components(
+      psi, theta, inv_logit(components$Omega_lp),
+      components$group_id, components$group_known_present,
+      sample, history_condition, components$obs
+    )
   } else {
-    NULL
+    realize_twolevel_states(psi, level2_prob, components$group_id, sample)
   }
-  Omega <- inv_logit(components$Omega_lp)
-  states <- get_twolevel_states_from_components(
-    psi, theta, Omega,
-    components$group_id, components$group_known_present,
-    sample, history_condition, components$obs
-  )
 
   if(lik_type == "augmented") {
-    n_draw <- ncol(Omega)
     unit_rows <- seq_len(nrow(psi))
     unit_states <- array(
-      NA_real_, dim = c(components$n_site, nrow(Omega), n_draw)
+      NA_real_, dim = c(components$n_site, nrow(states$level2), ncol(psi))
     )
     for(i in unit_rows) {
       unit_states[
@@ -277,9 +294,6 @@ get_twolevel_states_from_components <- function(
     psi_all, theta_all, Omega, group_id, group_known_present,
     sample, history_condition, obs = NULL
     ) {
-  n_unit <- nrow(psi_all)
-  n_draw <- ncol(psi_all)
-  n_group <- nrow(Omega)
   if(!history_condition) {
     level2_prob <- Omega
     unit_given_level2_prob <- psi_all
@@ -288,32 +302,38 @@ get_twolevel_states_from_components <- function(
     unit_given_level2_prob <- Z_from_emission(
       emissions$unavailable, emissions$available, psi_all
     )
-    level2_prob <- matrix(NA_real_, nrow = n_group, ncol = n_draw)
+    level2_prob <- conditioned_level2_prob(
+      Omega, group_id, group_known_present, emissions$unit_lik_available
+    )
+  }
+  realize_twolevel_states(unit_given_level2_prob, level2_prob, group_id, sample)
+}
 
-    for(g in seq_len(n_group)) {
-      level2_prob[g, ] <- if(group_known_present[g] == 1) {
-        rep(1, n_draw)
-      } else {
-        rows <- which(group_id == g)
-        p_y_available <- apply(
-          emissions$unit_lik_available[rows, , drop = FALSE], 2, prod
-        )
-        Omega[g, ] * p_y_available /
-          ((1 - Omega[g, ]) + Omega[g, ] * p_y_available)
-      }
+conditioned_level2_prob <- function(Omega, group_id, group_known_present,
+                                    unit_lik_available) {
+  level2_prob <- Omega
+  for (g in seq_len(nrow(Omega))) {
+    level2_prob[g, ] <- if (group_known_present[g] == 1) {
+      1
+    } else {
+      p_y_available <- apply(unit_lik_available[group_id == g, , drop = FALSE], 2, prod)
+      Omega[g, ] * p_y_available / ((1 - Omega[g, ]) + Omega[g, ] * p_y_available)
     }
   }
+  level2_prob
+}
 
+realize_twolevel_states <- function(unit_given_level2_prob, level2_prob, group_id, sample) {
   if(sample) {
     level2_Z <- matrix(
       stats::rbinom(length(level2_prob), 1, level2_prob),
-      nrow = n_group
+      nrow = nrow(level2_prob)
     )
     unit_given_level2_Z <- matrix(
       stats::rbinom(
         length(unit_given_level2_prob), 1, unit_given_level2_prob
       ),
-      nrow = n_unit
+      nrow = nrow(unit_given_level2_prob)
     )
   } else {
     level2_Z <- level2_prob
