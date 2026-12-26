@@ -22,6 +22,24 @@ test_that("rep-constant data use the common metadata contract", {
                "Incompatible rep-constant single-season")
 })
 
+test_that("rep-constant fits retain ordered histories outside their Stan data", {
+  obs <- rbind(oak = c(1L, 0L, NA_integer_), ash = c(0L, 0L, 1L))
+  colnames(obs) <- c("early", "mid", "late")
+  data <- make_flocker_data(obs, quiet = TRUE)
+  new_data <- make_flocker_data(obs, newdata_checks = TRUE, quiet = TRUE)
+  expect_identical(data$metadata$original_obs, obs)
+  expect_identical(new_data$metadata$original_obs, obs)
+  expect_equal(data$data$ff_n_suc, c(1, 1))
+  expect_equal(data$data$ff_n_trial, c(2, 3))
+
+  legacy <- data
+  legacy$metadata$original_obs <- NULL
+  expect_identical(flocker_standata(~ 1, ~ 1, data),
+                   flocker_standata(~ 1, ~ 1, legacy))
+  fit <- flock(~ 1, ~ 1, data, empty = TRUE, backend = "rstan")
+  expect_identical(get_flocker_metadata(fit)$original_obs, obs)
+})
+
 test_that("rep-constant prediction uses nested metadata and rejects old fits", {
   testthat::skip_if(windows_cran)
   fit <- fixture_fit("single_C")

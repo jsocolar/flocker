@@ -92,6 +92,9 @@
 #' metadata reconstruct the site-by-visit-by-species arrays and species names.
 #' Setting \code{newdata_checks = TRUE} marks this representation as
 #' \code{new_data}, which cannot be used for fitting.
+#' Rep-constant single-season data retain the original ordered detection
+#' histories in metadata for post-processing. The likelihood uses the number
+#' of detections and surveyed visits per unit.
 #'
 #' With \code{obs = NULL}, supply \code{unit_covs} or \code{event_covs} to
 #' define the prediction units. For an intercept-only model, a zero-column
@@ -241,6 +244,8 @@ make_flocker_data_static_ <- function(obs, unit_covs, event_covs,
   if (model == "occupancy" && is.null(event_covs) && has_obs) {
     n_trial <- rowSums(!is.na(obs))
     n_suc <- rowSums(obs, na.rm = T)
+    original_obs <- as.matrix(obs)
+    storage.mode(original_obs) <- "integer"
     flocker_data <- data.frame(ff_n_suc = n_suc, ff_n_trial = n_trial)
     if (!is.null(unit_covs)) {
       flocker_data <- cbind(flocker_data, unit_covs)
@@ -250,6 +255,7 @@ make_flocker_data_static_ <- function(obs, unit_covs, event_covs,
       data_role = if (newdata_checks) "new_data" else "model_data",
       flocker_version = flocker_version(), n_rep = n_rep,
       original_dim = dim(obs), original_dimnames = dimnames(obs),
+      original_obs = original_obs,
       unit_covs = names(unit_covs), event_covs = names(event_covs)
     ))
   } else {

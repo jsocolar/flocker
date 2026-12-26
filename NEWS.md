@@ -1,5 +1,8 @@
 # flocker 2.0 (development)
 
+* Rep-constant single-season occupancy data and fits retain ordered detection
+  histories in metadata for post-processing.
+
 * `get_Z()` and `predict_flocker()` support `history_condition = "level2"`
   for two-level single-season and augmented occupancy models. They condition
   group presence on the full fitted survey histories and predict fresh unit
