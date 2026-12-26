@@ -42,11 +42,10 @@ test_that("flocker_stancode works as expected", {
   data2 <- NULL
   multiseason <- NULL
   multi_init <- NULL
-  augmented <- FALSE
   threads <- NULL
   
   expect_type(flocker_stancode(f_occ, f_det, flocker_data, data2, multiseason, 
-                  f_col, f_ex, multi_init, f_auto, augmented, threads),
+                  f_col, f_ex, multi_init, f_auto, threads),
               "character")
 
   expect_type(
@@ -70,33 +69,31 @@ test_that("flocker_stancode works as expected", {
   
   f_occ <- ~ uc1 + ec1
   expect_error(flocker_stancode(f_occ, f_det, flocker_data, data2, multiseason, 
-                                     f_col, f_ex, multi_init, f_auto, augmented, threads))
+                                     f_col, f_ex, multi_init, f_auto, threads))
   
   f_occ <- y ~ uc1
   expect_error(flocker_stancode(f_occ, f_det, flocker_data, data2, multiseason, 
-                                     f_col, f_ex, multi_init, f_auto, augmented, threads))
+                                     f_col, f_ex, multi_init, f_auto, threads))
   
   flocker_data <- fd_single_C
   f_occ <- ~ uc1
   f_det <- ~ uc1
   
   expect_type(flocker_stancode(f_occ, f_det, flocker_data, data2, multiseason, 
-                                      f_col, f_ex, multi_init, f_auto, augmented, threads),
+                                      f_col, f_ex, multi_init, f_auto, threads),
               "character")
   
   
   flocker_data <- fd_augmented
   f_det <- ~ uc1 + ec1
-  augmented <- TRUE
   
   expect_type(flocker_stancode(f_occ, f_det, flocker_data, data2, multiseason, 
-                                      f_col, f_ex, multi_init, f_auto, augmented, threads),
+                                      f_col, f_ex, multi_init, f_auto, threads),
               "character")
   expect_type(
     flocker_stancode(
       f_det = brms::bf(det ~ uc1 + ec1, occ ~ uc1),
-      flocker_data = flocker_data,
-      augmented = TRUE
+      flocker_data = flocker_data
     ),
     "character"
   )
@@ -105,7 +102,6 @@ test_that("flocker_stancode works as expected", {
       f_occ = f_occ,
       f_det = f_det,
       flocker_data = flocker_data,
-      augmented = TRUE,
       f_meta = ~ 1
     ),
     "f_meta must be NULL for augmented models"
@@ -113,8 +109,7 @@ test_that("flocker_stancode works as expected", {
   expect_error(
     flocker_stancode(
       f_det = brms::bf(det ~ uc1 + ec1, occ ~ uc1, Omega ~ 1),
-      flocker_data = flocker_data,
-      augmented = TRUE
+      flocker_data = flocker_data
     ),
     "Do not include an Omega formula"
   )
@@ -122,57 +117,63 @@ test_that("flocker_stancode works as expected", {
   
   flocker_data <- fd_multi
   expect_error(flocker_stancode(f_occ, f_det, flocker_data, data2, multiseason, 
-                                     f_col, f_ex, multi_init, f_auto, augmented, threads))
-  augmented <- FALSE
-  expect_error(flocker_stancode(f_occ, f_det, flocker_data, data2, multiseason, 
-                                     f_col, f_ex, multi_init, f_auto, augmented, threads))
+                                     f_col, f_ex, multi_init, f_auto, threads))
   multiseason <- "colex"
   multi_init <- "explicit"
   expect_error(flocker_stancode(f_occ, f_det, flocker_data, data2, multiseason, 
-                                     f_col, f_ex, multi_init, f_auto, augmented, threads))
+                                     f_col, f_ex, multi_init, f_auto, threads))
   f_col <- ~ uc1
   expect_error(flocker_stancode(f_occ, f_det, flocker_data, data2, multiseason, 
-                                     f_col, f_ex, multi_init, f_auto, augmented, threads))
+                                     f_col, f_ex, multi_init, f_auto, threads))
   f_ex <- ~ uc1
   
   expect_type(flocker_stancode(f_occ, f_det, flocker_data, data2, multiseason, 
-                                      f_col, f_ex, multi_init, f_auto, augmented, threads),
+                                      f_col, f_ex, multi_init, f_auto, threads),
               "character")
   
   multiseason <- "autologistic"
   multi_init <- "equilibrium"
   
   expect_error(flocker_stancode(f_occ, f_det, flocker_data, data2, multiseason, 
-                                     f_col, f_ex, multi_init, f_auto, augmented, threads))
+                                     f_col, f_ex, multi_init, f_auto, threads))
   f_auto <- ~ uc1
   expect_error(flocker_stancode(f_occ, f_det, flocker_data, data2, multiseason, 
-                                     f_col, f_ex, multi_init, f_auto, augmented, threads))
+                                     f_col, f_ex, multi_init, f_auto, threads))
   f_auto <- NULL
   f_occ <- NULL
   f_ex <- NULL
   expect_error(flocker_stancode(f_occ, f_det, flocker_data, data2, multiseason, 
-                                     f_col, f_ex, multi_init, f_auto, augmented, threads))
+                                     f_col, f_ex, multi_init, f_auto, threads))
   f_auto <- ~ uc1
   expect_type(flocker_stancode(f_occ, f_det, flocker_data, data2, multiseason, 
-                                      f_col, f_ex, multi_init, f_auto, augmented, threads),
+                                      f_col, f_ex, multi_init, f_auto, threads),
               "character")
 
+})
+
+test_that("fitting entry points explain how to replace the removed augmented flag", {
+  for (fit in list(flock, flocker_stancode, flocker_standata, get_flocker_prior)) {
+    expect_error(
+      fit(~ uc1, ~ uc1 + ec1, fd_augmented, augmented = TRUE),
+      "augmented fitting argument has been removed"
+    )
+  }
 })
 
 test_that("flocker fits retain non-data metadata without duplicating data", {
   testthat::skip_if(windows_cran)
 
-  metadata <- attr(example_flocker_model_single2, "flocker_metadata")
+  metadata <- attr(fixture_fit("single"), "flocker_metadata")
 
   expect_identical(
     metadata,
-    mfd_single[setdiff(names(mfd_single), "data")]
+    fixture_data("single")$metadata
   )
   expect_false("data" %in% names(metadata))
-  expect_identical(metadata$flocker_version, mfd_single$flocker_version)
+  expect_identical(metadata$flocker_version, fixture_data("single")$metadata$flocker_version)
   expect_identical(
-    attr(example_flocker_model_single2, "flocker_version"),
+    attr(fixture_fit("single"), "flocker_version"),
     flocker_version()
   )
-  expect_null(attr(example_flocker_model_single2, "flocker_data"))
+  expect_null(attr(fixture_fit("single"), "flocker_data"))
 })

@@ -1,58 +1,43 @@
-#' Prepare linear predictors for two-level post-processing
-#' @noRd
-prepare_twolevel_postprocessing <- function(
-    flocker_fit, lik_type, draw_ids, new_data, allow_new_levels,
-    sample_new_levels, include_detection
-    ) {
-  data_object <- if(is.null(new_data)) flocker_fit else new_data
-  the_data <- data_object$data
-  metadata <- get_flocker_metadata(data_object)
+occupancy_observations <- function(data_object, lik_type) {
+  data <- data_object$data
+  if (lik_type == "single_C") return(data[c("ff_n_suc", "ff_n_trial")])
+  positions <- get_positions(data_object)
+  new_array(positions, data$ff_y[positions])
+}
 
-  unit_lps <- fitted_flocker(
-    flocker_fit, components = c("occ", "Omega"), draw_ids = draw_ids,
-    new_data = new_data, allow_new_levels = allow_new_levels,
-    sample_new_levels = sample_new_levels, response = FALSE,
-    unit_level = TRUE
-  )
-
-  if(include_detection) {
-    gp <- get_positions(data_object)
-    obs <- new_array(gp, the_data$ff_y[gp])
-    det_lps <- fitted_flocker(
-      flocker_fit, components = "det", draw_ids = draw_ids,
-      new_data = new_data, allow_new_levels = allow_new_levels,
-      sample_new_levels = sample_new_levels, response = FALSE,
-      unit_level = FALSE
-    )
+occupancy_transitions <- function(state_lps, lik_type) {
+  colo <- inv_logit(state_lps$linpred_col)
+  ex <- if (startsWith(lik_type, "multi_colex")) {
+    inv_logit(state_lps$linpred_ex)
   } else {
-    obs <- NULL
-    det_lps <- NULL
+    1 - inv_logit(logit(colo) + state_lps$linpred_auto)
   }
-
-  format_twolevel_postprocessing(
-    unit_lps, det_lps, obs, lik_type, the_data, metadata
-  )
+  init <- if (endsWith(lik_type, "_eq")) {
+    first_colo <- first_column_draw_matrix(colo)
+    first_ex <- first_column_draw_matrix(ex)
+    first_colo / (first_colo + first_ex)
+  } else {
+    first_column_draw_matrix(inv_logit(state_lps$linpred_occ))
+  }
+  list(init = init, colo = colo, ex = ex)
 }
 
 #' Put two-level predictions in a common unit-by-draw representation
 #' @noRd
 format_twolevel_postprocessing <- function(
-    unit_lps, det_lps, obs, lik_type, flocker_data_data, flocker_metadata
+    unit_lps, det_lp, obs, lik_type, flocker_data_data, flocker_metadata
     ) {
-  n_unit <- flocker_data_data$ff_n_unit[1]
+  n_unit <- length(flocker_metadata$unit_order)
   unit_rows <- seq_len(n_unit)
   Omega_lp <- group_level_Omega(
     unit_lps, lik_type, flocker_data_data, flocker_metadata
   )
   n_group <- nrow(Omega_lp)
   n_draw <- ncol(Omega_lp)
-  group_known_present <- flocker_data_data$ff_group_known_present[
-    seq_len(n_group)
-  ]
+  group_known_present <- flocker_data_data$ff_group_Q[flocker_metadata$group_start]
 
   if(lik_type == "twolevel_single") {
     occ_lp <- matrix(unit_lps$linpred_occ, nrow = n_unit)
-    det_lp <- if(is.null(det_lps)) NULL else det_lps$linpred_det
     obs_use <- obs
     packed_group_id <- get_unit_group(flocker_data_data)
     group_id <- integer(n_unit)
@@ -72,13 +57,11 @@ format_twolevel_postprocessing <- function(
       occ_lp[i, ] <- occ_lp_array[unit_site[i], group_id[i], ]
     }
 
-    if(is.null(det_lps)) {
-      det_lp <- NULL
-      obs_use <- NULL
-    } else {
+    obs_use <- NULL
+    if (!is.null(det_lp)) {
       n_visit <- dim(obs)[2]
       det_lp_array <- array(
-        det_lps$linpred_det, dim = c(n_site, n_visit, n_group, n_draw)
+        det_lp, dim = c(n_site, n_visit, n_group, n_draw)
       )
       det_lp <- array(NA_real_, dim = c(n_unit, n_visit, n_draw))
       obs_use <- matrix(NA_real_, nrow = n_unit, ncol = n_visit)
@@ -111,8 +94,9 @@ occupancy_emission_components <- function(psi, theta, obs) {
   n_draw <- ncol(psi)
   el_0 <- el_1 <- matrix(NA_real_, nrow = n_unit, ncol = n_draw)
   for(i in seq_len(n_draw)) {
-    el_0[, i] <- emission_likelihood(0, obs, theta[, , i])
-    el_1[, i] <- emission_likelihood(1, obs, theta[, , i])
+    det <- matrix(theta[, , i, drop = FALSE], nrow = nrow(obs), ncol = ncol(obs))
+    el_0[, i] <- emission_likelihood(0, obs, det)
+    el_1[, i] <- emission_likelihood(1, obs, det)
   }
   list(
     unavailable = el_0,
@@ -126,12 +110,12 @@ occupancy_emission_components <- function(psi, theta, obs) {
 get_level2_group_names <- function(flocker_data_data, flocker_metadata,
                                    data_type) {
   group_names <- flocker_metadata$level2_group_names
-  n_group <- flocker_data_data$ff_n_group[1]
+  n_group <- sum(flocker_data_data$ff_group_size > 0L)
 
   if (is.null(group_names)) {
     if (data_type == "twolevel_single") {
       group_names <- as.character(
-        flocker_data_data[[flocker_metadata$level2_group]][seq_len(n_group)]
+        flocker_data_data[[flocker_metadata$level2_group]][flocker_data_data$ff_group_size > 0L]
       )
     } else {
       assertthat::assert_that(data_type == "augmented")
@@ -151,9 +135,9 @@ group_level_Omega <- function(fitted_output, data_type, flocker_data_data,
   unit_level <- attr(fitted_output, "unit_level")
   assertthat::assert_that(is_one_logical(unit_level))
   Omega <- fitted_output$linpred_Omega
-  n_group <- flocker_data_data$ff_n_group[1]
+  n_group <- sum(flocker_data_data$ff_group_size > 0L)
   if(data_type == "twolevel_single") {
-    n_unit <- flocker_data_data$ff_n_unit[1]
+    n_unit <- flocker_metadata$original_dim[1]
     if(unit_level) {
       unit_Omega <- matrix(Omega, nrow = n_unit)
     } else if(length(dim(Omega)) == 2) {
@@ -161,7 +145,7 @@ group_level_Omega <- function(fitted_output, data_type, flocker_data_data,
     } else {
       unit_Omega <- matrix(Omega[, 1, , drop = FALSE], nrow = n_unit)
     }
-    group_representatives <- flocker_metadata$unit_order[seq_len(n_group)]
+    group_representatives <- flocker_metadata$group_representatives
     out <- unit_Omega[group_representatives, , drop = FALSE]
   } else {
     assertthat::assert_that(data_type == "augmented")

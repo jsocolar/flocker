@@ -1,7 +1,7 @@
 ---
 title: "SBC for two-level flocker models"
 author: "Jacob Socolar"
-date: "2026-10-14"
+date: "2026-11-12"
 output: rmarkdown::html_vignette
 vignette: >
   %\VignetteIndexEntry{SBC for two-level flocker models}
@@ -84,7 +84,7 @@ simulate_twolevel_data <- function(
 
   group_names <- paste0("group", seq_len(n_group))
   group_cov <- rnorm(n_group)
-  level2_prob <- boot::inv.logit(
+  level2_prob <- flocker::inv_logit(
     coefs["meta_intercept"] + coefs["meta_slope"] * group_cov
   )
   level2_state <- rbinom(n_group, 1, level2_prob)
@@ -96,7 +96,7 @@ simulate_twolevel_data <- function(
   level2_group <- factor(group_names[group_id], levels = group_names)
 
   site_cov <- rnorm(n_unit)
-  occ_prob <- boot::inv.logit(
+  occ_prob <- flocker::inv_logit(
     coefs["occ_intercept"] + coefs["occ_slope"] * site_cov
   )
   unit_state <- rbinom(n_unit, 1, level2_state[group_id] * occ_prob)
@@ -110,7 +110,7 @@ simulate_twolevel_data <- function(
   )
 
   visit_cov <- matrix(rnorm(n_unit * max_visits_per_site), nrow = n_unit)
-  det_prob <- boot::inv.logit(
+  det_prob <- flocker::inv_logit(
     coefs["det_intercept"] + coefs["det_slope"] * visit_cov
   )
   unit_state_by_visit <- matrix(

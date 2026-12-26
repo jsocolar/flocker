@@ -1,4 +1,25 @@
 ##### Math #####
+#' Logit and inverse-logit transformations
+#'
+#' Convert between probabilities and log odds.
+#'
+#' @param x Numeric log odds.
+#' @param p Numeric probabilities between zero and one, inclusive.
+#' @return \code{inv_logit()} returns probabilities and \code{logit()} returns log odds.
+#' @examples
+#' inv_logit(0)
+#' logit(c(0.25, 0.5, 0.75))
+#' @export
+inv_logit <- function(x) {
+  stats::plogis(x)
+}
+
+#' @rdname inv_logit
+#' @export
+logit <- function(p) {
+  stats::qlogis(p)
+}
+
 #' Numerically stable log inverse logit
 #' @param x real number or vector of reals
 #' @return the logarithm of the inverse logit of x
@@ -32,41 +53,7 @@ log1m_inv_logit <- function (x) {
 }
 
 
-#' extended binomial RNG
-#' @param p binomial probability
-#' @param s number of successes
-#' @return a sample representing a possible number of trials
-#' @details random samples `y` from the distribution proportional to 
-#'   binomial_pmf(y | n, s)
-#' @noRd
-extended_binomial_rng <- function(p, s) {
-  assertthat::assert_that(is.numeric(p) & length(p) == 1)
-  assertthat::assert_that(is_one_pos_int(s))
-  assertthat::assert_that(p > 0 & p <= 1)
-
-  r <- stats::runif(length(p))
-  c <- 0
-  y <- s - 1
-  while(c < r){
-    y <- y + 1
-    c <- c + p * stats::dbinom(s, y, p)
-  }
-  y
-}
-
 ##### array manipulation #####
-#' convert matrix-like object to long vector format
-#' @param m matrix-like object to expand
-#' @return vector
-#' @noRd
-expand_matrix <- function (m) {
-  assertthat::assert_that(
-    isTRUE(length(dim(m)) == 2),
-    msg = "error in expand_matrix: dimension of input is not 2"
-    )
-  as.vector(as.matrix(m))
-}
-
 #' convert array to long matrix format
 #' @param a 3D array to expand
 #' @return matrix
@@ -153,36 +140,8 @@ flocker_version <- function() {
 #' @return integer vector assigning each unit to a level-two group
 #' @noRd
 get_unit_group <- function(data) {
-  n_group <- data$ff_n_group[1]
-  n_unit <- data$ff_n_unit[1]
-  n_unit_group <- data$ff_n_unit_group[seq_len(n_group)]
-  unit_group <- integer(n_unit)
-  unit_indices <- data$ff_group_index[seq_len(n_unit)]
-  unit_group[unit_indices] <- rep(seq_len(n_group), n_unit_group)
-
-  unit_group
-}
-
-#' column names created in flocker
-#' @param n_rep max number of repeat visits
-#' @param n_year max length of hmm series in dynamic models
-#' @return character vector of column names created internally by 
-#'    make_flocker_data
-#' @noRd
-flocker_col_names <- function(n_rep = NULL, n_year = NULL) {
-  out <- c("ff_y", 
-    "ff_n_suc", "ff_n_trial", 
-    "ff_Q", "ff_n_unit", "ff_n_rep", "ff_unit",
-    "ff_n_series", "ff_n_year", "ff_series", "ff_year", "ff_series_year",
-    "ff_n_group", "ff_group_known_present", "ff_n_unit_group",
-    "ff_species")
-  if(!is.null(n_rep)) {
-    out <- c(out, paste0("ff_rep_index", 1:n_rep))
-  }
-  if(!is.null(n_year)) {
-    out <- c(out, paste0("ff_unit_index", 1:n_year))
-  }
-  out
+  groups <- cumsum(data$ff_group_size > 0L)
+  groups[data$ff_unit_size > 0L]
 }
 
 #' Reserved names in flocker
@@ -250,32 +209,6 @@ fdtl <- function(){
   )
 }
 
-#' flocker_data_output_types that yield rep-constant models
-#' @return character vector of data output types
-#' @noRd
-rep_constant_types <- function() {
-  c("single_C")
-}
-
-#' flocker_data_output_types valid for use with threading
-#' @return character vector of data output types
-#' @noRd
-threading_types <- function() {
-  c("single_C")
-}
-
-#' flocker_data_output_types valid for use with colex models
-#' @return character vector of data output types
-#' @noRd
-multi_types <- function() {
-  c("multi")
-}
-
-#' possible values for the `multi_init` parameter if not NULL
-#' @return character vector of options
-#' @noRd
-multi_init_types <- function(){c("explicit", "equilibrium")}
-
 ##### flocker_fit manipulation #####
 #' Test whether an object is of class flocker_fit
 #' @param x object to be tested
@@ -285,17 +218,31 @@ is_flocker_fit <- function(x) {
   inherits(x, "flocker_fit")
 }
 
+# Test for the brms-backed fit returned by nmix().
+is_nmix_fit <- function(x) {
+  inherits(x, "nmix_fit") && inherits(x, "brmsfit")
+}
+
+# N-mixture data share the flocker_data class; metadata identify the model.
+is_nmix_data <- function(x) {
+  is_flocker_data(x) && is.list(x) && is.list(x$metadata) &&
+    identical(x$metadata$type, "nmix")
+}
+
 #' Extract non-data metadata from a flocker data or fit object
 #' @param x a flocker_data or flocker_fit object
 #' @return a list of metadata
 #' @noRd
 get_flocker_metadata <- function(x) {
   if (is_flocker_data(x)) {
-    return(x[setdiff(names(x), "data")])
+    if (!is.list(x$metadata)) {
+      stop("Incompatible flocker_data structure. Pre-2.0 objects require reformatting with make_flocker_data().")
+    }
+    return(x$metadata)
   }
   assertthat::assert_that(
-    is_flocker_fit(x),
-    msg = "x must be a flocker_data or flocker_fit object"
+    is_flocker_fit(x) || is_nmix_fit(x),
+    msg = "x must be a flocker_data, flocker_fit, or nmix_fit object"
   )
   metadata <- attr(x, "flocker_metadata")
   assertthat::assert_that(
@@ -306,6 +253,137 @@ get_flocker_metadata <- function(x) {
     )
   )
   metadata
+}
+
+# Common fitted-value validation; return the requested or default draw indices.
+# Occupancy also accepts unformatted prediction data frames.
+validate_fitted_params <- function(fit, new_data, response, summarise, CI,
+                                    draw_ids, allow_dataframe = FALSE) {
+  if (!is_one_logical(response)) stop("response must be TRUE or FALSE.")
+  if (!is_one_logical(summarise)) stop("summarise must be TRUE or FALSE.")
+  if (!is.numeric(CI)) stop("CI must be numeric")
+  if (length(CI) != 2L) stop("CI must be of length 2")
+  if (anyNA(CI) || any(CI < 0 | CI > 1)) {
+    stop("CI must be between zero and one inclusive")
+  }
+  if (CI[1] >= CI[2]) stop("CI must contain two increasing probabilities.")
+  validate_new_data_type(new_data, allow_dataframe = allow_dataframe)
+  validate_postprocessing_data(fit, new_data)
+  validate_flocker_draw_ids(fit, draw_ids)
+}
+
+validate_new_data_type <- function(new_data, allow_dataframe = FALSE) {
+  if (!is.null(new_data) && !is_flocker_data(new_data) &&
+      !(allow_dataframe && is.data.frame(new_data))) {
+    stop(if (allow_dataframe) {
+      "new_data must be NULL, a dataframe, or a formatted data object."
+    } else {
+      "new_data must be NULL or a formatted data object."
+    })
+  }
+}
+
+validate_flocker_draw_ids <- function(fit, draw_ids) {
+  n_draw <- brms::ndraws(fit)
+  if (is.null(draw_ids)) return(seq_len(n_draw))
+  if (!is.numeric(draw_ids) || !length(draw_ids) || anyNA(draw_ids) ||
+      any(!is.finite(draw_ids) | draw_ids < 1 | draw_ids != floor(draw_ids) |
+            draw_ids > n_draw)) {
+    stop("draw_ids must identify posterior draws in the fitted model.")
+  }
+  draw_ids
+}
+
+prediction_required_vars <- function(fit, dpars) {
+  formula <- fit$formula
+  formulas <- c(list(mu = formula$formula), formula$pforms)
+  predictor_vars <- lapply(formulas[dpars], function(f) all.vars(f[[3L]]))
+  # Keep character(0) for intercept-only formulas. brms treats NULL as all variables.
+  unique(as.character(unlist(predictor_vars, use.names = FALSE)))
+}
+
+restore_prediction_intercept <- function(prediction_data, fitted_data) {
+  if ("Intercept" %in% names(fitted_data)) {
+    if (!all(prediction_data[["Intercept"]] %in% 1)) {
+      warning("Replacing supplied 'Intercept' values with 1 for the reserved brms intercept.",
+              call. = FALSE)
+    }
+    prediction_data$Intercept <- 1
+  }
+  prediction_data
+}
+
+# Check the schema even when prediction bypasses get_positions (e.g. a
+# plain data frame).
+validate_postprocessing_data <- function(flocker_fit, new_data = NULL) {
+  validate_packed_schema(flocker_fit)
+  if (is_flocker_data(new_data)) {
+    validate_packed_schema(new_data)
+    new_type <- get_flocker_metadata(new_data)$type
+    fit_type <- attr(flocker_fit, "data_type")
+    if (!identical(new_type, fit_type) &&
+        !(is_prediction_data(new_data) && new_type == "single" && fit_type == "single_C")) {
+      stop("new_data is formatted for a different model type than flocker_fit")
+    }
+    if (is_prediction_data(new_data) && new_type == "twolevel_single" &&
+        !identical(new_data$metadata$level2_group,
+                   get_flocker_metadata(flocker_fit)$level2_group)) {
+      stop("new_data must use the same level2_group column as the fit.")
+    }
+  }
+  invisible(NULL)
+}
+
+is_prediction_data <- function(x) {
+  is_flocker_data(x) && identical(x$metadata$data_role, "prediction_data")
+}
+
+require_observed_data <- function(x, operation) {
+  if (is_prediction_data(x)) {
+    stop(operation, " requires observed histories. Supply obs when formatting the data.",
+         call. = FALSE)
+  }
+}
+
+has_prediction_visits <- function(x) {
+  !is_prediction_data(x) || isTRUE(x$metadata$has_visits)
+}
+
+require_prediction_visits <- function(x) {
+  if (!has_prediction_visits(x)) {
+    stop("Visit-level predictions require event_covs or n_visits when obs = NULL.",
+         call. = FALSE)
+  }
+}
+
+validate_packed_schema <- function(x) {
+  fitted_nmix <- is_nmix_fit(x)
+  if (is_flocker_fit(x)) {
+    type <- attr(x, "data_type")
+    metadata <- attr(x, "flocker_metadata")
+  } else {
+    metadata <- get_flocker_metadata(x)
+    type <- metadata$type
+  }
+  required <- switch(type,
+    single = c("ff_unit_size", "ff_Q"),
+    multi = c("ff_series_size", "ff_unit_size", "ff_Q"),
+    twolevel_single = c("ff_group_size", "ff_unit_size", "ff_Q", "ff_group_Q"),
+    augmented = c("ff_group_size", "ff_unit_size", "ff_Q", "ff_group_Q"),
+    single_C = c("ff_n_suc", "ff_n_trial"),
+    nmix = c("ff_unit_size", "ff_Q"))
+  if (is_prediction_data(x)) {
+    required <- if (type == "augmented" && is.null(metadata$group_start)) "ff_unit_size" else
+      setdiff(required, c("ff_Q", "ff_group_Q"))
+  }
+  if (!identical(metadata$schema_version, 2L) ||
+      (!fitted_nmix && !all(required %in% names(x$data)))) {
+    stop(paste0("Incompatible ", switch(type, single = "single-season",
+      single_C = "rep-constant single-season", multi = "multiseason",
+      twolevel_single = "two-level", augmented = "augmented", nmix = "N-mixture"),
+      " packing schema. Pre-2.0 objects require a compatible 1.x installation or reformatting and refitting."))
+  }
+  invisible(NULL)
 }
 
 #' Extract lik_type from object of class flocker_fit
@@ -379,108 +457,26 @@ get_positions <- function(data_object, unit_level = FALSE) {
     isTRUE(is_flocker_fit(data_object)) | isTRUE(is_flocker_data(data_object)),
     msg = "the data object must either be a flocker_fit or a flocker_data object"
   )
+  validate_packed_schema(data_object)
+  metadata <- get_flocker_metadata(data_object)
+  data_type <- metadata$type
   the_data <- data_object$data
-  if(is_flocker_fit(data_object)) {
-    # Older fits predate flocker_metadata but still carry data_type, which is
-    # sufficient here for model types that need no additional metadata.
-    data_type <- attributes(data_object)$data_type
-  } else {
-    data_type <- data_object$type
+
+  if (data_type %in% c("single", "nmix")) {
+    if (unit_level) {
+      return(stats::setNames(metadata$unit_start, metadata$original_dimnames[[1]]))
+    }
+    return(metadata$original_to_packed)
   }
 
-  if(data_type == "single_C") {
-    n_unit <- nrow(the_data)
-    n_rep <- max(the_data$ff_n_trial)
-  } else {
-    n_unit <- the_data$ff_n_unit[1]
-    n_rep <- max(the_data$ff_n_rep[seq_len(n_unit)], na.rm = TRUE)
+  if (data_type %in% c("multi", "twolevel_single", "augmented")) {
+    return(if (unit_level) metadata$unit_to_packed else metadata$original_to_packed)
   }
 
-  if(data_type %in% c("single", "twolevel_single")) {
-    index_matrix <- as.matrix(
-      the_data[seq_len(n_unit), grepl("^ff_rep_index", names(the_data))]
-    )
-    assertthat::assert_that(ncol(index_matrix) == n_rep)
-    if(data_type == "twolevel_single") {
-      unit_order <- get_flocker_metadata(data_object)$unit_order
-      index_matrix <- index_matrix[order(unit_order), , drop = FALSE]
-    }
-    index_matrix[index_matrix == -99] <- NA
-    if(!unit_level) {
-      return(index_matrix)
-    } else {
-      return(index_matrix[, 1])
-    }
-  } else if(data_type == "single_C") {
-    index_matrix <- matrix(rep(seq_len(n_unit), n_rep), ncol = n_rep)
-    if(!unit_level) {
-      return(index_matrix)
-    } else {
-      return(index_matrix[, 1])
-    }
-  } else if(data_type == "augmented") {
-    n_species <- the_data$ff_n_group[1]
-    n_site <- n_unit / n_species
-    index_array <- array(dim = c(n_site, n_rep, n_species))
-    rep_index_frame <- the_data[paste0("ff_rep_index", seq_len(n_rep))]
-    rep_index_matrix <- as.matrix(rep_index_frame)
-    metadata <- get_flocker_metadata(data_object)
-    unit_site <- metadata$unit_site
-    unit_group <- get_unit_group(the_data)
-    for(r in seq_len(n_unit)){
-      visit_ids <- which(rep_index_matrix[r, ] != -99)
-      sp_id <- unit_group[r]
-      site_id <- unit_site[r]
-      index_array[site_id, visit_ids, sp_id] <- rep_index_matrix[r, visit_ids]
-    }
-    index_array[index_array == -99] <- NA
-    if(!unit_level) {
-      return(index_array)
-    } else {
-      return(as.matrix(index_array[,1,]))
-    }
-  } else if(data_type == "multi") {
-    n_series <- the_data$ff_n_series[1]
-    unit_index_frame <- the_data[
-      seq_len(n_series),
-      grepl("^ff_unit_index", names(the_data)),
-      drop = FALSE
-    ]
-    max_year <- ncol(unit_index_frame)
-
-    if(!unit_level){
-      index_array <- array(dim = c(n_series, n_rep, max_year))
-      rep_index_frame <- the_data[paste0("ff_rep_index", seq_len(n_rep))][seq_len(n_unit), ]
-      rep_mat  <- as.matrix(rep_index_frame)
-      unit_mat <- as.matrix(unit_index_frame)
-      
-      rc        <- which(!is.na(rep_mat), arr.ind = TRUE)
-      r_vals    <- rep_mat[rc]
-      unit_ids  <- rc[, 1]
-      visit_ids <- rc[, 2]
-      
-      uc           <- which(!is.na(unit_mat), arr.ind = TRUE)
-      unit_vals    <- unit_mat[uc]
-      series_lookup <- uc[, 1][match(unit_ids, unit_vals)]
-      year_lookup   <- uc[, 2][match(unit_ids, unit_vals)]
-      
-      valid <- !is.na(series_lookup)
-      index_array[cbind(series_lookup[valid], visit_ids[valid], year_lookup[valid])] <- r_vals[valid]
-      
-      index_array[index_array == -99] <- NA
-      
-      return(index_array)
-    } else {
-      unit_index_matrix <- array(dim = c(n_series, max_year))
-      unit_mat <- as.matrix(unit_index_frame)
-      uc <- which(!is.na(unit_mat), arr.ind = TRUE)
-      unit_index_matrix[uc] <- unit_mat[uc]
-      
-      unit_index_matrix[unit_index_matrix == -99] <- NA
-      
-      return(unit_index_matrix)
-    }
-  }
+  n_unit <- nrow(the_data)
+  n_rep <- max(the_data$ff_n_trial)
+  index_matrix <- matrix(rep(seq_len(n_unit), n_rep), ncol = n_rep)
+  if (!unit_level) index_matrix else index_matrix[, 1]
 }
 
 #' Get emission likelihoods given observations and detection probabilities
@@ -543,44 +539,76 @@ Z_from_emission <- function(el0, el1, psi_unconditional){
 #' @param f_ex extinction formula
 #' @param multi_init multi_init flag
 #' @param f_auto autologistic formula
-#' @param augmented augmented flag
 #' @param threads threads number
 #' @return silent if parameters are valid
 #' @noRd
 validate_flock_params <- function(f_occ, f_det, flocker_data,
                                   multiseason, f_col, f_ex, multi_init, f_auto,
-                                  augmented, threads, f_meta = NULL) {
+                                  threads, f_meta = NULL) {
+  validate_no_time_series_terms(list(f_occ, f_det, f_col, f_ex, f_auto, f_meta))
   # Check that inputs are valid individually
   validate_params_individually(f_occ, f_det, flocker_data,
                                multiseason, f_col, f_ex, multi_init, f_auto,
-                               augmented, threads, f_meta)
+                               threads, f_meta)
   
+  metadata <- get_flocker_metadata(flocker_data)
+
   # Check that parameters are valid in combination
-  if (flocker_data$type == "single") {
+  if (metadata$type == "single") {
     validate_param_combos_single(f_occ, f_det, flocker_data, 
-                                 multiseason, f_col, f_ex, multi_init, f_auto,
-                                 augmented)
-  } else if (flocker_data$type == "single_C") {
+                                 multiseason, f_col, f_ex, multi_init, f_auto)
+  } else if (metadata$type == "single_C") {
     validate_param_combos_single_C(f_occ, f_det, flocker_data, 
-                                   multiseason, f_col, f_ex, multi_init, f_auto,
-                                   augmented)
-  } else if (flocker_data$type == "twolevel_single") {
+                                   multiseason, f_col, f_ex, multi_init, f_auto)
+  } else if (metadata$type == "twolevel_single") {
     validate_param_combos_twolevel_single(f_occ, f_det, flocker_data,
                                    multiseason, f_col, f_ex, multi_init, f_auto,
-                                   augmented, threads, f_meta)
-  } else if (flocker_data$type == "augmented") {
+                                   threads, f_meta)
+  } else if (metadata$type == "augmented") {
     validate_param_combos_augmented(f_occ, f_det, flocker_data, 
                                    multiseason, f_col, f_ex, multi_init, f_auto,
-                                   augmented, threads, f_meta)
+                                   threads, f_meta)
   } else {
-    assertthat::assert_that(flocker_data$type == "multi") 
-    # above line is redundant but included for clarity
     validate_param_combos_multi(f_occ, f_det, flocker_data, 
                                 multiseason, f_col, f_ex, multi_init, f_auto,
-                                augmented, threads)
+                                threads)
+  }
+  if (brms::is.brmsformula(f_det)) {
+    validate_unit_formula_variables(f_det$pforms$occ, f_det$pforms$colo,
+                                    f_det$pforms$ex, f_det$pforms$autologistic,
+                                    flocker_data)
+    validate_meta_formula_variables(f_det$pforms$Omega, flocker_data)
   }
   validate_unit_formula_variables(f_occ, f_col, f_ex, f_auto, flocker_data)
   validate_meta_formula_variables(f_meta, flocker_data)
+}
+
+# Reject time-series structures before brms can reorder packed rows. Traverse
+# calls rather than text so covariates named e.g. `ar` remain valid. Combined
+# brms formulas store subformulas in lists and autocor formulas in attributes.
+validate_no_time_series_terms <- function(x) {
+  forbidden <- c("ar", "ma", "arma", "cosy", "unstr",
+                 "cor_ar", "cor_ma", "cor_arma", "cor_cosy")
+  contains_term <- function(x) {
+    if (inherits(x, c("cor_arma", "cor_cosy"))) return(TRUE)
+    if (is.call(x)) {
+      fun <- x[[1L]]
+      if (is.call(fun) && as.character(fun[[1L]]) %in% c("::", ":::")) {
+        fun <- fun[[3L]]
+      }
+      if (is.symbol(fun) && as.character(fun) %in% forbidden) return(TRUE)
+      if (any(vapply(as.list(x)[-1L], contains_term, logical(1)))) return(TRUE)
+    } else if (is.list(x)) {
+      if (any(vapply(x, contains_term, logical(1)))) return(TRUE)
+    }
+    autocor <- attr(x, "autocor", exact = TRUE)
+    !is.null(autocor) && contains_term(autocor)
+  }
+  if (contains_term(x)) {
+    stop("Autoregressive and other time-series correlation terms (ar, ma, arma, cosy, unstr) are not supported by flocker.",
+         call. = FALSE)
+  }
+  invisible(NULL)
 }
 
 #' Check individual validity of params passed to `flock`
@@ -589,7 +617,7 @@ validate_flock_params <- function(f_occ, f_det, flocker_data,
 #' @noRd
 validate_params_individually <- function(f_occ, f_det, flocker_data,
                                          multiseason, f_col, f_ex, multi_init, f_auto,
-                                         augmented, threads, f_meta) {
+                                         threads, f_meta) {
   # Check that formulas are valid and produce informative errors otherwise
   assertthat::assert_that(
     !brms::is.mvbrmsformula(f_det),
@@ -624,8 +652,12 @@ validate_params_individually <- function(f_occ, f_det, flocker_data,
   )
   
   # Check that flocker_data is valid
+  data_type <- get_flocker_metadata(flocker_data)$type
+  if (is_nmix_data(flocker_data)) {
+    stop("flock() requires occupancy data; N-mixture data are not supported.")
+  }
   assertthat::assert_that(
-    flocker_data$type %in% flocker_data_output_types(),
+    data_type %in% flocker_data_output_types(),
     msg = paste0("unrecognized data type; flocker_data is corrupt. ",
                  "If this error persists on newly formatted objects produced ",
                  "without errors by `make_flocker_data`, please report a bug.")
@@ -638,7 +670,6 @@ validate_params_individually <- function(f_occ, f_det, flocker_data,
   if(is.null(multi_init2)){multi_init2 <- "NULL"}
   assertthat::assert_that(multiseason2 %in% c("NULL", "colex", "autologistic"))
   assertthat::assert_that(multi_init2 %in% c("NULL", "explicit", "equilibrium"))
-  assertthat::assert_that(is.logical(augmented))
 
   # Check that threads is valid
   assertthat::assert_that(
@@ -653,21 +684,9 @@ validate_params_individually <- function(f_occ, f_det, flocker_data,
 #' @noRd
 validate_unit_formula_variables <- function(f_occ, f_col, f_ex, f_auto, flocker_data) {
   # Check that no event covariates are used in unit formulas
-  unit_terms <- character(0)
-  if(!is.null(f_occ)){
-    unit_terms <- c(unit_terms, labels(stats::terms(f_occ)))
-  }
-  if(!is.null(f_col)){
-    unit_terms <- c(unit_terms, labels(stats::terms(f_col)))
-  }
-  if(!is.null(f_ex)){
-    unit_terms <- c(unit_terms, labels(stats::terms(f_ex)))
-  }
-  if(!is.null(f_auto)){
-    unit_terms <- c(unit_terms, labels(stats::terms(f_auto)))
-  }
+  unit_terms <- unique(unlist(lapply(list(f_occ, f_col, f_ex, f_auto), all.vars)))
   assertthat::assert_that(
-    !any(unit_terms %in% flocker_data$event_covs),
+    !any(unit_terms %in% get_flocker_metadata(flocker_data)$event_covs),
     msg = paste0("Data passed to `make_flocker_data` as event covariates are ",
                  "being used in at least one unit-level formula (i.e. f_occ, ",
                  "f_col, f_ex, f_auto). If these covariates are variable ",
@@ -685,20 +704,21 @@ validate_meta_formula_variables <- function(f_meta, flocker_data) {
   if (is.null(f_meta)) {
     return(invisible(NULL))
   }
+  metadata <- get_flocker_metadata(flocker_data)
   assertthat::assert_that(
-    "level2_covs" %in% names(flocker_data),
+    "level2_covs" %in% names(metadata),
     msg = "f_meta is only allowed for two-level models."
   )
-  meta_vars <- setdiff(all.vars(f_meta), "Intercept")
+  meta_vars <- setdiff(all.vars(f_meta[[length(f_meta)]]), "Intercept")
   assertthat::assert_that(
-    !(flocker_data$level2_group %in% meta_vars),
+    !(metadata$level2_group %in% meta_vars),
     msg = paste0(
-      "The level-two grouping column (`", flocker_data$level2_group,
+      "The level-two grouping column (`", metadata$level2_group,
       "`) cannot be used in f_meta because it has only one latent state per level."
     )
   )
   assertthat::assert_that(
-    all(meta_vars %in% flocker_data$level2_covs),
+    all(meta_vars %in% metadata$level2_covs),
     msg = paste0("All variables in f_meta must be level-two covariates ",
                  "passed in level2_covs.")
   )
@@ -709,8 +729,7 @@ validate_meta_formula_variables <- function(f_meta, flocker_data) {
 #' @return silent if parameters are valid
 #' @noRd
 validate_param_combos_single_generic <- function(f_occ, f_det, flocker_data, 
-                                                 multiseason, f_col, f_ex, multi_init, f_auto,
-                                                 augmented) {
+                                                 multiseason, f_col, f_ex, multi_init, f_auto) {
   if(!brms::is.brmsformula(f_det)){
     assertthat::assert_that(
       is_flocker_formula(f_occ), msg = formula_error("occupancy")
@@ -728,12 +747,6 @@ validate_param_combos_single_generic <- function(f_occ, f_det, flocker_data,
     is.null(multi_init),
     msg = "flocker_data formatted for single season but `multi_init` is not NULL."
   )
-  assertthat::assert_that(
-    isFALSE(augmented),
-    msg = paste0("flocker_data not formatted for augmented model, but ",
-                 "`augmented` is not FALSE."
-    )
-  )  
 }
 
 #' Check validity of params passed to `flock` if `type` is `single`
@@ -741,11 +754,9 @@ validate_param_combos_single_generic <- function(f_occ, f_det, flocker_data,
 #' @return silent if parameters are valid
 #' @noRd
 validate_param_combos_single <- function(f_occ, f_det, flocker_data, 
-                                         multiseason, f_col, f_ex, multi_init, f_auto,
-                                         augmented) {
+                                         multiseason, f_col, f_ex, multi_init, f_auto) {
   validate_param_combos_single_generic(f_occ, f_det, flocker_data, 
-                                       multiseason, f_col, f_ex, multi_init, f_auto,
-                                       augmented)
+                                       multiseason, f_col, f_ex, multi_init, f_auto)
 
   assertthat::assert_that(
     all(is.numeric(flocker_data$data$ff_y)) &
@@ -759,11 +770,9 @@ validate_param_combos_single <- function(f_occ, f_det, flocker_data,
 #' @return silent if parameters are valid
 #' @noRd
 validate_param_combos_single_C <- function(f_occ, f_det, flocker_data, 
-                                         multiseason, f_col, f_ex, multi_init, f_auto,
-                                         augmented) {
+                                         multiseason, f_col, f_ex, multi_init, f_auto) {
   validate_param_combos_single_generic(f_occ, f_det, flocker_data, 
-   multiseason, f_col, f_ex, multi_init, f_auto,
-   augmented)
+   multiseason, f_col, f_ex, multi_init, f_auto)
 
   assertthat::assert_that(
     all(flocker_data$data$ff_n_suc >= 0) &
@@ -784,7 +793,7 @@ validate_param_combos_single_C <- function(f_occ, f_det, flocker_data,
 #' @noRd
 validate_param_combos_twolevel_single <- function(f_occ, f_det, flocker_data,
                                          multiseason, f_col, f_ex, multi_init, f_auto,
-                                         augmented, threads, f_meta) {
+                                         threads, f_meta) {
   if(!brms::is.brmsformula(f_det)){
     assertthat::assert_that(
       is_flocker_formula(f_occ), msg = formula_error("occupancy")
@@ -806,12 +815,6 @@ validate_param_combos_twolevel_single <- function(f_occ, f_det, flocker_data,
     msg = "flocker_data formatted for single season but `multi_init` is not NULL."
   )
   assertthat::assert_that(
-    isFALSE(augmented),
-    msg = paste0("flocker_data not formatted for augmented model, but ",
-                 "`augmented` is not FALSE."
-    )
-  )
-  assertthat::assert_that(
     all(is.numeric(flocker_data$data$ff_y)) &
       all(flocker_data$data$ff_y %in% c(0, 1)), 
     msg = "All response elements must be 0, 1, or NA"
@@ -828,7 +831,7 @@ validate_param_combos_twolevel_single <- function(f_occ, f_det, flocker_data,
 #' @noRd
 validate_param_combos_augmented <- function(f_occ, f_det, flocker_data, 
                                          multiseason, f_col, f_ex, multi_init, f_auto,
-                                         augmented, threads, f_meta) {
+                                         threads, f_meta) {
   if(!brms::is.brmsformula(f_det)){
     assertthat::assert_that(
       is_flocker_formula(f_occ), msg = formula_error("occupancy")
@@ -858,12 +861,6 @@ validate_param_combos_augmented <- function(f_occ, f_det, flocker_data,
     msg = "flocker_data formatted for single season but `multi_init` is not NULL."
   )
   assertthat::assert_that(
-    isTRUE(augmented),
-    msg = paste0("flocker_data formatted for augmented model, but ",
-                 "`augmented` is not TRUE."
-    )
-  )  
-  assertthat::assert_that(
     all(is.numeric(flocker_data$data$ff_y)) &
       all(flocker_data$data$ff_y %in% c(0, 1)), 
     msg = "All response elements must be 0, 1, or NA"
@@ -880,13 +877,7 @@ validate_param_combos_augmented <- function(f_occ, f_det, flocker_data,
 #' @noRd
 validate_param_combos_multi <- function(f_occ, f_det, flocker_data, 
                                          multiseason, f_col, f_ex, multi_init, f_auto,
-                                         augmented, threads) {
-  assertthat::assert_that(
-    isFALSE(augmented),
-    msg = paste0("flocker_data not formatted for augmented model, but ",
-                 "`augmented` is not FALSE."
-    )
-  ) 
+                                         threads) {
   assertthat::assert_that(
     isTRUE(multiseason %in% c("colex", "autologistic")),
     msg = "in a multiseason model, `multiseason` must be either 'colex' or 'autologistic'"
@@ -963,6 +954,16 @@ is_flocker_formula <- function (x) {
   is_formula(x) & as.character(x)[1] == "~" & length(x) == 2
 }
 
+# Add or replace the response without parsing text or changing the environment.
+# Accepts validated one-sided component formulas and two-sided brms formulas.
+set_formula_response <- function(formula, response) {
+  out <- stats::as.formula(call("~", response, formula[[length(formula)]]),
+                           env = environment(formula))
+  # Keep brms settings attached to the formula, including nl and loop.
+  attributes(out) <- attributes(formula)
+  out
+}
+
 #' check that object is a flocker data object
 #' @param x object to test
 #' @return logical; TRUE if x is a flocker data object
@@ -1001,17 +1002,7 @@ is_one_logical <- function (x) {
 is_one_pos_int <- function(x, m = 0) {
   if(!is.numeric(x)){return(FALSE)}
   if(length(x) != 1){return(FALSE)}
-  isTRUE(x == floor(x)) & isTRUE(x > m)
-}
-
-#' get shared elements between two vectors
-#' @param x vector
-#' @param y vector
-#' @return all unique elements that occur at least once in both x and y
-#' @noRd
-shared_elements <- function (x, y) {
-  ux <- unique(x)
-  ux[ux %in% y]
+  is.finite(x) && isTRUE(x == floor(x)) && isTRUE(x > m)
 }
 
 #' get largest index in a vector that is not NA

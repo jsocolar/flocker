@@ -1,4 +1,113 @@
+# flocker 2.0 (development)
+
+* `make_flocker_data()` and `make_nmix_data()` accept `obs = NULL` for
+  covariate-only predictions. Supply event covariates or `n_visits` for
+  visit-level predictions. Matching trailing `NA`s in the event covariates
+  mark unsampled visits. Fitting, history conditioning, and log-likelihood
+  evaluation require data with observed histories.
+
+* Occupancy fitting functions now select the augmented likelihood from
+  `make_flocker_data(type = "augmented")`. Remove the `augmented` argument
+  from calls to `flock()`, `flocker_stancode()`, `flocker_standata()`, and
+  `get_flocker_prior()`. Pass subsequent arguments such as `threads` by name
+  when migrating positional calls.
+
+* Removed the unused `ff_global_max_count` column and `ff_sum_count`
+  auxiliary field from new N-mixture packed data. Existing packed data remain
+  usable.
+
+* Removed the `boot` dependency and exported `logit()` and `inv_logit()`
+  as wrappers around the corresponding functions in `stats`.
+
+* Preserved fitted correlations between occupancy model components when
+  sampling group-level effects for new levels in fitted values, state and
+  detection predictions, and log likelihoods.
+
+* Fixed occupancy PSIS-LOO to compute relative effective sample sizes on the
+  likelihood scale and retain draws from every chain when thinning.
+
+* Fixed native brms posterior draws and expected detection counts for
+  single-season rep-constant models. `predict_flocker()` now marks unsampled
+  visits as missing for these models.
+
+* Centered intercepts for detection, occupancy, colonization, extinction, and
+  meta-occupancy now default to `logistic(0, 1)` on the logit scale,
+  independently of the packed response.
+
+* The centered autologistic intercept now defaults to `student_t(3, 3, 2)`
+  with 3 degrees of freedom, location 3, and scale 2 on the log odds-ratio scale.
+
+* Occupancy group-level, spline, and Gaussian-process standard deviations
+  (`sd`, `sds`, and `sdgp`) use a half-Student-t prior with 3 degrees of
+  freedom and a fixed scale of 2.5, independently of the packed response.
+
+* Occupancy Gaussian-process length scales use brms distance calibration on
+  the predictor rows used by each likelihood component.
+
+* N-mixture centered detection intercepts default to `logistic(0, 1)`.
+  Baseline mean abundance has a lognormal prior with log-scale SD 2 and
+  median `max(0.7, 2 * mean count)`. Each closure unit contributes equally
+  to the mean count regardless of its number of visits.
+
+* N-mixture detection SD priors (`sd`, `sds`, and `sdgp`) match brms
+  logistic regression. Abundance SD priors use the brms log-link rule
+  applied to mean observed counts per closure unit.
+
+* Added `negbin2_betabinomial` N-mixtures, combining NB2 abundance with
+  visit-specific beta-binomial detection. Fitting, simulation, and
+  post-processing use the existing `f_shape` and `f_rho` formulas. The
+  adaptive sum uses a bound for the NB2 tail and accepts `max_terms`.
+
+* Added exact NB2-binomial N-mixture likelihoods using the Haines
+  falling-factorial marginalization, with `f_shape` distributional regression
+  for log NB2 shape. Both NB2 variants use an inverse-gamma(0.4, 0.3) prior
+  on baseline shape when the formula has a centered intercept, matching the
+  brms prior for constant NB2 shape.
+
+* Occupancy likelihoods now use local block lengths, allowing contiguous slices
+  of complete units, series, or second-level groups to be evaluated independently.
+  This prepares for block-based threading; threading is not enabled here.
+  The rep-constant `single_C` format is unchanged.
+
+* Added adaptively truncated Poisson beta-binomial N-mixture fitting via
+  `nmix(..., family = "poisson_betabinomial")`, with an `f_rho` formula for
+  the logit beta-binomial overdispersion and a triangular prior on the
+  inverse-logit of its centered intercept, whether the formula is omitted
+  or supplied.
+  `fitted_nmix()`, `predict_nmix()`, `get_N()`, `log_lik_nmix()`, and the LOO
+  helpers support this family.
+
+* Added `simulate_nmix_data()` and an explicitly cached N-mixture SBC article
+  source (`sbc_nmix`) with visit-varying detection and ragged visit histories.
+
+* Added `log_lik_nmix()`, `loo_nmix()`, and `loo_compare_nmix()` for exact
+  marginal unit likelihoods and leave-one-unit-out model comparison.
+
+* Added `predict_nmix()` for replicated visit counts, sharing latent abundance
+  within units and optionally conditioning abundance on observed histories.
+* Anecdotal results suggest significant efficiency gains for multiseason and
+  data-augmented models under the new data format and likelihood implementations.
+  The full SBC workflow completed in approximately half its previous wall time;
+  this was not a controlled performance benchmark.
+
 # flocker 1.1-1
+
+* Added `get_N()` for exact conditional mean abundance or latent abundance draws
+  from Poisson-binomial N-mixture models, including formatted new data.
+
+* Construct occupancy and N-mixture formulas directly from R expressions,
+  preserving formula environments, nested formulas, and brms formula settings.
+
+* Added `fitted_nmix()` for unit-level expected abundance and visit-level
+  detection probabilities, including formatted new data and posterior summaries.
+
+* Added `nmix()` for exact Poisson-binomial N-mixture fitting, with
+  `nmix_stancode()`, `nmix_standata()`, and `get_nmix_prior()` inspection helpers.
+
+* For 2.0, removed the model-specific public data formatters
+  `make_flocker_data_static()`, `make_flocker_data_dynamic()`,
+  `make_flocker_data_augmented()`, and `make_flocker_data_twolevel_single()`.
+  Use `make_flocker_data()` with the appropriate `type` instead.
 
 * Fixed single-visit event formatting dropping the dimensions of its index table.
 * Added deterministic characterization tests for packing and reconstruction ahead

@@ -12,6 +12,8 @@
 #' @param new_data Optional new data at which to predict. If `NULL`, predictions
 #'     are given at the data points used for model fitting. Otherwise, must
 #'     be a flocker_data object produced by `make_flocker_data`.
+#'     With `obs = NULL`, specify prediction visits via event covariates or
+#'     `n_visits` and use `history_condition = FALSE`.
 #' @param mixed When `new_data` is not provided, should random effect levels be
 #'     drawn from their posteriors (`FALSE`, the default) or re-sampled from 
 #'     their fitted hyperparameters (`TRUE`). The latter can be useful for mixed
@@ -25,7 +27,8 @@
 #'     handled? Passed directly to brms::prepare_predictions, which see. 
 #' @return An array of posterior predictions in the same shape as the
 #'     observations passed to `make_flocker_data()` with posterior iterations
-#'     stacked along the final dimension.
+#'     stacked along the final dimension. For single-season rep-constant
+#'     models, entries beyond each unit's number of visits are `NA`.
 #' @export
 #' @examples 
 #' \dontrun{
@@ -41,6 +44,7 @@ predict_flocker <- function(flocker_fit, draw_ids = NULL,
                             mixed = FALSE, 
                             allow_new_levels = FALSE,
                             sample_new_levels = "uncertainty") {
+  validate_postprocessing_data(flocker_fit, new_data)
   assertthat::assert_that(
     is_one_logical(mixed),
     msg = "`mixed` must be a single logical"
@@ -48,29 +52,22 @@ predict_flocker <- function(flocker_fit, draw_ids = NULL,
   
   assertthat::assert_that(is.null(new_data) | is_flocker_data(new_data))
   
-  total_iter <- brms::ndraws(flocker_fit)
-  
-  if (is.null(draw_ids)) {
-    n_iter <- total_iter
-  } else {
-    n_iter <- length(draw_ids)
-  }
-  
+  assertthat::assert_that(
+    is_one_logical(history_condition),
+    msg = "history_condition must be a single logical value"
+  )
+  if (history_condition) require_observed_data(new_data, "History conditioning")
+  require_prediction_visits(new_data)
+  new_data <- resolve_prediction_data(flocker_fit, new_data)
+  draw_ids <- validate_flocker_draw_ids(flocker_fit, draw_ids)
+  n_iter <- length(draw_ids)
+
   # rename all random effect levels so they show up as new levels
   if (mixed) {
     if (is.null(new_data)) {
-      # Read the attribute directly so older fits without flocker_metadata can
-      # retain the data-type-only fallback used for mixed prediction.
-      new_data_metadata <- attr(flocker_fit, "flocker_metadata")
-      if (is.null(new_data_metadata)) {
-        new_data_metadata <- list(type = attr(flocker_fit, "data_type"))
-      }
+      new_data_metadata <- get_flocker_metadata(flocker_fit)
       new_data <- flocker_fit$data
     } else {
-      assertthat::assert_that(
-        identical(new_data$type, attributes(flocker_fit)$data_type),
-        msg = "the new_data data type does not match the flocker_fit data type"
-      )
       new_data_metadata <- get_flocker_metadata(new_data)
       new_data <- new_data$data
     }
@@ -93,9 +90,9 @@ predict_flocker <- function(flocker_fit, draw_ids = NULL,
         new_data[, random_effects[i]] <- paste0(new_data[, random_effects[i]], 
                                               "_resampled")
       }
-      new_data <- c(list(data = new_data), new_data_metadata)
-      class(new_data) <- "flocker_data"
     }
+    new_data <- list(data = new_data, metadata = new_data_metadata)
+    class(new_data) <- "flocker_data"
     assertthat::assert_that(
       identical(allow_new_levels, TRUE),
       msg = "set `allow_new_levels` to TRUE for mixed predictive checking"
@@ -107,20 +104,21 @@ predict_flocker <- function(flocker_fit, draw_ids = NULL,
   }
   
   
-  Z_samp <- get_Z(flocker_fit, draw_ids = draw_ids, history_condition = history_condition, 
-                  sample = TRUE, new_data = new_data, 
-                  allow_new_levels = allow_new_levels, sample_new_levels = sample_new_levels)
-  if(is.list(Z_samp)) {
-    Z_samp <- Z_samp$unit
-  }
-  
-  lps <- fitted_flocker(
-    flocker_fit, 
-    components = "det",
-    draw_ids = draw_ids, new_data = new_data, allow_new_levels = allow_new_levels, 
-    sample_new_levels = sample_new_levels, response = FALSE, unit_level = FALSE
+  lik_type <- type_flocker_fit(flocker_fit)
+  data_object <- if (is.null(new_data)) flocker_fit else new_data
+  predictors <- occupancy_linear_predictors(
+    flocker_fit, lik_type, new_data, draw_ids, allow_new_levels, sample_new_levels
   )
-  theta_all <- boot::inv.logit(lps$linpred_det)
+  det_lp <- format_occupancy_predictors(
+    predictors["linpred_det"], data_object, draw_ids, response = FALSE
+  )$linpred_det
+  Z_samp <- occupancy_states_from_predictors(
+    predictors, if (history_condition) det_lp, data_object, lik_type, draw_ids,
+    history_condition, sample = TRUE
+  )
+  if (is.list(Z_samp)) Z_samp <- Z_samp$unit
+
+  theta_all <- inv_logit(det_lp)
   ndim <- length(dim(theta_all))
   
   assertthat::assert_that(
@@ -138,5 +136,15 @@ predict_flocker <- function(flocker_fit, draw_ids = NULL,
   
   predictions <- new_array(theta_all, rbinom2(length(theta_all), 1, theta_all * Z_samp_array))
   
+  if (identical(attr(flocker_fit, "data_type"), "single_C") &&
+      !is_prediction_data(data_object)) {
+    missing_visits <- outer(data_object$data$ff_n_trial, seq_len(dim(predictions)[2L]), "<")
+    predictions[rep(missing_visits, n_iter)] <- NA
+  }
+
+  if (is_prediction_data(data_object) ||
+      attr(flocker_fit, "data_type") %in% c("single", "multi", "augmented")) {
+    dimnames(predictions) <- dimnames(theta_all)
+  }
   predictions
 }

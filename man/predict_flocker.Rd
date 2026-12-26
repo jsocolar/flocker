@@ -30,7 +30,9 @@ psi.}
 
 \item{new_data}{Optional new data at which to predict. If `NULL`, predictions
 are given at the data points used for model fitting. Otherwise, must
-be a flocker_data object produced by `make_flocker_data`.}
+be a flocker_data object produced by `make_flocker_data`.
+With `obs = NULL`, specify prediction visits via event covariates or
+`n_visits` and use `history_condition = FALSE`.}
 
 \item{mixed}{When `new_data` is not provided, should random effect levels be
 drawn from their posteriors (`FALSE`, the default) or re-sampled from 
@@ -49,7 +51,8 @@ handled? Passed directly to brms::prepare_predictions, which see.}
 \value{
 An array of posterior predictions in the same shape as the
     observations passed to `make_flocker_data()` with posterior iterations
-    stacked along the final dimension.
+    stacked along the final dimension. For single-season rep-constant
+    models, entries beyond each unit's number of visits are `NA`.
 }
 \description{
 Get posterior predictions from a flocker model

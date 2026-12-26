@@ -14,7 +14,6 @@ flock(
   f_ex = NULL,
   multi_init = NULL,
   f_auto = NULL,
-  augmented = FALSE,
   threads = NULL,
   f_meta = NULL,
   ...
@@ -32,7 +31,8 @@ colo, ex, autologistic, and Omega). The \code{$formula} element of the
 This latter option unadvisable except when necessary (e.g. when a nonlinear 
 formula is desired), as input checking is less thorough.}
 
-\item{flocker_data}{data, generally the output of \code{make_flocker_data()}.}
+\item{flocker_data}{Data from \code{make_flocker_data()}. Data formatted with
+\code{type = "augmented"} select the augmented occupancy family.}
 
 \item{data2}{additional data (e.g. a covariance matrix for a phylogenetic 
 effect)}
@@ -62,9 +62,6 @@ extinction dynamics.}
 formula for the autologistic offset parameter (theta). If provided, must 
 begin with "~".}
 
-\item{augmented}{Logical. Must be TRUE if data are formatted for a 
-data-augmented multi-species model, and FALSE otherwise.}
-
 \item{threads}{NULL or positive integer. If integer, the number of threads
 to use per chain in within chain parallelization. Currently available only
 with single-season rep-constant models, and must be set to NULL otherwise.}
@@ -80,6 +77,31 @@ a \code{brmsfit} containing the fitted occupancy model.
 }
 \description{
 Fit an occupancy model
+}
+\details{
+Centered intercepts for detection, occupancy, colonization,
+  extinction, and meta-occupancy (species inclusion in augmented models)
+  default to \code{logistic(0, 1)} on the logit scale. This gives each
+  baseline probability a uniform prior at the centered predictor values,
+  with offsets and group-level deviations set to zero. Use
+  \code{brms::set_prior()} with \code{class = "Intercept"} to override
+  a default. Omit \code{dpar} for detection, or set it to \code{"occ"},
+  \code{"colo"}, \code{"ex"}, or \code{"Omega"} for the other components.
+  The centered autologistic intercept defaults to
+  \code{student_t(3, 3, 2)} on the log odds-ratio scale relating
+  persistence to colonization. Use \code{dpar = "autologistic"} to
+  override it.
+
+  Group-level, spline, and Gaussian-process standard deviations
+  (\code{sd}, \code{sds}, and \code{sdgp}) default to a half-Student-t
+  prior with 3 degrees of freedom and scale 2.5 on the linear predictor
+  scale for all occupancy model components, independently of the packed
+  response.
+
+  Gaussian-process length-scale priors (\code{lscale}) use brms's
+  distance calibration at the predictor rows used by each likelihood
+  component. Unsurveyed seasons still contribute where their state
+  transitions enter the likelihood.
 }
 \examples{
 \donttest{
