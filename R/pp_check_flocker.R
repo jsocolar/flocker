@@ -74,7 +74,7 @@ pp_check_flocker <- function(fit, check = detection_history(), ndraws = NULL,
     if (!is.list(discrepancy_args) || is.null(arg_names) || anyNA(arg_names) ||
         any(!nzchar(arg_names)) || anyDuplicated(arg_names) ||
         any(arg_names %in% c("obs", covariate_names))) {
-      stop("discrepancy_args must be a named list with unique names other than ",
+      stop("discrepancy_args, if provided, must be a named list with unique names other than ",
            "obs, unit_covs, event_covs, and level2_covs.", call. = FALSE)
     }
   }
