@@ -6,7 +6,7 @@
 \usage{
 pp_check_flocker(
   fit,
-  check = "detection_history",
+  check = detection_history(),
   ndraws = NULL,
   draw_ids = NULL,
   new_data = NULL,
@@ -17,8 +17,8 @@ pp_check_flocker(
 \arguments{
 \item{fit}{A fit returned by \code{\link[=flock]{flock()}} or \code{\link[=nmix]{nmix()}}.}
 
-\item{check}{A built-in check name, a configured check from
-\code{\link[=detection_history]{detection_history()}}, or a function with arguments \code{obs}, \code{unit_covs},
+\item{check}{A check configured with \code{\link[=detection_history]{detection_history()}} (the default),
+or a discrepancy function with arguments \code{obs}, \code{unit_covs},
 and \code{event_covs}. The function must return a numeric scalar or vector
 with the same length and names in every dataset. For visit-level fits,
 \code{obs} is a unit-by-visit matrix or a site-by-visit-by-season/species

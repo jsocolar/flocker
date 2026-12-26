@@ -55,7 +55,7 @@ test_that("the built-in history check compares observed and predictive counts", 
     expect_length(ggplot2::ggplot_build(plot(result))$data, 3)
   }
 
-  # The default shorthand resolves through the same comparison path.
+  # Omitting the check is equivalent to configuring it with default settings.
   full_obs <- obs[rep(1, 10), ]
   full_fit <- ppc_test_fit(make_flocker_data(
     full_obs, event_covs = list(x = full_obs), quiet = TRUE
@@ -63,6 +63,8 @@ test_that("the built-in history check compares observed and predictive counts", 
   simulated <- array(rep(full_obs, 2), c(dim(full_obs), 2))
   expect_identical(pp_check_flocker(full_fit, draw_ids = draws),
                    pp_check_flocker(full_fit, detection_history(), draw_ids = draws))
+  expect_error(pp_check_flocker(full_fit, check = "detection_history", draw_ids = draws),
+               "check must be a check configured")
 })
 
 test_that("a custom N-mixture discrepancy receives original covariates and extra inputs", {

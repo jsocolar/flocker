@@ -3,8 +3,8 @@
 #' Compare a discrepancy measured on observed data with the same discrepancy
 #' measured on each posterior predictive replicate.
 #' @param fit A fit returned by [flock()] or [nmix()].
-#' @param check A built-in check name, a configured check from
-#'   [detection_history()], or a function with arguments `obs`, `unit_covs`,
+#' @param check A check configured with [detection_history()] (the default),
+#'   or a discrepancy function with arguments `obs`, `unit_covs`,
 #'   and `event_covs`. The function must return a numeric scalar or vector
 #'   with the same length and names in every dataset. For visit-level fits,
 #'   `obs` is a unit-by-visit matrix or a site-by-visit-by-season/species
@@ -60,7 +60,7 @@
 #' pp_check_flocker(fit, check = detections,
 #'                  discrepancy_args = list(sites = c(1, 3, 4)), ndraws = 100)
 #' }
-pp_check_flocker <- function(fit, check = "detection_history", ndraws = NULL,
+pp_check_flocker <- function(fit, check = detection_history(), ndraws = NULL,
                              draw_ids = NULL, new_data = NULL,
                              history_condition = FALSE, discrepancy_args = list()) {
   nmix_fit <- is_nmix_fit(fit)
@@ -80,7 +80,6 @@ pp_check_flocker <- function(fit, check = "detection_history", ndraws = NULL,
     }
   }
 
-  if (identical(check, "detection_history")) check <- detection_history()
   object <- if (is.null(new_data)) fit else new_data
   data <- ppc_observed_data(object)
   setup <- if (inherits(check, "flocker_detection_history")) {
@@ -91,7 +90,7 @@ pp_check_flocker <- function(fit, check = "detection_history", ndraws = NULL,
   } else if (is.function(check)) {
     list(statistic = check, name = "custom")
   } else {
-    stop("check must be 'detection_history', a detection_history() specification, ",
+    stop("check must be a check configured with detection_history(), ",
          "or a discrepancy function.", call. = FALSE)
   }
 
