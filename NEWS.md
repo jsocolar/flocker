@@ -4,6 +4,9 @@
   occupancy and N-mixture fits, and `detection_history()` for comparing ordered
   binary histories across cohorts of comparable survey effort.
 
+* Rep-constant single-season occupancy data and fits retain ordered detection
+  histories in metadata for post-processing.
+
 * `get_Z()` and `predict_flocker()` support `history_condition = "level2"`
   for two-level single-season and augmented occupancy models. They condition
   group presence on the full fitted survey histories and predict fresh unit

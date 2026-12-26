@@ -160,9 +160,7 @@ test_that("rep-constant checks use retained histories from fits and new data", {
                elm = c(0L, 1L, 0L, NA_integer_))
   colnames(obs) <- paste0("visit", 1:4)
   new_data <- make_flocker_data(obs, newdata_checks = TRUE, quiet = TRUE)
-  # Exercise the retained-history format independently of the formatter change.
-  new_data$metadata$original_obs <- obs
-  fit <- ppc_test_fit(new_data)
+  fit <- ppc_test_fit(make_flocker_data(obs, quiet = TRUE))
   local_mocked_bindings(
     validate_flocker_draw_ids = function(fit, draw_ids) draw_ids,
     predict_flocker = function(...) array(obs, c(dim(obs), 1L))
