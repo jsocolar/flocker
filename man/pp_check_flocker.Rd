@@ -25,28 +25,7 @@ argument \code{obs} and can optionally declare one or more of \code{unit_covs},
 \code{event_covs}, and \code{level2_covs} in the format supplied to
 \code{\link[=make_flocker_data]{make_flocker_data()}} or \code{\link[=make_nmix_data]{make_nmix_data()}}. The function must return a
 numeric scalar or vector with the same length and, if named, the same
-names for the observed data and every posterior predictive replicate.
-
-For visit-level fits, \code{obs} is a unit-by-visit matrix or a
-site-by-visit-by-season/species array in the original layout, with NA
-at unsampled visits. For
-older rep-constant single-season fits without retained ordered histories,
-a custom check receives a one-column matrix of detection totals.
-To use visit histories with those fits, reformat the original survey
-and supply it as \code{new_data}. Covariates are reconstructed
-from the comparison data or from those retained by the fit. Unit
-covariates are a data frame or, for dynamic fits, a list of data frames
-by season. Event covariates are a named list of matrices or arrays
-in the observation layout (site-by-visit matrices in augmented fits).
-For two-level single-season models, \code{level2_covs} is a data frame with one
-row per group, the grouping column, and the available group covariates.
-The grouping column is also in \code{unit_covs} for matching units to groups.
-Group covariates remain available in \code{unit_covs} repeated by unit.
-For other models, the optional argument receives NULL.
-When using \code{new_data}, write the discrepancy for the covariate layout
-used to format those data. A covariate can be supplied at a different
-level than it was at fitting time. The PPC uses that declared level
-even if an event covariate is constant within units.}
+names for the observed data and every posterior predictive replicate.}
 
 \item{ndraws}{Number of posterior draws to sample without replacement.
 NULL uses all draws. Ignored if \code{draw_ids} is supplied.}
