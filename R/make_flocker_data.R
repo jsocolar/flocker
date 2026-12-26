@@ -62,8 +62,8 @@
 #' predictions or assessing log-likelihoods over new data).
 #' @param n_visits Optional number of prediction visits when \code{obs = NULL}
 #'   and \code{event_covs} is omitted.
-#'   Supply a positive integer for all units, one per unit, or a unit-by-season
-#'   matrix for multiseason predictions. When \code{event_covs} is supplied,
+#'   Supply a single positive integer, an integer vector with one element per unit,
+#'   or a unit-by-season matrix for multiseason predictions. When \code{event_covs} is supplied,
 #'   its nonmissing entries define the prediction visits.
 #' @param species Optional character vector of fitted species names to predict
 #'   in the supplied order when \code{type = "augmented"}.
