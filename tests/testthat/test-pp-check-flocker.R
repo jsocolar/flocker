@@ -188,8 +188,8 @@ test_that("rep-constant checks require compatible metadata and ordered visits", 
   obs <- rbind(c(0, 1), c(1, NA))
   fit <- ppc_test_fit(make_flocker_data(obs, quiet = TRUE))
   attr(fit, "flocker_metadata")$original_obs <- NULL
-  expect_error(pp_check_flocker(fit), "require ordered visits")
-  expect_error(pp_check_flocker(fit, function(obs) sum(obs)), "require ordered visits")
+  expect_error(pp_check_flocker(fit), "rep-constant single-season fits from flocker versions prior to 2\\.0")
+  expect_error(pp_check_flocker(fit, function(obs) sum(obs)), "rep-constant single-season fits from flocker versions prior to 2\\.0")
 
   attr(fit, "flocker_metadata")$schema_version <- NULL
   expect_error(pp_check_flocker(fit), "Incompatible rep-constant single-season")
@@ -235,18 +235,22 @@ test_that("large cohorts keep histories seen in either dataset", {
 test_that("augmented histories ignore pseudospecies and retain site-level covariates", {
   obs <- array(rep(c(1, 0, 0, 1, 0, 0), 2), c(2, 3, 2),
                dimnames = list(c("a", "b"), c("early", "mid", "late"), c("owl", "hawk")))
+  obs[1, 3, ] <- NA
   events <- factor(rep(c("day", "night"), 3))
   dim(events) <- c(2, 3)
-  data <- make_flocker_data(obs, type = "augmented", n_aug = 2, quiet = TRUE,
+  events[1, 3] <- NA
+  units <- data.frame(x = c(4, 7), row.names = c("a", "b"))
+  data <- make_flocker_data(obs, units, type = "augmented", n_aug = 2, quiet = TRUE,
                             event_covs = list(time = events))
   out <- ppc_observed_data(data)
   expect_identical(dimnames(out$obs)[[3]],
                    c("owl", "hawk", "pseudospecies1", "pseudospecies2"))
   expect_identical(as.vector(out$event_covs$time), as.vector(events))
   expect_true(is.factor(out$event_covs$time))
+  expect_identical(out$unit_covs, units)
   spec <- prepare_ppc_check(detection_history(min_cohort = 1), out)
-  expect_equal(spec$details$cohorts$units, 4)
-  expect_equal(spec$statistic(out$obs), c("3:010" = 2, "3:100" = 2))
+  expect_equal(spec$details$cohorts$units, c(2, 2))
+  expect_equal(spec$statistic(out$obs), c("3:010" = 2, "2:10" = 2))
 })
 
 test_that("a two-level discrepancy can receive group covariates in group order", {

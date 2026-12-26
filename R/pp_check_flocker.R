@@ -189,18 +189,9 @@ ppc_observed_data <- function(object) {
   event_columns <- intersect(metadata$event_covs, names(data))
 
   if (type == "augmented") {
-    # Covariates are shared across species. Pick a packed row for each site
-    # or visit from any species surveyed there.
-    first_record <- function(x) {
-      i <- rowSums(!is.na(x)) > 0L
-      j <- max.col(!is.na(x), ties.method = "first")
-      result <- x[cbind(seq_len(nrow(x)), j)]
-      result[!i] <- NA_integer_
-      result
-    }
-    unit_positions <- first_record(unit_positions)
-    positions <- array(first_record(matrix(positions, prod(dim(obs)[1:2]))),
-                       dim(obs)[1:2], dimnames(obs)[1:2])
+    # Species share the same survey mask and covariates.
+    unit_positions <- unit_positions[, 1L]
+    positions <- array(positions[, , 1L], dim(obs)[1:2], dimnames(obs)[1:2])
   }
   unit_frame <- function(indices) {
     out <- data[indices, unit_columns, drop = FALSE]
