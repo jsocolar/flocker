@@ -39,6 +39,27 @@ test_that("custom discrepancies receive only the covariate arguments they declar
                "same length and names")
 })
 
+test_that("configured checks prepare once and share the discrepancy pipeline", {
+  obs <- rbind(c(1, 0), c(1, NA))
+  fit <- ppc_test_fit(make_nmix_data(obs, quiet = TRUE))
+  prepared <- 0L
+  config <- structure(function(data) {
+    prepared <<- prepared + 1L
+    sampled <- !is.na(data$obs)
+    list(name = "sampled_total", details = list(visits = sum(sampled)),
+         statistic = function(obs) sum(obs[sampled]))
+  }, class = "flocker_ppc_config")
+  local_mocked_bindings(
+    validate_flocker_draw_ids = function(fit, draw_ids) draw_ids,
+    predict_nmix = function(...) array(c(obs, obs * 2), c(dim(obs), 2L))
+  )
+  result <- pp_check_flocker(fit, config, draw_ids = 1:2)
+  expect_identical(prepared, 1L)
+  expect_identical(result$details$visits, 3L)
+  expect_equal(result$observed, c(statistic = 2))
+  expect_equal(result$replicated[, 1L], c(draw_1 = 2, draw_2 = 4))
+})
+
 test_that("ordered histories use disjoint cohorts and trim rare extra visits", {
   make_obs <- function(effort) {
     obs <- outer(effort, seq_len(max(effort)), function(x, y) ifelse(x >= y, 0, NA))
@@ -47,22 +68,22 @@ test_that("ordered histories use disjoint cohorts and trim rare extra visits", {
   }
   obs <- make_obs(c(rep(4, 100), rep(5, 3)))
   check <- detection_history()
-  spec <- setup_detection_history(check, obs, "single")
+  spec <- prepare_ppc_check(check, list(obs = obs, type = "single"))
   expect_equal(spec$details$cohorts, data.frame(visits = 4, units = 103, visits_trimmed = 3))
   expect_equal(spec$statistic(obs)[c("4:1100", "4:1001")], c("4:1100" = 1, "4:1001" = 1))
   obs <- make_obs(c(rep(4, 100), rep(3, 3)))
-  spec <- setup_detection_history(check, obs, "single")
+  spec <- prepare_ppc_check(check, list(obs = obs, type = "single"))
   expect_equal(spec$details$cohorts$units, 100)
   expect_equal(spec$details$n_excluded, 3)
 
   obs <- make_obs(c(rep(4, 6), rep(3, 30), rep(2, 80)))
-  spec <- setup_detection_history(check, obs, "single")
+  spec <- prepare_ppc_check(check, list(obs = obs, type = "single"))
   expect_equal(spec$details$cohorts$visits, c(3, 2))
   expect_equal(spec$details$cohorts$units, c(36, 80))
   expect_equal(spec$details$cohorts$visits_trimmed, c(6, 0))
-  expect_error(setup_detection_history(detection_history(4, 4), obs, "single"),
+  expect_error(prepare_ppc_check(detection_history(4, 4), list(obs = obs, type = "single")),
                "No detection-history cohort")
-  expect_equal(setup_detection_history(detection_history(4, 4, 1), obs, "single")$
+  expect_equal(prepare_ppc_check(detection_history(4, 4, 1), list(obs = obs, type = "single"))$
                  details$cohorts$units, 6)
 })
 
@@ -201,12 +222,13 @@ test_that("rep-constant checks use retained histories from fits and new data", {
 
 test_that("large cohorts keep histories seen in either dataset", {
   obs <- rbind(c(1, 1, rep(0, 28)), c(1, rep(0, 28), 1))
-  spec <- setup_detection_history(detection_history(30, 30, 1), obs, "single")
+  spec <- prepare_ppc_check(detection_history(30, 30, 1), list(obs = obs, type = "single"))
   counts <- spec$statistic(obs)
   simulated <- spec$statistic(obs[c(1, 1), ])
-  out <- align_detection_histories(list(counts, simulated), spec$details)
-  expect_identical(dim(out), c(2L, 2L))
-  expect_equal(unname(out[, names(counts)]), rbind(c(1, 1), c(0, 2)))
+  out <- spec$align(counts, list(simulated))
+  expect_equal(out$observed[names(counts)], counts)
+  expect_equal(unname(out$replicated[, names(counts), drop = FALSE]),
+               matrix(c(0, 2), nrow = 1))
 })
 
 test_that("augmented histories ignore pseudospecies and retain site-level covariates", {
@@ -221,7 +243,7 @@ test_that("augmented histories ignore pseudospecies and retain site-level covari
                    c("owl", "hawk", "pseudospecies1", "pseudospecies2"))
   expect_identical(as.vector(out$event_covs$time), as.vector(events))
   expect_true(is.factor(out$event_covs$time))
-  spec <- setup_detection_history(detection_history(min_cohort = 1), out$obs, "augmented")
+  spec <- prepare_ppc_check(detection_history(min_cohort = 1), out)
   expect_equal(spec$details$cohorts$units, 4)
   expect_equal(spec$statistic(out$obs), c("3:010" = 2, "3:100" = 2))
 })
