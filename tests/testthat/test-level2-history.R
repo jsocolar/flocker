@@ -29,9 +29,8 @@ test_that("two-level predictions use fitted group histories and fresh unit state
   surveyed <- make_flocker_data(obs, sites, type = "twolevel_single",
                                  level2_group = "group", newdata_checks = TRUE,
                                  quiet = TRUE)
-  # The prediction data detect b but omit the fitted detection for a.
-  expect_equal(get_Z(fit, draw_ids = draws, new_data = surveyed,
-                     history_condition = "level2"), z)
+  expect_error(get_Z(fit, draw_ids = draws, new_data = surveyed,
+                     history_condition = "level2"), "formatted with obs = NULL")
   expect_true(all(get_Z(fit, draw_ids = draws, new_data = surveyed)$level2["b", ] == 1))
   expect_true(all(get_Z(fit, draw_ids = draws, new_data = states,
                         history_condition = FALSE)$level2["a", ] < 1))
@@ -52,9 +51,9 @@ test_that("two-level predictions use fitted group histories and fresh unit state
   expect_equal(pred, withr::with_seed(3, predict_flocker(
     fit, draw_ids = draws, new_data = visits, history_condition = "group"
   )))
-  expect_equal(unname(pred), unname(withr::with_seed(3, predict_flocker(
-    fit, draw_ids = draws, new_data = surveyed, history_condition = "level2"
-  ))))
+  expect_error(predict_flocker(fit, new_data = surveyed, history_condition = "group"),
+               "formatted with obs = NULL")
+  expect_true(all(predict_flocker(fit, draw_ids = draws, history_condition = "level2") %in% 0:1))
 
   unknown <- make_flocker_data(unit_covs = data.frame(group = factor("unfitted")),
                                type = "twolevel_single", level2_group = "group")
@@ -96,15 +95,13 @@ test_that("augmented predictions retain fitted species effects and pseudospecies
   pool_z <- get_Z(fit, draw_ids = draws, new_data = pool, history_condition = "level2")
   expect_equal(z$unit, pool_z$unit[, species, , drop = FALSE])
 
-  # Observed augmented data assign local species IDs in this reshuffled order.
-  obs_species <- species[c(2, 3, 4, 1)]
-  obs <- array(0L, c(2, 2, 2), list(rownames(sites), NULL, obs_species[1:2]))
+  obs <- array(0L, c(2, 2, 2), list(rownames(sites), NULL, species[2:3]))
   obs[1, 1, ] <- 1L
   surveyed <- make_flocker_data(obs, sites, type = "augmented", n_aug = 2, quiet = TRUE)
-  surveyed_z <- get_Z(fit, draw_ids = draws, new_data = surveyed,
-                      history_condition = "species")
-  expect_equal(surveyed_z$unit, z$unit[, obs_species, , drop = FALSE])
-  expect_equal(surveyed_z$level2, z$level2[obs_species, , drop = FALSE])
+  expect_error(get_Z(fit, new_data = surveyed, history_condition = "species"),
+               "formatted with obs = NULL")
+  expect_error(predict_flocker(fit, new_data = surveyed, history_condition = "level2"),
+               "formatted with obs = NULL")
 
   visit_covs <- matrix(c(0, 1, NA, -2), 2)
   visits <- make_flocker_data(unit_covs = sites, type = "augmented", species = species,
@@ -133,9 +130,11 @@ test_that("augmented predictions retain fitted species effects and pseudospecies
   unknown <- make_flocker_data(unit_covs = sites, type = "augmented", species = "unknown")
   expect_error(get_Z(fit, new_data = unknown, history_condition = "species"),
                "unique fitted species names.*unknown")
-  dimnames(obs)[[3]] <- rep(obs_species[1L], 2)
-  ambiguous <- make_flocker_data(obs, sites, type = "augmented", n_aug = 2, quiet = TRUE)
-  expect_error(get_Z(fit, new_data = ambiguous, history_condition = "species"),
+  # Check ambiguous fitted names, including when the request matches both.
+  metadata <- get_flocker_metadata(fit)
+  metadata$level2_group_names[1L] <- species[2L]
+  attr(fit, "flocker_metadata") <- metadata
+  expect_error(get_Z(fit, new_data = states, history_condition = "species"),
                "unique fitted species names.*observed_species2")
 })
 

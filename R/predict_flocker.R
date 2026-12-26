@@ -2,41 +2,43 @@
 #' @param flocker_fit A `flocker_fit` object
 #' @param draw_ids Vector of indices of the posterior draws to be 
 #'     used. If `NULL` (the default) all draws are used in their native order.
-#' @param history_condition With `TRUE`, condition occupancy states directly
-#'     on the observed detection histories. With `FALSE` (the default), draw
-#'     states from the modeled probabilities. For two-level single-season and
-#'     augmented models, `"level2"` conditions group presence on the full
-#'     fitted histories and predicts fresh unit occupancy given group presence.
-#'     The fitted `level2_group` column name is an alias for generic two-level
-#'     models, and `"species"` is an alias for augmented models. See
-#'     \code{\link{get_Z}()}.
-#' @param new_data Optional new data at which to predict. If `NULL`, predictions
-#'     are given at the data points used for model fitting. Otherwise, must
-#'     be a flocker_data object produced by `make_flocker_data`.
-#'     With `obs = NULL`, specify prediction visits via event covariates or
-#'     `n_visits` and use `FALSE` or, for the supported models, `"level2"`.
-#'     In `"level2"` mode, any observations in `new_data` determine the
-#'     prediction layout only. Detections are simulated using the prediction
-#'     detection covariates.
+#' @param history_condition With `FALSE` (the default), condition only on the
+#'     fitted occupancy probability. With `TRUE`, condition the states directly
+#'     on the observed detection histories. Units with at least one detection
+#'     are known occupied, and units with no detections are occupied with a
+#'     probability lower than their fitted occupancy probability. For two-level
+#'     models (including augmented models), `TRUE` and `FALSE` apply to both
+#'     group-level and unit-level predictions. To condition the group level but
+#'     not the unit level, instead use `"level2"` or a string giving the name of
+#'     the `level2_group` column (or `"species"` in augmented models). In an
+#'     augmented model, for example, `"level2"` or `"species"` conditions
+#'     species presence on the observed history, enabling predictions that
+#'     account for the known presence of observed species without conditioning
+#'     site-level occupancy on the site-level detection history. In all cases,
+#'     detections are simulated from the resulting occupancy states using the
+#'     fitted detection model at the requested visits.
+#' @param new_data Optional new data for prediction. If supplied, it must be
+#'     a `flocker_data` object produced by `make_flocker_data`. With
+#'     `history_condition = TRUE`, both group-level and unit-level predictions
+#'     use the histories in `new_data` when supplied, or the fitted histories
+#'     when `new_data` is omitted. With `history_condition = "level2"`, any
+#'     supplied `new_data` must be formatted with `obs = NULL`. When formatting
+#'     with `obs = NULL`, specify prediction visits through `event_covs`, or
+#'     through `n_visits` if the fitted detection model requires no event-level
+#'     covariates.
 #' @param mixed With `FALSE` (the default), predictions for existing levels
 #'     use their fitted posterior effects. Use `TRUE` for a mixed predictive
 #'     check that draws fresh random effects for every grouping level from the
-#'     fitted hyperparameters. This works with the original data or with
-#'     `new_data`. Rows with the same grouping label still share an effect, so
-#'     you can reuse the labels when replicating a survey design.
-#'     Set `history_condition = FALSE`, `allow_new_levels = TRUE`, and
-#'     `sample_new_levels = "gaussian"`. Mixed predictive checks are unavailable
-#'     for grouping terms with specified covariance structures, such as
+#'     fitted hyperparameters. Mixed predictive checks are unavailable for
+#'     grouping terms with specified covariance structures, such as
 #'     phylogenetic random effects.
-#' @param allow_new_levels Allow new levels for random effects? To draw fresh
-#'     effects only for specific groups in `new_data`, give those groups new
-#'     labels and set `allow_new_levels = TRUE`. Keep `mixed = FALSE` to use
-#'     the fitted effects for any existing labels.
-#' @param sample_new_levels How to sample effects for new levels.
-#'     `"uncertainty"` (the default) uses posterior draws from randomly chosen
-#'     existing levels. Use `"gaussian"` to draw fresh effects from the
-#'     distribution given the fitted hyperparameters. Passed directly to
-#'     code{brms::prepare_predictions()}.
+#' @param allow_new_levels Should `new_data` be allowed to contain new levels
+#'     for random effects? The default is `FALSE`.
+#' @param sample_new_levels Prediction handling for `new_data` random effect
+#'     levels not present in the fit, passed directly to
+#'     `brms::prepare_predictions()`. `"uncertainty"` (the default) uses posterior
+#'     draws from randomly chosen existing levels. Use `"gaussian"` to draw fresh
+#'     effects from the distribution given the fitted hyperparameters.
 #' @return An array of posterior predictions in the same shape as the
 #'     observations passed to `make_flocker_data()` with posterior iterations
 #'     stacked along the final dimension. For single-season rep-constant
@@ -75,10 +77,9 @@ predict_flocker <- function(flocker_fit, draw_ids = NULL,
   new_data <- resolve_prediction_data(flocker_fit, new_data)
   draw_ids <- validate_flocker_draw_ids(flocker_fit, draw_ids)
   n_iter <- length(draw_ids)
-  level2_history <- if (history_condition == "level2") {
-    prepare_level2_history(flocker_fit, new_data, lik_type, draw_ids)
+  level2_prob <- if (history_condition == "level2") {
+    fitted_level2_history_prob(flocker_fit, new_data, lik_type, draw_ids)
   }
-  if (!is.null(level2_history)) new_data <- level2_history$new_data
 
   # rename all random effect levels so they show up as new levels
   if (mixed) {
@@ -124,7 +125,7 @@ predict_flocker <- function(flocker_fit, draw_ids = NULL,
   
   data_object <- if (is.null(new_data)) flocker_fit else new_data
   components <- params_by_type[[lik_type]]
-  if (!is.null(level2_history)) components <- setdiff(components, "Omega")
+  if (!is.null(level2_prob)) components <- setdiff(components, "Omega")
   predictors <- occupancy_linear_predictors(
     flocker_fit, lik_type, new_data, draw_ids, allow_new_levels, sample_new_levels,
     components
@@ -134,7 +135,7 @@ predict_flocker <- function(flocker_fit, draw_ids = NULL,
   )$linpred_det
   Z_samp <- occupancy_states_from_predictors(
     predictors, if (condition_units) det_lp, data_object, lik_type, draw_ids,
-    condition_units, sample = TRUE, level2_prob = level2_history$prob
+    condition_units, sample = TRUE, level2_prob = level2_prob
   )
   if (is.list(Z_samp)) Z_samp <- Z_samp$unit
 

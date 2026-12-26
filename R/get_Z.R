@@ -3,22 +3,27 @@
 #' @param draw_ids Vector of indices of the posterior draws to be 
 #'     used. If `NULL` (the default) all draws are used in their native order. 
 #' @param history_condition With `TRUE` (the default), condition the states
-#'     directly on the observed detection histories. A detection fixes occupancy
-#'     at that unit to one. With `FALSE`, use the modeled probabilities.
-#'     For two-level single-season and augmented models,
-#'     `"level2"` conditions group presence on the full fitted histories and
-#'     predicts fresh unit occupancy given group presence. The fitted
-#'     `level2_group` column name is an alias for generic two-level models,
-#'     and `"species"` is an alias for augmented models.
+#'     directly on the observed detection histories. Units with at least one
+#'     detection are known occupied, and units with no detections are occupied
+#'     with a probability lower than their fitted occupancy probability. With
+#'     `FALSE`, condition only on the fitted occupancy probability. For
+#'     two-level models (including augmented models), `TRUE` and `FALSE` apply
+#'     to both group-level and unit-level predictions. To condition the group
+#'     level but not the unit level, instead use `"level2"` or a string giving
+#'     the name of the `level2_group` column (or `"species"` in augmented
+#'     models). In an augmented model, for example, `"level2"` or `"species"`
+#'     conditions species presence on the observed history, enabling predictions
+#'     that account for the known presence of observed species without
+#'     conditioning site-level occupancy on the site-level detection history.
 #' @param sample Should the return be posterior probabilities of occupancy (FALSE),
 #'     or bernoulli samples from those probabilities (TRUE)
-#' @param new_data Optional new data at which to predict the Z matrix. Can be 
-#'     the output of `make_flocker_data` or the `unit_covs` input to 
-#'     `make_flocker_data` provided that `history_condition` is `FALSE` and the 
-#'     occupancy model is a one-level single-season model. Two-level,
-#'     augmented, and multiseason models require a `flocker_data` object.
-#'     With data formatted using `obs = NULL`, use `FALSE` or, for the
-#'     supported models, `"level2"`. Neither mode requires prediction visits.
+#' @param new_data Optional new data for prediction, generally the output of
+#'     `make_flocker_data`. For one-level single-season models with
+#'     `history_condition = FALSE`, you can supply `unit_covs` directly. With
+#'     `history_condition = TRUE`, both group-level and unit-level predictions
+#'     use the histories in `new_data` when supplied, or the fitted histories
+#'     when `new_data` is omitted. With `history_condition = "level2"`, any
+#'     supplied `new_data` must be formatted with `obs = NULL`.
 #' @param allow_new_levels allow new levels for random effect terms in `new_data`?
 #'     Will error if set to `FALSE` and new levels are provided in `new_data`.
 #' @param sample_new_levels If `new_data` is provided and contains random effect
@@ -32,15 +37,6 @@
 #'     `level2` element is a matrix with one row per level-two group and
 #'     posterior iterations in columns. Group dimensions are named using the
 #'     level-two grouping factor, or species names for augmented models.
-#' @details With `history_condition = "level2"`, group presence uses the
-#'     original survey covariates and all fitted histories for each requested
-#'     group, including fitted pseudospecies. Match groups by their fitted
-#'     labels or species names. Unit occupancy uses the prediction covariates.
-#'     Any observations in `new_data` determine the layout only.
-#'     Within a draw, the marginal unit probability is the group presence
-#'     probability times the unit occupancy probability given group presence.
-#'     When sampling, all requested units in a group share one group state per
-#'     draw.
 #' @export
 #' @examples
 #' \dontrun{
@@ -78,13 +74,12 @@ get_Z <- function (flocker_fit, draw_ids = NULL, history_condition = TRUE,
   new_data <- resolve_prediction_data(flocker_fit, new_data)
 
   draw_ids <- validate_flocker_draw_ids(flocker_fit, draw_ids)
-  level2_history <- if (history_condition == "level2") {
-    prepare_level2_history(flocker_fit, new_data, lik_type, draw_ids)
+  level2_prob <- if (history_condition == "level2") {
+    fitted_level2_history_prob(flocker_fit, new_data, lik_type, draw_ids)
   }
-  if (!is.null(level2_history)) new_data <- level2_history$new_data
   components <- params_by_type[[lik_type]]
   if (!condition_units) components <- setdiff(components, "det")
-  if (!is.null(level2_history)) components <- setdiff(components, "Omega")
+  if (!is.null(level2_prob)) components <- setdiff(components, "Omega")
   predictors <- occupancy_linear_predictors(
     flocker_fit, lik_type, new_data, draw_ids, allow_new_levels,
     sample_new_levels, components
@@ -97,7 +92,7 @@ get_Z <- function (flocker_fit, draw_ids = NULL, history_condition = TRUE,
   }
   occupancy_states_from_predictors(
     predictors, det_lp, data_object, lik_type, draw_ids, condition_units, sample,
-    level2_prob = level2_history$prob
+    level2_prob = level2_prob
   )
 }
 

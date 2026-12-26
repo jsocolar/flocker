@@ -4,7 +4,8 @@
   for two-level single-season and augmented occupancy models. They condition
   group presence on the full fitted survey histories and predict fresh unit
   occupancy at the requested covariates. Augmented predictions can use fitted
-  observed species and pseudospecies.
+  observed species and pseudospecies. Any supplied `new_data` must be
+  formatted with `obs = NULL`.
 
 * Mixed predictive checking in `predict_flocker()` requires
   `history_condition = FALSE` for all occupancy models.

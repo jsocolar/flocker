@@ -25,28 +25,22 @@ validate_occupancy_history <- function(fit, lik_type, history_condition) {
        call. = FALSE)
 }
 
-prepare_level2_history <- function(fit, new_data, lik_type, draw_ids) {
+fitted_level2_history_prob <- function(fit, new_data, lik_type, draw_ids) {
   fit_metadata <- get_flocker_metadata(fit)
   fit_names <- get_level2_group_names(fit$data, fit_metadata, lik_type)
-  groups <- seq_along(fit_names)
+  group_names <- fit_names
   if (!is.null(new_data)) {
+    if (!is_prediction_data(new_data)) {
+      stop("Level-2 history conditioning requires new_data formatted with obs = NULL.",
+           call. = FALSE)
+    }
     metadata <- get_flocker_metadata(new_data)
     if (!identical(metadata$level2_group, fit_metadata$level2_group)) {
       stop("new_data must use the same level2_group column as the fit.", call. = FALSE)
     }
     group_names <- get_level2_group_names(new_data$data, metadata, lik_type)
-    groups <- match_level2_names(group_names, fit_names, lik_type)
-    if (lik_type == "augmented" && !is_prediction_data(new_data)) {
-      # The observed-data formatter numbers species within its own input.
-      # Translate those local IDs before evaluating fitted species effects.
-      local_ids <- new_data$data$ff_species
-      local_groups <- match(local_ids, local_ids[metadata$group_start])
-      fit_ids <- fit$data$ff_species[fit_metadata$group_start]
-      new_data$data$ff_species <- fit_ids[groups[local_groups]]
-    }
-  } else {
-    match_level2_names(fit_names, fit_names, lik_type)
   }
+  groups <- match_level2_names(group_names, fit_names, lik_type)
 
   predictors <- occupancy_linear_predictors(
     fit, lik_type, NULL, draw_ids, allow_new_levels = FALSE,
@@ -70,7 +64,7 @@ prepare_level2_history <- function(fit, new_data, lik_type, draw_ids) {
     inv_logit(components$Omega_lp), components$group_id,
     components$group_known_present, emissions$unit_lik_available
   )
-  list(new_data = new_data, prob = prob[groups, , drop = FALSE])
+  prob[groups, , drop = FALSE]
 }
 
 match_level2_names <- function(requested, fitted, lik_type) {
