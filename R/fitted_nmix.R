@@ -60,15 +60,10 @@ fitted_nmix <- function(nmix_fit, components = c("abund", "det"),
   prediction_data <- restore_prediction_intercept(object$data, nmix_fit$data)
   if (any(components %in% c("det", "rho"))) require_prediction_visits(new_data)
   dpars <- ifelse(components == "det", "mu", components)
-  req_vars <- NULL
-  if (is_prediction_data(new_data)) {
-    formula <- nmix_fit$formula
-    formulas <- c(list(mu = formula$formula), formula$pforms)
-    req_vars <- unique(unlist(lapply(formulas[dpars], function(f) all.vars(f[[3L]])),
-                              use.names = FALSE))
-    # brms interprets NULL as a request to validate all components.
-    req_vars <- as.character(req_vars)
-  }
+  formula <- nmix_fit$formula
+  formulas <- c(list(mu = formula$formula), formula$pforms)
+  predictor_vars <- lapply(formulas[dpars], function(f) all.vars(f[[3L]]))
+  req_vars <- unique(as.character(unlist(predictor_vars, use.names = FALSE)))
 
   # Prepare once so correlated effects for new levels are sampled jointly
   # across both distributional parameters.

@@ -64,6 +64,23 @@ test_that("N-mixture fitting rejects incompatible data and formulas", {
                "packed visits|infinite|NA|finite")
 })
 
+test_that("fitted N-mixture values require only the selected component predictors", {
+  skip_on_cran()
+  skip_windows_rstan()
+  counts <- matrix(c(0, 1, 2, 1, 2, 3, 1, 0, 3, 2, 0, 1), ncol = 2)
+  weather <- matrix(rep(c(-1, 1), each = nrow(counts)), nrow = nrow(counts))
+  data <- make_nmix_data(counts, event_covs = list(weather = weather))
+  fit <- suppressWarnings(nmix(~ 1, ~ weather, data, backend = stan_test_backend(),
+                               chains = 1, iter = 300, warmup = 200, cores = 1,
+                               seed = 416, refresh = 0))
+
+  new_data <- make_nmix_data(counts)
+  expected <- fitted_nmix(fit, components = "abund", draw_ids = 1)
+  expect_equal(fitted_nmix(fit, components = "abund", new_data = new_data, draw_ids = 1),
+               expected)
+  expect_error(fitted_nmix(fit, new_data = new_data, draw_ids = 1), "weather")
+})
+
 test_that("Poisson-binomial N-mixture models fit through the public interface", {
   skip_on_cran()
   skip_windows_rstan()
