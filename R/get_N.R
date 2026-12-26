@@ -72,13 +72,13 @@ nmix_abundance_from_predictors <- function(nmix_fit, lps, history_condition,
   }
   beta_binomial <- any(family %in% c("poisson_betabinomial", "negbin2_betabinomial"))
   object <- if (is.null(new_data)) nmix_fit else new_data
-  metadata <- get_flocker_metadata(object)
+  visit_positions <- get_positions(object)
   # brms retains the data supplied by stanvars; new data carry their own
   # coefficients. Reuse these rather than repeating the quadratic precomputation.
   fit_auxiliary <- lapply(nmix_fit$stanvars, function(x) x$sdata)
   auxiliary <- if (is.null(new_data)) fit_auxiliary else new_data$auxiliary
   for (u in seq_len(nrow(out))) {
-    positions <- metadata$original_to_packed[u, ]
+    positions <- visit_positions[u, ]
     visited <- !is.na(positions)
     y <- object$data$ff_y[positions[visited]]
     det <- matrix(lps$det[u, visited, , drop = FALSE], nrow = length(y))

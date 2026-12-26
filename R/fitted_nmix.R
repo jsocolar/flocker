@@ -55,7 +55,6 @@ fitted_nmix <- function(nmix_fit, components = c("abund", "det"),
     nmix_fit, new_data, response, summarise, CI, draw_ids
   )
   object <- if (is.null(new_data)) nmix_fit else new_data
-  metadata <- get_flocker_metadata(object)
   prediction_data <- restore_prediction_intercept(object$data, nmix_fit$data)
   if (any(components %in% c("det", "rho"))) require_prediction_visits(new_data)
   dpars <- ifelse(components == "det", "mu", components)
@@ -72,26 +71,26 @@ fitted_nmix <- function(nmix_fit, components = c("abund", "det"),
     dpar <- if (component == "det") "mu" else component
     lp <- t(brms::posterior_epred(prep, dpar = dpar, nlpar = NULL,
                                   sort = FALSE, scale = "linear", summary = FALSE))
-    format_nmix_fitted(lp, component, metadata, response, summarise, CI, draw_ids)
+    format_nmix_fitted(lp, component, object, response, summarise, CI, draw_ids)
   })
   stats::setNames(out, components)
 }
 
 # Reconstruct each component at its intrinsic ecological level.
-format_nmix_fitted <- function(lp, component, metadata, response, summarise, CI,
+format_nmix_fitted <- function(lp, component, data_object, response, summarise, CI,
                                 draw_ids) {
   if (response) {
     lp <- switch(component, abund = exp(lp), det = inv_logit(lp),
                  rho = inv_logit(lp), shape = exp(lp))
   }
   values <- if (summarise) as.matrix(summarise_fun(lp, CI)) else lp
+  metadata <- get_flocker_metadata(data_object)
   unit_names <- metadata$original_dimnames[[1L]]
   if (is.null(unit_names)) unit_names <- paste0("site_", seq_len(metadata$original_dim[1L]))
   dn <- list(unit_names)
-  if (component %in% c("abund", "shape")) {
-    positions <- metadata$unit_start
-  } else {
-    positions <- metadata$original_to_packed
+  unit_level <- component %in% c("abund", "shape")
+  positions <- get_positions(data_object, unit_level = unit_level)
+  if (!unit_level) {
     visit_names <- metadata$original_dimnames[[2L]]
     if (is.null(visit_names)) visit_names <- paste0("visit_", seq_len(metadata$original_dim[2L]))
     dn <- c(dn, list(visit_names))

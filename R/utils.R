@@ -432,7 +432,7 @@ params_by_type <- list(
 
 
 #' Get a matrix/array of row numbers from flocker_data$data in the shape of obs
-#' @param data_object a flocker_fit object or a flocker_data object
+#' @param data_object a flocker_fit, nmix_fit, or flocker_data object
 #' @param unit_level logical. If `FALSE`, returns values associated with each visit
 #'   in the shape of obs, with NAs for visits that did not occur.
 #'   If `TRUE`, returns values associated with each unit in the shape obtained

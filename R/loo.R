@@ -85,7 +85,7 @@ loo_compare_nmix <- function(model_list, model_names = NULL, thin = NULL) {
     stop("model_list must contain at least two nmix fits.")
   }
   histories <- lapply(model_list, function(fit) {
-    index <- get_flocker_metadata(fit)$original_to_packed
+    index <- get_positions(fit)
     array(fit$data$ff_y[index], dim(index), dimnames(index))
   })
   if (!all(vapply(histories, identical, logical(1), histories[[1L]]))) {
