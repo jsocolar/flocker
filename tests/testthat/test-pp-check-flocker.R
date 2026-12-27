@@ -320,12 +320,15 @@ test_that("spatial join counts compare positive pairs within distance bands", {
     validate_flocker_draw_ids = function(fit, draw_ids) draw_ids,
     predict_nmix = function(...) array(simulated, c(dim(obs), 1L))
   )
-  result <- pp_check_flocker(fit, spatial_join_counts(xy, c(0, 1, 3)), draw_ids = 1)
+  result <- pp_check_flocker(fit, spatial_join_counts(xy, c(1, 3)), draw_ids = 1)
   expect_equal(result$observed, c("0 to 1" = 1, "1 to 3" = 2))
   expect_equal(unname(result$replicated), matrix(c(1, 1), nrow = 1))
   expect_equal(result$details$joins$pairs, c(2, 3))
   expect_equal(result$details$joins$detected_units, c(3, 3))
   expect_identical(result$details$joins$statistic, names(result$observed))
+  expect_equal(result$details$joins$lower, c(0, 1))
+  expect_equal(result$details$joins$upper, c(1, 3))
+  expect_error(spatial_join_counts(xy, c(0, 1)), "strictly increasing, finite, and positive")
   expect_output(pp_check_flocker(check = "help"), "spatial_join_counts()", fixed = TRUE)
 })
 
@@ -334,13 +337,13 @@ test_that("spatial joins group units without counting cross-group neighbors", {
   xy <- cbind(c(0, 1, 0, 1), 0)
   unit_covs <- data.frame(species = c("owl", "owl", "hawk", "hawk"))
   data <- list(obs = obs, unit_covs = unit_covs, type = "single_C")
-  check <- spatial_join_counts(xy, c(0, 1), by = "species")
+  check <- spatial_join_counts(xy, 1, by = "species")
   setup <- prepare_ppc_check(check, data)
   expect_equal(setup$statistic(obs), c("hawk: 0 to 1" = 0, "owl: 0 to 1" = 1))
   expect_equal(setup$details$joins$pairs, c(1, 1))
-  expect_error(prepare_ppc_check(spatial_join_counts(xy, c(2, 3)), data),
+  expect_error(prepare_ppc_check(spatial_join_counts(xy, 0.5, by = "species"), data),
                "No surveyed pairs")
-  expect_error(prepare_ppc_check(spatial_join_counts(xy, c(0, 1), by = "missing"), data),
+  expect_error(prepare_ppc_check(spatial_join_counts(xy, 1, by = "missing"), data),
                "unavailable for grouping")
 })
 
@@ -348,11 +351,11 @@ test_that("spatial joins use recorded species and count dynamic seasons separate
   obs <- array(c(1, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0), c(2, 2, 3),
                dimnames = list(c("one", "two"), NULL, c("owl", "hawk", "pseudospecies1")))
   xy <- cbind(c(0, 1), 0)
-  check <- spatial_join_counts(xy, c(0, 1))
+  check <- spatial_join_counts(xy, 1)
   setup <- prepare_ppc_check(check, list(obs = obs, type = "augmented"))
   expect_equal(setup$statistic(obs), c("owl: 0 to 1" = 1, "hawk: 0 to 1" = 0))
   expect_identical(setup$details$joins$species, c("owl", "hawk"))
-  by_species <- prepare_ppc_check(spatial_join_counts(xy, c(0, 1), by = "species"),
+  by_species <- prepare_ppc_check(spatial_join_counts(xy, 1, by = "species"),
                                   list(obs = obs, type = "augmented"))
   expect_identical(by_species$statistic(obs), setup$statistic(obs))
 

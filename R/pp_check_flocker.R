@@ -560,9 +560,10 @@ print.flocker_ppc_distribution <- function(x, ...) {
 #' @param coordinates Two numeric columns of projected planar coordinates, in
 #'   the same row order as the units or sites in the comparison data.
 #'   If both have row names, those names must match.
-#' @param distance_breaks A strictly increasing vector of at least two
-#'   nonnegative, finite distances in the coordinate units. Bands include their
-#'   upper boundary. The first band also includes its lower boundary.
+#' @param distance_breaks One or more strictly increasing, positive, finite
+#'   upper boundaries in the coordinate units. The first band starts at zero.
+#'   Each band includes its upper boundary and only the first includes its
+#'   lower boundary.
 #' @param by Optional name of a unit covariate. Count pairs within each level
 #'   of this covariate.
 #' @details The check fixes neighbor pairs using the coordinates and survey
@@ -587,7 +588,7 @@ print.flocker_ppc_distribution <- function(x, ...) {
 #' @export
 #' @examples
 #' \dontrun{
-#' result <- pp_check_flocker(fit, spatial_join_counts(xy, c(0, 500, 1000, 2000),
+#' result <- pp_check_flocker(fit, spatial_join_counts(xy, c(500, 1000, 2000),
 #'                                                    by = "species"))
 #' plot(result, style = "distribution")
 #' }
@@ -598,16 +599,17 @@ spatial_join_counts <- function(coordinates, distance_breaks, by = NULL) {
     stop("coordinates must have two finite numeric columns.", call. = FALSE)
   }
   if (!is.numeric(distance_breaks) || !is.null(dim(distance_breaks)) ||
-      length(distance_breaks) < 2L || any(!is.finite(distance_breaks)) ||
-      distance_breaks[1L] < 0 || any(diff(distance_breaks) <= 0)) {
-    stop("distance_breaks must be strictly increasing, finite, and nonnegative.",
+      !length(distance_breaks) || any(!is.finite(distance_breaks)) ||
+      distance_breaks[1L] <= 0 || any(diff(distance_breaks) <= 0)) {
+    stop("distance_breaks must be strictly increasing, finite, and positive.",
          call. = FALSE)
   }
   if (!is.null(by) && (!is.character(by) || length(by) != 1L || is.na(by) || !nzchar(by))) {
     stop("by must name one unit covariate.", call. = FALSE)
   }
+  breaks <- c(0, distance_breaks)
   structure(function(data) {
-    setup_spatial_join_counts(data, coordinates, distance_breaks, by)
+    setup_spatial_join_counts(data, coordinates, breaks, by)
   }, class = "flocker_ppc_config")
 }
 

@@ -11,9 +11,10 @@ spatial_join_counts(coordinates, distance_breaks, by = NULL)
 the same row order as the units or sites in the comparison data.
 If both have row names, those names must match.}
 
-\item{distance_breaks}{A strictly increasing vector of at least two
-nonnegative, finite distances in the coordinate units. Bands include their
-upper boundary. The first band also includes its lower boundary.}
+\item{distance_breaks}{One or more strictly increasing, positive, finite
+upper boundaries in the coordinate units. The first band starts at zero.
+Each band includes its upper boundary and only the first includes its
+lower boundary.}
 
 \item{by}{Optional name of a unit covariate. Count pairs within each level
 of this covariate.}
@@ -46,7 +47,7 @@ spatial structure in occupancy or in detection.
 }
 \examples{
 \dontrun{
-result <- pp_check_flocker(fit, spatial_join_counts(xy, c(0, 500, 1000, 2000),
+result <- pp_check_flocker(fit, spatial_join_counts(xy, c(500, 1000, 2000),
                                                    by = "species"))
 plot(result, style = "distribution")
 }
