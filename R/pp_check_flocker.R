@@ -555,34 +555,32 @@ print.flocker_ppc_distribution <- function(x, ...) {
 
 #' Configure a spatial join-count check
 #'
-#' Compare positive joins between surveyed units. A join is positive when both
-#' neighboring units had at least one detection. Use the result as the `check`
+#' Compare spatial autocorrelation in binary detection/nondetection data. Use the result as the `check`
 #' in [pp_check_flocker()].
 #' @param coordinates An `sf` object with POINT geometry or an `sfc_POINT`
 #'   object with a known coordinate reference system. Supply one point per
 #'   unit or site, in the same order as the rows of `obs`. Explicit row
 #'   names on an `sf` object or names on an `sfc_POINT` object must match the
 #'   unit or site names when those are available.
-#' @param distance_breaks One or more strictly increasing, positive, finite
+#' @param distance_breaks Boundaries for the distance bands for unweighted join
+#'   counts. Join counts will be computed with neighbors defined as points within
+#'   a circle (first band) or progressively wider annuli of one another. Supply
+#'   the boundaries as one or more strictly increasing, positive, finite
 #'   upper boundaries in kilometers. The first band starts at zero, inclusive.
 #'   All band intervals are closed at the upper boundary and intervals after
 #'   the first are open at the lower boundary. NULL (the default) selects the
-#'   distances automatically. Supply either explicit breaks or `weights`.
+#'   distances automatically.
 #' @param by Optional name of a unit covariate or a column in the `sf`
 #'   coordinates. Count pairs within each group defined by this variable.
-#'   If the name is present in both sources, their group labels must agree at
-#'   surveyed units.
+#'   If the name is present in both sources, the elements must match.
 #' @param statistic Use `"standardized"` (default) for the standardized
 #'   positive join count or `"raw"` for the unstandardized count or weighted sum.
 #' @param weights Optional Gaussian weights from [gaussian_weights()]. NULL
 #'   (the default) uses unweighted distance bands.
-#' @details The check fixes neighbor pairs using the coordinates and survey
-#'   schedule, then counts positive pairs in the observed and replicated
-#'   datasets. A unit is positive if any sampled visit has a detection or a
-#'   positive count. Totally unsurveyed units and bands with no pairs do not
-#'   contribute. Distances are measured along the ellipsoid of the supplied
-#'   coordinate reference system, using only the horizontal coordinates.
-#'   This check requires the `sf` and `geosphere` packages.
+#' @details Join counts provide a measure of spatial autocorrelation and a rough
+#'   analog of Moran's I for binary data. This check asks whether the model 
+#'   captures the spatial signal in the data of which sites have at least one
+#'   detection. This check requires the `sf` and `geosphere` packages.
 #'
 #'   The check evaluates each recorded species separately for augmented
 #'   models and each season separately for dynamic models. If `by` is
@@ -591,25 +589,20 @@ print.flocker_ppc_distribution <- function(x, ...) {
 #'
 #'   Automatic distances are the pooled medians of the distances to each
 #'   surveyed site's 1st, 4th, and 16th nearest neighbors within its own
-#'   comparison group. Additional ranks double from 32 up to 25 percent of
-#'   the largest group's size. Sites with too few neighbors skip that rank.
-#'   Only distinct positive median distances are used. Distances are shared
-#'   across groups. A survey layout shared by all species in an augmented
-#'   model contributes once.
+#'   comparison group, plus additional ranks that double from 32 up to 25 percent of
+#'   the largest group's size. Groups with fewer members than one plus the 
+#'   threshold that defines the distance band don't contribute to the calculation of 
+#'   the median distance.
+#'   If the median distance for, e.g. the 4st and 16th nearest neighbors is 
+#'   identical the bands are merged.
 #'
 #'   Automatic bands are merged with their next neighbor (or the previous
-#'   band for the last band) when fewer than half of the groups support the
-#'   band, until each band meets that rule or only one band remains. A group
-#'   supports a band when at least 20 percent of its surveyed sites participate
-#'   and the effective number of sites is at least 10. The effective number is
-#'   the squared sum of the site degrees divided by their sum of squares. A
-#'   site's degree is the number of pairs in which it participates. Explicit
-#'   breaks and Gaussian comparisons are kept at their requested scales.
+#'   band for the last band) if no group meets the criterion of having at least
+#'   5 sites with detections and at least 5 sites without detections that each have at least one neighbor in the band. User-supplied breaks are never automaticaly merged or 
+#'   Both automatic and user-supplied scales for Gaussian weights are likewise never modified.
 #'
-#'   Standardization subtracts the expected join count or weighted sum and divides by its
-#'   standard deviation under uniform random placement of the same number of
-#'   detected units among the surveyed units in the comparison, including those
-#'   with no neighbors in the band. This is calculated separately for the
+#'   Standardization converts raw join-counts to the canonical standardized test statistic.
+#'   This is calculated separately for the
 #'   observed data and each predictive replicate. The standardized value is
 #'   missing when the randomization variance is zero.
 #'
