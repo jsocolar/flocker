@@ -24,7 +24,7 @@ upper boundaries in kilometers for unweighted join counts. The first
 band is a circle starting at zero, inclusive. Subsequent bands are
 annuli and exclude their lower boundary. Every band includes its upper
 boundary. NULL (the default) selects the boundaries automatically.
-Supply at most one of \code{distance_breaks} and \code{weights}.}
+Supply either explicit breaks or \code{weights}.}
 
 \item{by}{Optional name of a unit covariate or a column in the \code{sf}
 coordinates. Count pairs within each group defined by this variable.

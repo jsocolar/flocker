@@ -11,10 +11,9 @@ gaussian_weights(half_weight_km = NULL, max_distance_km = NULL)
 distances in kilometers. NULL (the default) uses the automatic
 nearest-neighbor distances described in \code{\link[=spatial_join_counts]{spatial_join_counts()}}.}
 
-\item{max_distance_km}{Optional finite, positive cutoffs in kilometers.
-Supply one cutoff for all comparisons, or one per explicitly supplied
-half-weight distance, in the same order. NULL uses three times each
-comparison's half-weight distance. Pairs at the cutoff are included.}
+\item{max_distance_km}{Optional finite, positive cutoff in kilometers,
+applied to every comparison. NULL uses three times each comparison's
+half-weight distance. Pairs at the cutoff are included.}
 }
 \value{
 A weights specification for \code{\link[=spatial_join_counts]{spatial_join_counts()}}.
