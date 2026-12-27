@@ -26,7 +26,9 @@ smaller tail probability, capped at one (\code{"two.sided"}).}
 \value{
 A data frame with a group, statistic, observed value, number of
 nonmissing draws, and p-value for each comparison. Missing observations
-or comparisons without any usable draws have missing p-values.
+or comparisons without any usable draws have missing p-values. Spatial
+join comparisons that do not meet the observed support criterion are
+omitted.
 }
 \description{
 Compare observed discrepancies to their posterior predictive replicates,

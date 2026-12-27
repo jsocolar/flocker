@@ -360,8 +360,9 @@ test_that("spatial joins group units without counting cross-group neighbors", {
   setup <- prepare_ppc_check(check, data)
   expect_equal(setup$statistic(obs), c("hawk: 0 to 1" = 0, "owl: 0 to 1" = 1))
   expect_equal(setup$details$joins$pairs, c(1, 1))
-  expect_error(prepare_ppc_check(spatial_join_counts(xy, 0.5, by = "species"), data),
-               "No surveyed pairs")
+  empty <- prepare_ppc_check(spatial_join_counts(xy, 0.5, by = "species"), data)
+  expect_equal(empty$details$joins$pairs, c(0, 0))
+  expect_false(any(empty$details$joins$supported))
   expect_error(prepare_ppc_check(spatial_join_counts(xy, 1, by = "missing"), data),
                "unavailable for grouping")
 })
@@ -408,8 +409,10 @@ test_that("spatial joins use recorded species and count dynamic seasons separate
 
   obs[1, , 2] <- NA
   setup <- prepare_ppc_check(check, list(obs = obs, type = "multi"))
-  expect_equal(setup$statistic(obs), c("owl: 0 to 1" = 1, "pseudospecies1: 0 to 1" = 0))
-  expect_identical(setup$details$joins$season, c("owl", "pseudospecies1"))
+  expect_equal(setup$statistic(obs), c("owl: 0 to 1" = 1, "hawk: 0 to 1" = 0,
+                                     "pseudospecies1: 0 to 1" = 0))
+  expect_identical(setup$details$joins$season, c("owl", "hawk", "pseudospecies1"))
+  expect_equal(setup$details$joins$pairs, c(1, 0, 1))
 
   # A coordinate group is evaluated independently within each species or season.
   sites <- sf::st_sf(region = rep(c("north", "south"), each = 2),
@@ -432,7 +435,8 @@ test_that("spatial join counts use the ellipsoid of a known CRS", {
   data <- list(obs = obs, type = "single_C")
   band <- function(points, breaks) {
     setup <- prepare_ppc_check(spatial_join_counts(points, breaks), data)
-    setup$details$joins$upper
+    joins <- setup$details$joins
+    joins$upper[joins$pairs > 0]
   }
 
   equator <- sf::st_sfc(sf::st_point(c(0, 0)), sf::st_point(c(1, 0)), crs = 4326)
@@ -565,21 +569,63 @@ test_that("automatic distances pool within-group exact neighbor ranks", {
   expect_false(any(annuli$details$joins$supported[annuli$details$joins$group == "small"]))
 })
 
-test_that("automatic merging uses participating and effective sites", {
-  hub <- spatial_join_support(c(12, rep(1, 12)))
-  expect_equal(hub$participating, 13)
-  expect_lt(hub$effective, 10)
-  expect_false(hub$supported)
-  expect_false(spatial_join_support(c(rep(1, 10), rep(0, 90)))$supported)
-
-  sites <- list(1:12, 13:24)
+test_that("a single group with five detected and five nondetected sites supports a band", {
+  sites <- list(large = 1:12, small_a = 13:14, small_b = 15:16)
   strong <- data.frame(from = seq(1, 11, 2), to = seq(2, 12, 2), distance = 2)
+  small_a <- data.frame(from = 13, to = 14, distance = 1)
+  small_b <- data.frame(from = 15, to = 16, distance = 1)
+  obs <- matrix(rep(c(TRUE, FALSE), 8), ncol = 1)
   weak <- data.frame(from = 1, to = 2, distance = 1)
-  edges <- list(rbind(weak, strong), transform(rbind(weak, strong), from = from + 12, to = to + 12))
-  expect_equal(spatial_merge_bands(c(0, 1, 2), sites, edges), c(0, 2))
+  edges <- list(list(rbind(weak, strong), small_a, small_b))
+  expect_equal(spatial_merge_bands(c(0, 1, 2), list(sites), edges, obs, 1L), c(0, 2))
 
-  edges[[1]]$distance <- 1
-  expect_equal(spatial_merge_bands(c(0, 1, 2), sites, edges), c(0, 1, 2))
+  # The larger group supports both bands despite being outnumbered.
+  edges[[1]][[1]] <- rbind(transform(strong, distance = 1), strong)
+  expect_equal(spatial_merge_bands(c(0, 1, 2), list(sites), edges, obs, 1L), c(0, 1, 2))
+
+  # Support uses unique endpoints, including hubs. With the same geometry,
+  # a second species can support the band when the first has no detections.
+  hub <- data.frame(from = 1, to = 2:12, distance = 1)
+  edges <- list(list(rbind(hub, strong), small_a, small_b))
+  expect_equal(spatial_merge_bands(c(0, 1, 2), list(sites), edges, cbind(FALSE, obs), c(1L, 1L)),
+               c(0, 1, 2))
+})
+
+test_that("spatial support is based on observed sites and plots omit unsupported comparisons", {
+  skip_if_not_installed("sf")
+  skip_if_not_installed("geosphere")
+  withr::local_pdf(file = tempfile(fileext = ".pdf"))
+  km_per_degree <- 6378137 * pi / 180 / 1000
+  xy <- sf::st_as_sf(data.frame(lon = c((0:9) / 10, 30 + (0:4) * 1.5) / km_per_degree, lat = 0),
+                     coords = c("lon", "lat"), crs = 4326)
+  obs <- cbind(c(rep(2, 10), rep(0, 5)), 0)
+  fit <- ppc_test_fit(make_nmix_data(obs, quiet = TRUE))
+  simulated <- obs
+  simulated[, 1L] <- 1
+  local_mocked_bindings(
+    spatial_auto_distances = function(...) c(1, 2.1),
+    validate_flocker_draw_ids = function(fit, draw_ids) draw_ids,
+    predict_nmix = function(...) array(simulated, c(dim(obs), 1L))
+  )
+  automatic <- pp_check_flocker(fit, spatial_join_counts(xy, statistic = "raw"), draw_ids = 1)
+  expect_equal(automatic$details$distance_breaks, 2.1)
+  expect_equal(automatic$details$joins$participating_detected_sites, 10)
+  expect_equal(automatic$details$joins$participating_nondetected_sites, 5)
+  expect_equal(unname(automatic$replicated), matrix(49))
+  expect_equal(sum(ggplot2::ggplot_build(plot(automatic, style = "distribution"))$data[[1]]$count), 1)
+
+  explicit <- pp_check_flocker(fit, spatial_join_counts(xy, c(1, 2.1)), draw_ids = 1)
+  expect_equal(explicit$details$distance_breaks, c(1, 2.1))
+  expect_false(any(explicit$details$joins$supported))
+  expect_length(ppc_visible_columns(explicit), 0)
+  expect_equal(plot(explicit)$labels$title, "No comparisons meet the support criterion")
+
+  gaussian <- pp_check_flocker(
+    fit, spatial_join_counts(xy, weights = gaussian_weights(c(.25, .7))), draw_ids = 1
+  )
+  expect_equal(gaussian$details$half_weight_km, c(.25, .7))
+  expect_identical(gaussian$details$joins$supported, c(FALSE, TRUE))
+  expect_identical(ppc_visible_columns(gaussian), "Half-weight 0.7 km")
 })
 
 test_that("grouped custom PPCs subset responses and covariates and simulate once", {
@@ -663,14 +709,14 @@ test_that("grouping by recorded species keeps augmented discrepancy inputs align
   expect_equal(grouped$checks$owl$setup$details$cohorts$units, 2)
 })
 
-test_that("core grouping reaches the spatial check and exposes comparable labels", {
-  withr::local_pdf(file = tempfile(fileext = ".pdf"))
+test_that("grouped spatial plots and p-values omit comparisons below observed support", {
   skip_if_not_installed("sf")
   skip_if_not_installed("geosphere")
-  obs <- rbind(c(1, 0), c(1, 0), c(1, 0), c(0, 0))
+  withr::local_pdf(file = tempfile(fileext = ".pdf"))
+  obs <- cbind(c(rep(1, 5), rep(0, 5), rep(1, 10)), 0)
   fit <- ppc_test_fit(make_flocker_data(obs, quiet = TRUE))
-  locations <- sf::st_as_sf(data.frame(lon = c(.01, .011, .02, .021), lat = 0,
-                                      region = rep(c("east", "west"), each = 2)),
+  locations <- sf::st_as_sf(data.frame(lon = c(1:10, 41:50) * .0005, lat = 0,
+                                      region = rep(c("east", "west"), each = 10)),
                              coords = c("lon", "lat"), crs = 4326)
   local_mocked_bindings(
     validate_flocker_draw_ids = function(fit, draw_ids) draw_ids,
@@ -678,10 +724,20 @@ test_that("core grouping reaches the spatial check and exposes comparable labels
   )
   result <- pp_check_flocker(fit, spatial_join_counts(locations, 1, statistic = "raw"),
                              draw_ids = 1, by = "region")
-  expect_equal(unname(result$observed), c(1, 0))
+  expect_equal(unname(result$observed), c(10, 45))
   expect_identical(result$groups$statistic, rep("0 to 1", 2))
   expect_identical(result$groups$group, c("east", "west"))
-  expect_s3_class(plot(result, style = "distribution"), "grob")
+  expect_identical(result$details$joins$supported, c(TRUE, FALSE))
+  expect_identical(ppc_pvalues(result)$group, "east")
+  panels <- plot(result, style = "distribution")
+  expect_s3_class(panels, "grob")
+  expect_length(panels$children, 1)
+
+  empty <- pp_check_flocker(fit, spatial_join_counts(locations, 0.001),
+                            draw_ids = 1, by = "region")
+  expect_equal(nrow(ppc_pvalues(empty)), 0)
+  expect_equal(plot(empty, style = "p_values")$labels$title,
+               "No comparisons meet the support criterion")
 })
 
 test_that("long histories missing in a group contribute zeros for shared visit lengths", {

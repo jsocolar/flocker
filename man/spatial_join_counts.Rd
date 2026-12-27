@@ -20,15 +20,16 @@ names on an \code{sf} object or names on an \code{sfc_POINT} object must match t
 unit or site names when those are available.}
 
 \item{distance_breaks}{One or more strictly increasing, positive, finite
-upper boundaries in kilometers. The first band starts at zero, inclusive.
-All band intervals are closed at the upper boundary and intervals after
-the first are open at the lower boundary. NULL (the default) selects the
-distances automatically. Supply either explicit breaks or \code{weights}.}
+upper boundaries in kilometers for unweighted join counts. The first
+band is a circle starting at zero, inclusive. Subsequent bands are
+annuli and exclude their lower boundary. Every band includes its upper
+boundary. NULL (the default) selects the boundaries automatically.
+Supply either explicit breaks or \code{weights}.}
 
 \item{by}{Optional name of a unit covariate or a column in the \code{sf}
 coordinates. Count pairs within each group defined by this variable.
 If the name is present in both sources, their group labels must agree at
-surveyed units. A site's group must be the same in every surveyed
+surveyed sites. A site's group must be the same in every surveyed
 season. Grouping can also be supplied to \code{\link[=pp_check_flocker]{pp_check_flocker()}}.}
 
 \item{statistic}{Use \code{"standardized"} (default) for the standardized
@@ -41,55 +42,56 @@ positive join count or \code{"raw"} for the unstandardized count or weighted sum
 A check specification for \code{\link[=pp_check_flocker]{pp_check_flocker()}}.
 }
 \description{
-Compare positive joins between surveyed units. A join is positive when both
-neighboring units had at least one detection. Use the result as the \code{check}
-in \code{\link[=pp_check_flocker]{pp_check_flocker()}}.
+Compare spatial autocorrelation in binary detection data. Use the result
+as the \code{check} in \code{\link[=pp_check_flocker]{pp_check_flocker()}}.
 }
 \details{
-The check fixes neighbor pairs using the coordinates and survey
-schedule, then counts positive pairs in the observed and replicated
-datasets. A unit is positive if any sampled visit has a detection or a
-positive count. Totally unsurveyed units and bands with no pairs do not
-contribute. Distances are measured along the ellipsoid of the supplied
-coordinate reference system, using only the horizontal coordinates.
-This check requires the \code{sf} and \code{geosphere} packages.
+Join counts measure spatial autocorrelation in binary data and
+are analogous to Moran's I. This check asks whether the model captures
+the spatial pattern of sites with at least one detection. A site counts
+as detected if any sampled visit has a detection or a positive count.
+Distances are measured along the ellipsoid of the supplied coordinate
+reference system. This check requires the \code{sf} and \code{geosphere} packages.
 
 The check evaluates each recorded species separately for augmented
 models and each season separately for dynamic models. If \code{by} is
 supplied, comparisons are further separated by group within each species
 or season. A grouping covariate can also be supplied in \code{new_data}.
 
-Automatic distances are the pooled medians of the distances to each
-surveyed site's 1st, 4th, and 16th nearest neighbors within its own
-comparison group. Additional ranks double from 32 up to 25 percent of
-the largest group's size. Sites with too few neighbors skip that rank.
-Only distinct positive median distances are used. Distances are shared
-across groups. A survey layout shared by all species in an augmented
-model contributes once.
+Automatic distances use the pooled median distance to the first, fourth,
+and 16th nearest neighbors among surveyed sites in the same group.
+Additional ranks double from 32 up to 25 percent of the largest group's
+surveyed site count. For rank \code{k}, only groups with at least \code{k + 1}
+surveyed sites contribute to the median. Each distinct positive median
+defines one shared distance. A survey layout shared by the species in
+an augmented model contributes once.
 
-Automatic bands are merged with their next neighbor (or the previous
-band for the last band) when fewer than half of the groups support the
-band, until each band meets that rule or only one band remains. A group
-supports a band when at least 20 percent of its surveyed sites participate
-and the effective number of sites is at least 10. The effective number is
-the squared sum of the site degrees divided by their sum of squares. A
-site's degree is the number of pairs in which it participates. Explicit
-breaks and Gaussian comparisons are kept at their requested scales.
+A group supports a band if at least five participating sites have
+detections and at least five have no detections. A site participates
+if it has a surveyed neighbor in the same group and within the band.
+If no group supports an automatic band, it is merged with the next
+band, or with the previous band if it is the last. Merging stops when
+every band has support or only one band remains. The check determines
+support from the observed detections and then uses the same boundaries
+for all predictive replicates. Explicit band boundaries and Gaussian
+scales are used as supplied or selected.
 
-Standardization subtracts the expected join count or weighted sum and divides by its
-standard deviation under uniform random placement of the same number of
-detected units among the surveyed units in the comparison, including those
-with no neighbors in the band. This is calculated separately for the
-observed data and each predictive replicate. The standardized value is
-missing when the randomization variance is zero.
+The standardized statistic subtracts the randomization mean and divides
+by the randomization standard deviation. The reference distribution
+assigns the same number of detected sites uniformly among all surveyed
+sites in the comparison. Standardization is performed separately for
+the observed data and each predictive replicate. The standardized value
+is missing when the randomization variance is zero.
 
 The result's \code{details$joins} table labels each comparison and reports the
 number of eligible pairs, surveyed units, units with detections
-(\code{detected_units}), and observed positive joins within the band or cutoff
-(\code{raw_count}). It also reports participating and effective sites and
-whether the comparison meets the support thresholds above. Gaussian
-comparisons report the half-weight distance, cutoff, and observed weighted
-sum (\code{weighted_sum}).
+(\code{detected_units}), and observed positive joins (\code{raw_count}). A join is
+positive when both sites had a detection. The table also reports
+participating sites with and without detections, effective sites, and
+whether the comparison meets the support criterion. The plot includes
+only comparisons that meet the criterion. Gaussian comparisons report
+the half-weight distance, the maximum distance at which pairs contribute,
+and the observed weighted sum (\code{weighted_sum}).
 Excess raw joins can reflect clustering or more widespread detections
 overall. Spatial structure in either occupancy or detection can produce
 clustered detections.
