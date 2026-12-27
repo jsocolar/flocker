@@ -1,5 +1,11 @@
 # flocker 2.0 (development)
 
+* Added `pp_check_flocker()` for custom posterior predictive discrepancies on
+  occupancy and N-mixture fits, and `detection_history()` for comparing ordered
+  binary histories across cohorts of comparable survey effort. The default
+  history plot groups distributions by the number of detections. Use
+  `plot(result, style = "interval")` for a shared count scale.
+
 * Rep-constant single-season occupancy data and fits retain ordered detection
   histories in metadata for post-processing.
 

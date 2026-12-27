@@ -432,7 +432,7 @@ params_by_type <- list(
 
 
 #' Get a matrix/array of row numbers from flocker_data$data in the shape of obs
-#' @param data_object a flocker_fit object or a flocker_data object
+#' @param data_object a flocker_fit, nmix_fit, or flocker_data object
 #' @param unit_level logical. If `FALSE`, returns values associated with each visit
 #'   in the shape of obs, with NAs for visits that did not occur.
 #'   If `TRUE`, returns values associated with each unit in the shape obtained
@@ -454,8 +454,8 @@ params_by_type <- list(
 #' @noRd
 get_positions <- function(data_object, unit_level = FALSE) {
   assertthat::assert_that(
-    isTRUE(is_flocker_fit(data_object)) | isTRUE(is_flocker_data(data_object)),
-    msg = "the data object must either be a flocker_fit or a flocker_data object"
+    is_flocker_fit(data_object) || is_nmix_fit(data_object) || is_flocker_data(data_object),
+    msg = "the data object must be a flocker_fit, nmix_fit, or flocker_data object"
   )
   validate_packed_schema(data_object)
   metadata <- get_flocker_metadata(data_object)

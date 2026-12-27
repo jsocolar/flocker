@@ -1,0 +1,551 @@
+#### Generic posterior predictive checks ####
+
+#' Posterior predictive checks for flocker models
+#'
+#' Compare a discrepancy measured on observed data with the same discrepancy
+#' measured on each posterior predictive replicate.
+#' @param fit A fit returned by [flock()] or [nmix()].
+#' @param check What posterior predictive check to perform. Either a built-in
+#'   check configuration or a user-supplied discrepancy function. Passing
+#'   `"help"` outputs a list of built-in checks. The default is
+#'   [detection_history()]. A user-supplied discrepancy function must have
+#'   argument `obs` and can optionally declare one or more of `unit_covs`,
+#'   `event_covs`, and `level2_covs` in the format supplied to
+#'   [make_flocker_data()] or [make_nmix_data()]. The function must return a
+#'   numeric scalar or vector with the same length and, if named, the same
+#'   names for the observed data and every posterior predictive replicate.
+#' @param ndraws Number of posterior draws to sample without replacement.
+#'   NULL uses all draws. Ignored if `draw_ids` is supplied.
+#' @param draw_ids Posterior draw indices, in the desired order.
+#' @param new_data Optional flocker data formatted with observed outcomes.
+#'   The replicates use this survey layout. NULL uses the fitted survey.
+#'   For a rep-varying single-season fit, supply event covariates when
+#'   formatting these data, even if their values are constant within units.
+#' @param history_condition Passed to [predict_flocker()] or [predict_nmix()].
+#'   The default draws fresh latent states or abundances. Full history
+#'   conditioning uses the observed histories to reconstruct latent states or
+#'   abundances before simulating new observations. Level-two-only conditioning
+#'   is available for the fitted survey of a two-level or augmented fit.
+#' @param discrepancy_args Named list of additional inputs for a
+#'   user-supplied discrepancy. NULL (the default) supplies no extra inputs.
+#'   The inputs are held fixed across replicates.
+#'   The names `obs`, `unit_covs`, `event_covs`, and `level2_covs` are
+#'   reserved for inputs supplied by the check.
+#' @return A `flocker_pp_check` object with the observed discrepancy
+#'   (`observed`), a draw-by-statistic matrix (`replicated`), the `draw_ids`,
+#'   the check and conditioning mode, and any check-specific `details`.
+#'   Use [plot()] for a graphical comparison. With `check = "help"`, prints
+#'   the list of built-in checks and returns NULL invisibly.
+#' @md
+#' @export
+#' @examples
+#' pp_check_flocker(check = "help")
+#'
+#' \dontrun{
+#' result <- pp_check_flocker(fit, check = detection_history(max_visits = 4),
+#'                            ndraws = 100)
+#' plot(result)
+#'
+#' # For a fit that retains visits, count detections at a chosen subset of sites.
+#' detections <- function(obs, sites) {
+#'   c(detections = sum(obs[sites, ], na.rm = TRUE))
+#' }
+#' pp_check_flocker(fit, check = detections,
+#'                  discrepancy_args = list(sites = c(1, 3, 4)), ndraws = 100)
+#' }
+pp_check_flocker <- function(fit, check = detection_history(), ndraws = NULL,
+                             draw_ids = NULL, new_data = NULL,
+                             history_condition = FALSE, discrepancy_args = NULL) {
+  if (identical(check, "help")) {
+    cat("Built-in posterior predictive checks:\n  detection_history()\n")
+    return(invisible(NULL))
+  }
+  nmix_fit <- is_nmix_fit(fit)
+  if (!nmix_fit && !is_flocker_fit(fit)) {
+    stop("fit must be a fitted model returned by flock() or nmix().", call. = FALSE)
+  }
+  validate_new_data_type(new_data)
+  validate_postprocessing_data(fit, new_data)
+  require_observed_data(new_data, "Posterior predictive checking")
+  covariate_names <- c("unit_covs", "event_covs", "level2_covs")
+  if (!is.null(discrepancy_args) &&
+      (!is.list(discrepancy_args) || length(discrepancy_args))) {
+    arg_names <- names(discrepancy_args)
+    if (!is.list(discrepancy_args) || is.null(arg_names) || anyNA(arg_names) ||
+        any(!nzchar(arg_names)) || anyDuplicated(arg_names) ||
+        any(arg_names %in% c("obs", covariate_names))) {
+      stop("discrepancy_args, if provided, must be a named list with unique names other than ",
+           "obs, unit_covs, event_covs, and level2_covs.", call. = FALSE)
+    }
+  }
+
+  object <- if (is.null(new_data)) fit else new_data
+  data <- ppc_observed_data(object)
+  setup <- prepare_ppc_check(check, data)
+
+  draw_ids_given <- !is.null(draw_ids)
+  draw_ids <- validate_flocker_draw_ids(fit, draw_ids)
+  if (!draw_ids_given && !is.null(ndraws)) {
+    if (!is_one_pos_int(ndraws) || ndraws > length(draw_ids)) {
+      stop("ndraws must be a positive integer no greater than the available draws.",
+           call. = FALSE)
+    }
+    draw_ids <- sort(sample(draw_ids, ndraws))
+  }
+
+  covariates <- data[intersect(covariate_names, names(formals(setup$statistic)))]
+  evaluate <- function(obs) {
+    value <- do.call(setup$statistic, c(list(obs = obs), covariates, discrepancy_args))
+    if (!is.numeric(value) || !is.null(dim(value)) || !length(value) ||
+        any(is.infinite(value))) {
+      stop("The discrepancy must return a nonempty numeric scalar or vector ",
+           "with finite or missing values.", call. = FALSE)
+    }
+    if (anyNA(names(value)) || any(!nzchar(names(value))) || anyDuplicated(names(value))) {
+      stop("Discrepancy names must be nonempty and unique.", call. = FALSE)
+    }
+    value
+  }
+
+  observed <- evaluate(data$obs)
+  predict <- if (nmix_fit) predict_nmix else predict_flocker
+  replicated_obs <- predict(fit, draw_ids = draw_ids,
+                            history_condition = history_condition, new_data = new_data)
+  if (!identical(dim(replicated_obs), c(dim(data$obs), length(draw_ids)))) {
+    stop("Replicated observations do not match the observed layout. ",
+         "This should not happen; please report a bug.", call. = FALSE)
+  }
+  # Arrays store each simulated survey contiguously in draw order.
+  size <- length(data$obs)
+  mask <- as.vector(is.na(data$obs))
+  replicated <- lapply(seq_along(draw_ids), function(i) {
+    values <- replicated_obs[(i - 1) * size + seq_len(size)]
+    if (!identical(is.na(values), mask)) {
+      stop("Replicated observations do not match the observed visit mask. ",
+           "This should not happen; please report a bug.", call. = FALSE)
+    }
+    evaluate(array(values, dim(data$obs), dimnames(data$obs)))
+  })
+
+  comparison <- setup$align(observed, replicated)
+  rownames(comparison$replicated) <- paste0("draw_", draw_ids)
+  structure(list(observed = comparison$observed, replicated = comparison$replicated,
+                 draw_ids = draw_ids, check = setup$name, history_condition = history_condition,
+                 details = setup$details),
+            class = "flocker_pp_check", ppc_plot = setup$plot)
+}
+
+# A configuration prepares a discrepancy from the observed survey once.
+# Setup can supply its own alignment and plot functions.
+prepare_ppc_check <- function(check, data) {
+  if (inherits(check, "flocker_ppc_config")) {
+    setup <- check(data)
+  } else {
+    if (!is.function(check)) {
+      stop("check must be a built-in check configuration, ",
+           "a discrepancy function, or 'help'.", call. = FALSE)
+    }
+    if (!"obs" %in% names(formals(check))) {
+      stop("A discrepancy function must declare an obs argument.", call. = FALSE)
+    }
+    setup <- list(statistic = check, name = "custom")
+  }
+  if (is.null(setup$align)) setup$align <- align_ppc_discrepancies
+  setup
+}
+
+align_ppc_discrepancies <- function(observed, replicated) {
+  matches_observed <- vapply(replicated, function(x) {
+    length(x) == length(observed) && identical(names(x), names(observed))
+  }, logical(1))
+  if (!all(matches_observed)) {
+    stop("The discrepancy must return the same length and names for observed ",
+         "and replicated data.", call. = FALSE)
+  }
+  replicated <- do.call(rbind, replicated)
+  if (is.null(names(observed))) {
+    names(observed) <- if (length(observed) == 1L) "statistic" else
+      paste0("statistic_", seq_along(observed))
+    colnames(replicated) <- names(observed)
+  }
+  list(observed = observed, replicated = replicated)
+}
+
+ppc_observed_data <- function(object) {
+  metadata <- get_flocker_metadata(object)
+  data <- object$data
+  type <- metadata$type
+  positions <- get_positions(object)
+  unit_positions <- get_positions(object, unit_level = TRUE)
+  unit_names <- metadata$original_dimnames[[1L]]
+
+  if (type == "single_C") {
+    obs <- metadata$original_obs
+    if (is.null(obs)) stop("Posterior predictive checks do not support rep-constant single-season fits from flocker versions prior to 2.0.", call. = FALSE)
+  } else {
+    dimnames(positions) <- metadata$original_dimnames
+    obs <- array(data$ff_y[positions], dim(positions), dimnames(positions))
+  }
+  level2_columns <- intersect(metadata$level2_covs, names(data))
+  unit_columns <- union(intersect(metadata$unit_covs, names(data)), level2_columns)
+  event_columns <- intersect(metadata$event_covs, names(data))
+
+  if (type == "augmented") {
+    # Species share the same survey mask and covariates.
+    unit_positions <- unit_positions[, 1L]
+    positions <- array(positions[, , 1L], dim(obs)[1:2], dimnames(obs)[1:2])
+  }
+  unit_frame <- function(indices) {
+    out <- data[indices, unit_columns, drop = FALSE]
+    rownames(out) <- if (!anyNA(unit_names) && !anyDuplicated(unit_names)) unit_names
+    out
+  }
+  unit_covs <- if (type == "multi") {
+    stats::setNames(lapply(seq_len(ncol(unit_positions)), function(i) {
+      unit_frame(unit_positions[, i])
+    }), dimnames(unit_positions)[[2L]])
+  } else unit_frame(unit_positions)
+  level2_covs <- NULL
+  if (type == "twolevel_single") {
+    group <- metadata$level2_group
+    groups <- metadata$level2_group_names
+    level2_covs <- data[metadata$group_start, level2_columns, drop = FALSE]
+    level2_covs[[group]] <- factor(groups, levels = groups)
+    level2_covs <- level2_covs[c(group, level2_columns)]
+    rownames(level2_covs) <- groups
+    unit_covs[[group]] <- level2_covs[[group]][metadata$unit_group]
+  }
+  event_covs <- lapply(data[event_columns], function(x) {
+    values <- x[positions]
+    dim(values) <- dim(positions)
+    dimnames(values) <- dimnames(positions)
+    values
+  })
+  list(obs = obs, unit_covs = unit_covs, event_covs = event_covs,
+       level2_covs = level2_covs, type = type)
+}
+
+#### Generic PPC plotting ####
+
+#' Plot a flocker posterior predictive check
+#'
+#' @param x A result from [pp_check_flocker()].
+#' @param prob Probability covered by the central posterior predictive
+#'   interval when `style = "interval"`.
+#' @param ... Unused.
+#' @param style For ordered detection histories, `"distribution"` (the
+#'   default) shows a panel for each history, with rows grouped by the number
+#'   of detections. Panels have their own count scales. `"interval"` shows
+#'   observed counts, predictive medians, intervals, and shallow
+#'   distributions on a shared count scale. Bar heights in both views are
+#'   scaled within each history. For custom discrepancies, `"interval"` is
+#'   the default. `"distribution"` shows a histogram of replicate values and
+#'   a line at the observed value, with one facet per statistic for vectors.
+#' @return A grid grob for the ordered-history distribution view or a ggplot
+#'   object for the other views.
+#' @md
+#' @export
+plot.flocker_pp_check <- function(x, prob = 0.9, ..., style = NULL) {
+  plot_check <- attr(x, "ppc_plot", exact = TRUE)
+  if (!is.null(plot_check)) return(plot_check(x, prob, style))
+  if (!is.null(style) && match.arg(style, c("interval", "distribution")) == "distribution") {
+    return(plot_ppc_distributions(x))
+  }
+  plot_ppc_intervals(ppc_interval_data(x, prob), names(x$observed), prob)
+}
+
+ppc_interval_data <- function(x, prob) {
+  if (!is.numeric(prob) || length(prob) != 1L || !is.finite(prob) ||
+      prob <= 0 || prob >= 1) {
+    stop("prob must be a number between zero and one.", call. = FALSE)
+  }
+  probs <- c((1 - prob) / 2, 0.5, (1 + prob) / 2)
+  intervals <- apply(x$replicated, 2L, stats::quantile, probs = probs,
+                     names = FALSE, na.rm = TRUE)
+  data.frame(position = rev(seq_along(x$observed)),
+             observed = unname(x$observed), lower = intervals[1L, ],
+             median = intervals[2L, ], upper = intervals[3L, ])
+}
+
+plot_ppc_intervals <- function(data, labels, prob, x_label = "Discrepancy",
+                               y_label = NULL, caption = NULL, underlay = NULL) {
+  ggplot2::ggplot(data, ggplot2::aes(y = .data$position)) +
+    underlay +
+    ggplot2::geom_segment(ggplot2::aes(x = .data$lower, xend = .data$upper,
+                                      yend = .data$position), colour = "#47788D") +
+    ggplot2::geom_point(ggplot2::aes(x = .data$median), colour = "#47788D", shape = 21) +
+    ggplot2::geom_point(ggplot2::aes(x = .data$observed)) +
+    ggplot2::scale_y_continuous(breaks = data$position, labels = labels,
+                               expand = ggplot2::expansion(add = 0.4)) +
+    ggplot2::labs(x = x_label, y = y_label,
+                  caption = paste0("Black points: observed. Blue: predictive median and ",
+                                   format(100 * prob), "% interval.", caption)) +
+    ggplot2::theme_minimal()
+}
+
+plot_ppc_distributions <- function(x) {
+  labels <- names(x$observed)
+  replicated <- data.frame(value = as.vector(x$replicated),
+    statistic = factor(rep(labels, each = nrow(x$replicated)), levels = labels))
+  observed <- data.frame(value = unname(x$observed),
+                         statistic = factor(labels, levels = labels))
+  out <- ggplot2::ggplot(replicated, ggplot2::aes(x = .data$value)) +
+    ggplot2::geom_histogram(bins = 30, fill = "#79A9C0", na.rm = TRUE) +
+    ggplot2::geom_vline(data = observed, ggplot2::aes(xintercept = .data$value),
+                        na.rm = TRUE) +
+    ggplot2::labs(x = "Discrepancy", y = "Number of replicates",
+                  caption = "Black lines mark the observed values.") +
+    ggplot2::theme_minimal()
+  if (length(labels) > 1L) {
+    out <- out + ggplot2::facet_wrap(ggplot2::vars(.data$statistic), scales = "free_x")
+  }
+  out
+}
+
+utils::globalVariables(".data")
+
+#### Ordered detection histories ####
+
+#' Configure an ordered detection-history check
+#'
+#' Count distinct binary detection histories, keeping histories such as 1100
+#' and 1001 separate. Use the result as the `check` in [pp_check_flocker()].
+#' @param max_visits,min_visits Largest and smallest number of visits to
+#'   consider. Both must be integers of at least two.
+#' @param min_cohort Minimum number of units required to form a cohort.
+#'   NULL uses the larger of 10 units and five percent of units with at least
+#'   `min_visits` visits, rounded up.
+#' @details Starting at `max_visits`, a cohort is formed whenever enough
+#'   unassigned units have at least that many sampled visits. Each unit in a
+#'   cohort contributes its first visits up to the cohort length. Units that
+#'   have not been assigned are considered for the next shorter length, down
+#'   to `min_visits`. The same units and visits are used in every replicate.
+#'   For dynamic models the closure unit is a series-season. In augmented
+#'   models, the check pools site-species histories of recorded species.
+#'   For cohorts of up to four visits, all possible histories are included.
+#'   For longer cohorts, histories absent from both the observed survey and
+#'   every replicate are omitted.
+#'
+#'   The check requires ordered histories from the fit or from `new_data`.
+#'   For N-mixture models, positive counts are treated as detections and
+#'   zero counts as nondetections in both observed and replicated histories.
+#' @return A check specification for [pp_check_flocker()].
+#' @md
+#' @export
+detection_history <- function(max_visits = 4, min_visits = 2, min_cohort = NULL) {
+  if (!is_one_pos_int(min_visits, m = 1) || !is_one_pos_int(max_visits, m = 1) ||
+      max_visits < min_visits) {
+    stop("max_visits and min_visits must be integers with max_visits >= min_visits >= 2.",
+         call. = FALSE)
+  }
+  if (!is.null(min_cohort) && !is_one_pos_int(min_cohort)) {
+    stop("min_cohort must be NULL or a positive integer.", call. = FALSE)
+  }
+  structure(function(data) {
+    setup_detection_history(data$obs, data$type, max_visits, min_visits, min_cohort)
+  }, class = "flocker_ppc_config")
+}
+
+setup_detection_history <- function(obs, type, max_visits, min_visits, min_cohort) {
+  species <- if (type == "augmented") {
+    which(!grepl("^pseudospecies[0-9]+$", dimnames(obs)[[3L]]))
+  }
+  histories <- history_matrix(obs, species)
+  effort <- rowSums(!is.na(histories))
+  eligible <- effort >= min_visits
+  if (is.null(min_cohort)) min_cohort <- max(10, ceiling(sum(eligible) * .05))
+  # Only effort values can add units as the candidate length decreases.
+  longest <- min(max_visits, ncol(histories))
+  candidate_lengths <- sort(unique(pmin(effort[eligible], longest)), decreasing = TRUE)
+  available <- eligible
+  cohorts <- list()
+  for (visits in candidate_lengths) {
+    units <- which(available & effort >= visits)
+    if (length(units) >= min_cohort) {
+      cohorts[[as.character(visits)]] <- units
+      available[units] <- FALSE
+    }
+  }
+  if (!length(cohorts)) {
+    effort_counts <- table(effort[effort > 0])
+    effort_summary <- if (length(effort_counts)) {
+      paste(paste0(names(effort_counts), " visits: ", as.integer(effort_counts)),
+            collapse = ", ")
+    } else "no surveyed units"
+    stop("No detection-history cohort meets min_cohort = ", min_cohort,
+         " for the requested range of visit lengths. Survey effort (units): ",
+         effort_summary, ".", call. = FALSE)
+  }
+
+  counts <- function(obs) {
+    histories <- 1L * (history_matrix(obs, species) > 0L)
+    values <- Map(function(units, visits) {
+      entries <- do.call(paste0, as.data.frame(histories[units, seq_len(visits), drop = FALSE]))
+      out <- table(entries)
+      stats::setNames(as.numeric(out), paste0(visits, ":", names(out)))
+    }, cohorts, as.integer(names(cohorts)))
+    do.call(c, unname(values))
+  }
+
+  visits <- as.integer(names(cohorts))
+  details <- list(
+    cohorts = data.frame(visits = visits, units = unname(lengths(cohorts)),
+                         visits_trimmed = as.integer(mapply(function(units, visits) {
+                           sum(effort[units] - visits)
+                         }, cohorts, visits))),
+    min_cohort = min_cohort,
+    n_excluded = sum(effort > 0) - sum(lengths(cohorts)),
+    n_unsurveyed = sum(effort == 0)
+  )
+  align <- function(observed, replicated) {
+    align_detection_histories(observed, replicated, details)
+  }
+  list(statistic = counts, name = "detection_history", details = details,
+       align = align, plot = plot_detection_history)
+}
+
+history_matrix <- function(obs, species) {
+  if (!is.null(species)) obs <- obs[, , species, drop = FALSE]
+  if (length(dim(obs)) == 2L) return(obs)
+  matrix(aperm(obs, c(1, 3, 2)), ncol = dim(obs)[2L])
+}
+
+align_detection_histories <- function(observed, replicated, details) {
+  counts <- c(list(observed), replicated)
+  # Show all possible histories at the default lengths. At larger lengths,
+  # keep the union seen in observed or replicated data to avoid 2^k columns.
+  short <- details$cohorts$visits[details$cohorts$visits <= 4L]
+  possible <- lapply(short, function(k) {
+    grid <- expand.grid(rep(list(c(0L, 1L)), k))
+    paste0(k, ":", do.call(paste0, grid))
+  })
+  keys <- unique(c(unlist(possible, use.names = FALSE),
+                   unlist(lapply(counts, names), use.names = FALSE)))
+  visits <- as.integer(sub(":.*$", "", keys))
+  history <- sub("^[^:]+:", "", keys)
+  keys <- keys[order(-visits, nchar(gsub("0", "", history)), history)]
+  out <- matrix(0, length(counts), length(keys), dimnames = list(NULL, keys))
+  for (i in seq_along(counts)) out[i, names(counts[[i]])] <- counts[[i]]
+  list(observed = out[1L, ], replicated = out[-1L, , drop = FALSE])
+}
+
+plot_detection_history <- function(x, prob, style) {
+  style <- if (is.null(style)) "distribution" else match.arg(style, c("distribution", "interval"))
+  if (style == "distribution") return(plot_history_distributions(x))
+
+  data <- ppc_interval_data(x, prob)
+  labels <- sub("^[^:]+:", "", names(x$observed))
+  visits <- nchar(labels)
+  cohorts <- x$details$cohorts
+  panels <- paste0(cohorts$visits, " visits (", cohorts$units, " units)")
+  data$cohort <- factor(panels[match(visits, cohorts$visits)], levels = panels)
+  bars <- do.call(rbind, lapply(seq_along(labels), function(i) {
+    bins <- history_plot_bins(x$replicated[, i])
+    bins$position <- data$position[i] + 0.06
+    bins$cohort <- data$cohort[i]
+    bins
+  }))
+  underlay <- ggplot2::geom_rect(data = bars, inherit.aes = FALSE,
+    ggplot2::aes(xmin = .data$left, xmax = .data$right, ymin = .data$position,
+                 ymax = .data$position + 0.19 * .data$height), fill = "#9CBFD0")
+  plot_ppc_intervals(data, labels, prob, x_label = "Number of units",
+    y_label = "Detection history", caption = " Light blue bars: replicated counts.",
+    underlay = underlay) +
+    ggplot2::facet_grid(rows = ggplot2::vars(.data$cohort), scales = "free_y", space = "free_y")
+}
+
+history_plot_bins <- function(counts) {
+  # Keep small counts discrete and cap the number of bins for wide ranges.
+  first <- min(counts)
+  width <- max(1, ceiling((max(counts) - first + 1) / 30))
+  frequencies <- table((counts - first) %/% width)
+  left <- first + width * as.numeric(names(frequencies)) - 0.5
+  data.frame(left = left, right = left + width,
+             height = as.numeric(frequencies) / max(frequencies))
+}
+
+plot_history_distributions <- function(x) {
+  # Building panel grobs needs a graphics device. Avoid opening a plot file.
+  if (grDevices::dev.cur() == 1L) {
+    grDevices::pdf(file = NULL)
+    on.exit(grDevices::dev.off(), add = TRUE)
+  }
+  histories <- sub("^[^:]+:", "", names(x$observed))
+  visits <- nchar(histories)
+  detections <- nchar(gsub("0", "", histories))
+  cohorts <- x$details$cohorts
+  # Keep histories with the same detection count together. Wrap wide rows.
+  columns <- min(6L, max(table(visits, detections)))
+  rows <- list()
+  for (cohort in seq_len(nrow(cohorts))) {
+    rows[[length(rows) + 1L]] <- list(
+      label = paste0(cohorts$visits[cohort], " visits (", cohorts$units[cohort], " units)")
+    )
+    i <- which(visits == cohorts$visits[cohort])
+    for (group in split(i, detections[i])) {
+      k <- detections[group[1L]]
+      label <- paste(k, if (k == 1L) "detection" else "detections")
+      for (panels in split(group, (seq_along(group) - 1L) %/% columns)) {
+        rows[[length(rows) + 1L]] <- list(label = label, panels = panels)
+        label <- ""
+      }
+    }
+  }
+
+  header <- vapply(rows, function(row) is.null(row$panels), logical(1))
+  layout <- grid::grid.layout(length(rows) + 1L, columns + 1L,
+    widths = grid::unit(c(0.85, rep(1, columns)), "null"),
+    heights = grid::unit(c(ifelse(header, 0.45, 1), 0.5), "null"))
+  grobs <- list()
+  for (i in seq_along(rows)) {
+    row <- rows[[i]]
+    grobs[[length(grobs) + 1L]] <- grid::textGrob(
+      row$label, x = grid::unit(8, "pt"), just = "left",
+      gp = grid::gpar(fontsize = if (header[i]) 11 else 9,
+                      fontface = if (header[i]) "bold" else "plain"),
+      vp = grid::viewport(layout.pos.row = i,
+                          layout.pos.col = if (header[i]) seq_len(columns + 1L) else 1L)
+    )
+    for (j in seq_along(row$panels)) {
+      k <- row$panels[j]
+      panel <- history_distribution_panel(histories[k], x$observed[k], x$replicated[, k])
+      grobs[[length(grobs) + 1L]] <- grid::grobTree(ggplot2::ggplotGrob(panel),
+        vp = grid::viewport(layout.pos.row = i, layout.pos.col = j + 1L))
+    }
+  }
+  grobs[[length(grobs) + 1L]] <- grid::textGrob(
+    paste("Number of units with each history. Panels have separate count scales.",
+          "Black lines mark the observed counts."),
+    x = grid::unit(8, "pt"), just = "left", gp = grid::gpar(fontsize = 9),
+    vp = grid::viewport(layout.pos.row = length(rows) + 1L)
+  )
+  grid::gTree(children = do.call(grid::gList, grobs),
+              vp = grid::viewport(layout = layout), cl = "flocker_ppc_distribution")
+}
+
+history_distribution_panel <- function(history, observed, replicated) {
+  bins <- history_plot_bins(replicated)
+  ggplot2::ggplot(bins) +
+    ggplot2::geom_rect(ggplot2::aes(xmin = .data$left, xmax = .data$right,
+                                   ymax = .data$height), ymin = 0, fill = "#79A9C0") +
+    ggplot2::geom_vline(xintercept = observed, linewidth = 0.4) +
+    ggplot2::scale_x_continuous(breaks = function(limits) {
+      ticks <- unique(round(pretty(limits, n = 3)))
+      ticks[ticks >= 0]
+    }) +
+    ggplot2::scale_y_continuous(expand = ggplot2::expansion(mult = c(0, 0.4))) +
+    ggplot2::labs(title = history) +
+    ggplot2::theme_minimal(base_size = 9) +
+    ggplot2::theme(plot.title = ggplot2::element_text(hjust = 0.5, face = "bold"),
+                   axis.title = ggplot2::element_blank(),
+                   axis.text.y = ggplot2::element_blank(),
+                   axis.line.x = ggplot2::element_line(linewidth = 0.25),
+                   panel.grid = ggplot2::element_blank())
+}
+
+#' @export
+print.flocker_ppc_distribution <- function(x, ...) {
+  grid::grid.newpage()
+  grid::grid.draw(x)
+  invisible(x)
+}

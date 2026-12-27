@@ -17,7 +17,7 @@ log_lik_nmix <- function(nmix_fit, new_data = NULL, draw_ids = NULL,
     draw_ids = draw_ids, re_formula = re_formula,
     allow_new_levels = allow_new_levels, sample_new_levels = sample_new_levels)
   object <- if (is.null(new_data)) nmix_fit else new_data
-  metadata <- get_flocker_metadata(object)
+  visit_positions <- get_positions(object)
   fit_auxiliary <- lapply(nmix_fit$stanvars, function(x) x$sdata)
   auxiliary <- if (is.null(new_data)) {
     fit_auxiliary
@@ -27,7 +27,7 @@ log_lik_nmix <- function(nmix_fit, new_data = NULL, draw_ids = NULL,
   negbin2 <- any(family %in% c("negbin2_binomial", "negbin2_betabinomial"))
   out <- t(lps$abund)
   for (u in seq_len(ncol(out))) {
-    positions <- metadata$original_to_packed[u, ]
+    positions <- visit_positions[u, ]
     visited <- !is.na(positions)
     y <- object$data$ff_y[positions[visited]]
     det <- matrix(lps$det[u, visited, , drop = FALSE], nrow = length(y))

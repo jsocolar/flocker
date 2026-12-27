@@ -5,7 +5,7 @@ test_that("fitted N-mixture components retain intrinsic dimensions and names", {
   lp <- cbind(c(0, 0, log(3), log(3), log(3)),
               c(log(2), log(2), log(4), log(4), log(4)))
   format <- function(component, response = TRUE, summarise = FALSE) {
-    format_nmix_fitted(lp, component, d$metadata, response, summarise,
+    format_nmix_fitted(lp, component, d, response, summarise,
                        c(0.05, 0.95), c(4, 2))
   }
   abund <- format("abund")
@@ -36,10 +36,10 @@ test_that("fitted N-mixture components retain intrinsic dimensions and names", {
 test_that("singleton dimensions and summary dimensions are retained", {
   d <- make_nmix_data(matrix(2, 1, 1), quiet = TRUE, newdata_checks = TRUE)
   for (component in c("abund", "det", "rho")) {
-    out <- format_nmix_fitted(matrix(log(2), 1, 1), component, d$metadata,
+    out <- format_nmix_fitted(matrix(log(2), 1, 1), component, d,
                               TRUE, FALSE, c(0.05, 0.95), 7)
     expect_identical(dim(out), if (component == "abund") c(1L, 1L) else c(1L, 1L, 1L))
-    summary <- format_nmix_fitted(matrix(log(2), 1, 1), component, d$metadata,
+    summary <- format_nmix_fitted(matrix(log(2), 1, 1), component, d,
                                   TRUE, TRUE, c(0.05, 0.95), 7)
     expected <- if (component %in% c("det", "rho")) 2 / 3 else 2
     expect_equal(as.vector(summary), rep(expected, 3))
