@@ -28,7 +28,8 @@ distances automatically. Supply either explicit breaks or \code{weights}.}
 \item{by}{Optional name of a unit covariate or a column in the \code{sf}
 coordinates. Count pairs within each group defined by this variable.
 If the name is present in both sources, their group labels must agree at
-surveyed units.}
+surveyed units. A site's group must be the same in every surveyed
+season. Grouping can also be supplied to \code{\link[=pp_check_flocker]{pp_check_flocker()}}.}
 
 \item{statistic}{Use \code{"standardized"} (default) for the standardized
 positive join count or \code{"raw"} for the unstandardized count or weighted sum.}

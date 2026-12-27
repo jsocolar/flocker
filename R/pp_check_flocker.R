@@ -31,9 +31,20 @@
 #'   The inputs are held fixed across replicates.
 #'   The names `obs`, `unit_covs`, `event_covs`, and `level2_covs` are
 #'   reserved for inputs supplied by the check.
+#' @param by Optional name of a unit covariate or vector of group labels in
+#'   site order. A site must have the same group in every season when it was
+#'   surveyed. For augmented models, `by = "species"` checks each recorded
+#'   species separately. Grouping holds the visits and seasons of each site
+#'   together. User-supplied discrepancies receive the observations and
+#'   covariates for the current group; `discrepancy_args` is passed unchanged.
+#'   Detection-history cohorts are formed within groups. Groups without an
+#'   eligible cohort are recorded in `details$skipped_groups`.
+#'   See [plot()] and [ppc_pvalues()] for grouped results.
 #' @return A `flocker_pp_check` object with the observed discrepancy
 #'   (`observed`), a draw-by-statistic matrix (`replicated`), the `draw_ids`,
 #'   the check and conditioning mode, and any check-specific `details`.
+#'   For grouped checks, `groups` maps each discrepancy column to a group
+#'   and statistic.
 #'   Use [plot()] for a graphical comparison. With `check = "help"`, prints
 #'   the list of built-in checks and returns NULL invisibly.
 #' @md
@@ -52,10 +63,15 @@
 #' }
 #' pp_check_flocker(fit, check = detections,
 #'                  discrepancy_args = list(sites = c(1, 3, 4)), ndraws = 100)
+#'
+#' grouped <- pp_check_flocker(fit, check = detection_history(), by = "habitat")
+#' plot(grouped)
+#' plot(grouped, style = "p_values", statistic = "4:1100")
 #' }
 pp_check_flocker <- function(fit, check = detection_history(), ndraws = NULL,
                              draw_ids = NULL, new_data = NULL,
-                             history_condition = FALSE, discrepancy_args = NULL) {
+                             history_condition = FALSE, discrepancy_args = NULL,
+                             by = NULL) {
   if (identical(check, "help")) {
     cat("Built-in posterior predictive checks:\n",
         "  detection_history()\n  spatial_join_counts()\n", sep = "")
@@ -82,7 +98,7 @@ pp_check_flocker <- function(fit, check = detection_history(), ndraws = NULL,
 
   object <- if (is.null(new_data)) fit else new_data
   data <- ppc_observed_data(object)
-  setup <- prepare_ppc_check(check, data)
+  checks <- prepare_ppc_groups(check, data, by)
 
   draw_ids_given <- !is.null(draw_ids)
   draw_ids <- validate_flocker_draw_ids(fit, draw_ids)
@@ -94,21 +110,11 @@ pp_check_flocker <- function(fit, check = detection_history(), ndraws = NULL,
     draw_ids <- sort(sample(draw_ids, ndraws))
   }
 
-  covariates <- data[intersect(covariate_names, names(formals(setup$statistic)))]
-  evaluate <- function(obs) {
-    value <- do.call(setup$statistic, c(list(obs = obs), covariates, discrepancy_args))
-    if (!is.numeric(value) || !is.null(dim(value)) || !length(value) ||
-        any(is.infinite(value))) {
-      stop("The discrepancy must return a nonempty numeric scalar or vector ",
-           "with finite or missing values.", call. = FALSE)
-    }
-    if (anyNA(names(value)) || any(!nzchar(names(value))) || anyDuplicated(names(value))) {
-      stop("Discrepancy names must be nonempty and unique.", call. = FALSE)
-    }
-    value
-  }
-
-  observed <- evaluate(data$obs)
+  evaluators <- lapply(checks$checks, function(item) {
+    covariates <- item$data[intersect(covariate_names, names(formals(item$setup$statistic)))]
+    function(obs) evaluate_ppc_statistic(item$setup$statistic, obs, covariates, discrepancy_args)
+  })
+  observed <- Map(function(item, evaluate) evaluate(item$data$obs), checks$checks, evaluators)
   predict <- if (nmix_fit) predict_nmix else predict_flocker
   replicated_obs <- predict(fit, draw_ids = draw_ids,
                             history_condition = history_condition, new_data = new_data)
@@ -116,31 +122,175 @@ pp_check_flocker <- function(fit, check = detection_history(), ndraws = NULL,
     stop("Replicated observations do not match the observed layout. ",
          "This should not happen; please report a bug.", call. = FALSE)
   }
-  # Arrays store each simulated survey contiguously in draw order.
   size <- length(data$obs)
   mask <- as.vector(is.na(data$obs))
   replicated <- lapply(seq_along(draw_ids), function(i) {
+    # Arrays store each simulated survey contiguously in draw order.
     values <- replicated_obs[(i - 1) * size + seq_len(size)]
     if (!identical(is.na(values), mask)) {
       stop("Replicated observations do not match the observed visit mask. ",
            "This should not happen; please report a bug.", call. = FALSE)
     }
-    evaluate(array(values, dim(data$obs), dimnames(data$obs)))
+    obs <- array(values, dim(data$obs), dimnames(data$obs))
+    Map(function(item, evaluate) {
+      sample <- if (is.null(item$sites)) obs else subset_ppc_obs(obs, item$sites, item$species)
+      evaluate(sample)
+    }, checks$checks, evaluators)
   })
+  parts <- Map(function(item, value, i) {
+    item$setup$align(value, lapply(replicated, "[[", i))
+  }, checks$checks, observed, seq_along(observed))
 
-  comparison <- setup$align(observed, replicated)
+  setup <- checks$checks[[1L]]$setup
+  if (!is.null(checks$groups) && !is.null(setup$align_groups)) {
+    parts <- setup$align_groups(parts, lapply(checks$checks, function(item) item$setup$details))
+  }
+  if (is.null(checks$groups)) {
+    comparison <- parts[[1L]]
+    groups <- setup$groups
+    details <- setup$details
+    plots <- NULL
+  } else {
+    groups <- do.call(rbind, Map(function(part, group) {
+      data.frame(group = group, statistic = names(part$observed))
+    }, parts, names(parts)))
+    groups$column <- make.unique(paste(groups$group, groups$statistic, sep = ": "))
+    rownames(groups) <- NULL
+    comparison <- list(observed = unlist(lapply(parts, "[[", "observed"), use.names = FALSE),
+                       replicated = do.call(cbind, lapply(parts, "[[", "replicated")))
+    names(comparison$observed) <- colnames(comparison$replicated) <- groups$column
+    details <- list(by_group = lapply(checks$checks, function(item) item$setup$details),
+                    skipped_groups = checks$skipped)
+    plots <- lapply(checks$checks, function(item) item$setup$plot)
+  }
   rownames(comparison$replicated) <- paste0("draw_", draw_ids)
   structure(list(observed = comparison$observed, replicated = comparison$replicated,
                  draw_ids = draw_ids, check = setup$name, history_condition = history_condition,
-                 details = setup$details),
-            class = "flocker_pp_check", ppc_plot = setup$plot)
+                 details = details, groups = groups),
+            class = "flocker_pp_check", ppc_plot = setup$plot, ppc_group_plots = plots)
+}
+
+evaluate_ppc_statistic <- function(statistic, obs, covariates, discrepancy_args) {
+  value <- do.call(statistic, c(list(obs = obs), covariates, discrepancy_args))
+  if (!is.numeric(value) || !is.null(dim(value)) || !length(value) ||
+      any(is.infinite(value))) {
+    stop("The discrepancy must return a nonempty numeric scalar or vector ",
+         "with finite or missing values.", call. = FALSE)
+  }
+  if (anyNA(names(value)) || any(!nzchar(names(value))) || anyDuplicated(names(value))) {
+    stop("Discrepancy names must be nonempty and unique.", call. = FALSE)
+  }
+  value
+}
+
+prepare_ppc_groups <- function(check, data, by) {
+  if (is.null(by) || (inherits(check, "flocker_ppc_config") &&
+                      "by" %in% names(formals(check)))) {
+    return(list(checks = list(list(setup = prepare_ppc_check(check, data, by), data = data))))
+  }
+
+  species <- data$type == "augmented" && identical(by, "species")
+  if (species) {
+    names <- dimnames(data$obs)[[3L]]
+    slices <- which(!grepl("^pseudospecies[0-9]+$", names))
+    names(slices) <- names[slices]
+    site_groups <- stats::setNames(rep(list(seq_len(nrow(data$obs))), length(slices)), names(slices))
+  } else {
+    site_groups <- ppc_group_sites(data, by)
+    slices <- rep(list(NULL), length(site_groups))
+  }
+  skipped <- character()
+  checks <- Map(function(sites, slice, group) {
+    subset <- subset_ppc_data(data, sites, slice)
+    setup <- tryCatch(prepare_ppc_check(check, subset), flocker_no_history_cohort = function(e) {
+      skipped[group] <<- conditionMessage(e)
+      NULL
+    })
+    if (is.null(setup)) return(NULL)
+    list(setup = setup, data = subset, sites = sites, species = slice)
+  }, site_groups, as.list(slices), names(site_groups))
+  checks <- Filter(Negate(is.null), checks)
+  if (!length(checks)) {
+    stop("No groups are available for this posterior predictive check.",
+         if (length(skipped)) paste0(" ", names(skipped)[1L], ": ", skipped[[1L]]),
+         call. = FALSE)
+  }
+  list(checks = checks, groups = names(checks), skipped = skipped)
+}
+
+ppc_group_sites <- function(data, by, coordinate_group = NULL) {
+  obs <- data$obs
+  n_site <- nrow(obs)
+  name <- is.character(by) && length(by) == 1L
+  if ((!name && (!is.atomic(by) || !is.null(dim(by)) || length(by) != n_site)) ||
+      (name && (is.na(by) || !nzchar(by)))) {
+    stop("by must name a unit covariate or supply one group label per site.", call. = FALSE)
+  }
+  surveyed <- if (length(dim(obs)) == 2L) matrix(rowSums(!is.na(obs)) > 0L, ncol = 1L) else
+    apply(!is.na(obs), c(1L, 3L), any)
+  covariates <- if (data$type == "multi" && length(data$unit_covs)) data$unit_covs else
+    rep(list(data$unit_covs), ncol(surveyed))
+  if (!name) return(split(which(rowSums(surveyed) > 0L),
+                          ppc_group_labels(by, rowSums(surveyed) > 0L), drop = TRUE))
+
+  labels <- rep(NA_character_, n_site)
+  for (s in seq_len(ncol(surveyed))) {
+    active <- surveyed[, s]
+    if (!any(active)) next
+    covariate <- covariates[[s]][[by]]
+    if (is.null(covariate) && is.null(coordinate_group)) {
+      stop("'", by, "' is unavailable for grouping.", call. = FALSE)
+    }
+    if (!is.null(covariate) && !is.null(coordinate_group) &&
+        !identical(as.character(covariate[active]), as.character(coordinate_group[active]))) {
+      stop("The unit covariate and sf column '", by, "' disagree at surveyed units.",
+           call. = FALSE)
+    }
+    current <- ppc_group_labels(if (is.null(covariate)) coordinate_group else covariate, active)
+    previous <- labels[active]
+    if (any(!is.na(previous) & previous != current)) {
+      stop("A site cannot change by groups between surveyed seasons.", call. = FALSE)
+    }
+    labels[active] <- current
+  }
+  split(which(!is.na(labels)), labels[!is.na(labels)], drop = TRUE)
+}
+
+ppc_group_labels <- function(by, active) {
+  labels <- by[active]
+  if (anyNA(labels)) {
+    stop("The grouping variable has missing values at surveyed units.", call. = FALSE)
+  }
+  if (any(!nzchar(as.character(labels)))) {
+    stop("The grouping variable has empty values at surveyed units.", call. = FALSE)
+  }
+  as.character(labels)
+}
+
+subset_ppc_obs <- function(obs, sites, species = NULL) {
+  if (length(dim(obs)) == 2L) return(obs[sites, , drop = FALSE])
+  if (is.null(species)) species <- seq_len(dim(obs)[3L])
+  obs[sites, , species, drop = FALSE]
+}
+
+subset_ppc_data <- function(data, sites, species) {
+  data$obs <- subset_ppc_obs(data$obs, sites, species)
+  data$unit_covs <- if (data$type == "multi") {
+    lapply(data$unit_covs, function(x) x[sites, , drop = FALSE])
+  } else data$unit_covs[sites, , drop = FALSE]
+  data$event_covs <- lapply(data$event_covs, subset_ppc_obs, sites = sites, species = species)
+  if (!is.null(data$level2_covs)) {
+    represented <- data$unit_covs[[data$level2_group]]
+    data$level2_covs <- data$level2_covs[rownames(data$level2_covs) %in% represented, , drop = FALSE]
+  }
+  data
 }
 
 # A configuration prepares a discrepancy from the observed survey once.
 # Setup can supply its own alignment and plot functions.
-prepare_ppc_check <- function(check, data) {
+prepare_ppc_check <- function(check, data, by = NULL) {
   if (inherits(check, "flocker_ppc_config")) {
-    setup <- check(data)
+    setup <- if (is.null(by)) check(data) else check(data, by = by)
   } else {
     if (!is.function(check)) {
       stop("check must be a built-in check configuration, ",
@@ -223,7 +373,7 @@ ppc_observed_data <- function(object) {
     values
   })
   list(obs = obs, unit_covs = unit_covs, event_covs = event_covs,
-       level2_covs = level2_covs, type = type)
+       level2_covs = level2_covs, type = type, level2_group = metadata$level2_group)
 }
 
 #### Generic PPC plotting ####
@@ -242,17 +392,122 @@ ppc_observed_data <- function(object) {
 #'   scaled within each history. For custom discrepancies, `"interval"` is
 #'   the default. `"distribution"` shows a histogram of replicate values and
 #'   a line at the observed value, with one facet per statistic for vectors.
-#' @return A grid grob for the ordered-history distribution view or a ggplot
-#'   object for the other views.
+#'   For grouped checks these views show each group separately. Use
+#'   `"p_values"` to show the distribution of Bayesian p-values by statistic.
+#' @param statistic,tail,ties Passed to [ppc_pvalues()] for `style = "p_values"`.
+#' @return A grid grob for grouped checks and the ordered-history distribution
+#'   view, or a ggplot object for the other views.
 #' @md
 #' @export
-plot.flocker_pp_check <- function(x, prob = 0.9, ..., style = NULL) {
+plot.flocker_pp_check <- function(x, prob = 0.9, ..., style = NULL,
+                                  statistic = NULL, tail = c("upper", "lower", "two.sided"),
+                                  ties = c("mid", "include", "exclude")) {
+  if (!is.null(style) && match.arg(style, c("interval", "distribution", "p_values")) == "p_values") {
+    p <- ppc_pvalues(x, statistic, match.arg(tail), match.arg(ties))
+    out <- ggplot2::ggplot(p, ggplot2::aes(x = .data$p_value)) +
+      ggplot2::geom_histogram(binwidth = 0.1, boundary = 0, fill = "#79A9C0", na.rm = TRUE) +
+      ggplot2::scale_x_continuous(limits = c(0, 1)) +
+      ggplot2::labs(x = "Bayesian p-value", y = "Number of comparisons") +
+      ggplot2::theme_minimal()
+    if (length(unique(p$statistic)) > 1L) {
+      out <- out + ggplot2::facet_wrap(ggplot2::vars(.data$statistic))
+    }
+    return(out)
+  }
+  if (!is.null(x$groups)) return(plot_ppc_groups(x, prob, style))
+  plot_ppc_comparison(x, prob, style)
+}
+
+plot_ppc_comparison <- function(x, prob, style) {
   plot_check <- attr(x, "ppc_plot", exact = TRUE)
   if (!is.null(plot_check)) return(plot_check(x, prob, style))
   if (!is.null(style) && match.arg(style, c("interval", "distribution")) == "distribution") {
     return(plot_ppc_distributions(x))
   }
   plot_ppc_intervals(ppc_interval_data(x, prob), names(x$observed), prob)
+}
+
+#' Tabulate Bayesian p-values for posterior predictive checks
+#'
+#' Compare observed discrepancies to their posterior predictive replicates,
+#' separately for each statistic and group.
+#' @param x A result from [pp_check_flocker()].
+#' @param statistic Optional character vector of statistic names to include.
+#'   NULL includes all statistics.
+#' @param tail Use the upper tail (the default), lower tail, or twice the
+#'   smaller tail probability, capped at one (`"two.sided"`).
+#' @param ties Count tied replicates as half (`"mid"`, the default), one
+#'   (`"include"`), or zero (`"exclude"`) for the selected tail.
+#' @return A data frame with a group, statistic, observed value, number of
+#'   nonmissing draws, and p-value for each comparison. Missing observations
+#'   or comparisons without any usable draws have missing p-values.
+#' @md
+#' @export
+ppc_pvalues <- function(x, statistic = NULL, tail = c("upper", "lower", "two.sided"),
+                        ties = c("mid", "include", "exclude")) {
+  if (!inherits(x, "flocker_pp_check")) {
+    stop("x must be a result from pp_check_flocker().", call. = FALSE)
+  }
+  tail <- match.arg(tail)
+  ties <- match.arg(ties)
+  comparison <- x$groups
+  if (is.null(comparison)) {
+    comparison <- data.frame(group = NA_character_, statistic = names(x$observed),
+                             column = names(x$observed))
+  }
+  if (!is.null(statistic)) {
+    if (!is.character(statistic) || !length(statistic) ||
+        !all(statistic %in% comparison$statistic)) {
+      stop("statistic must name one or more available discrepancies.", call. = FALSE)
+    }
+    comparison <- comparison[comparison$statistic %in% statistic, , drop = FALSE]
+  }
+  observed <- unname(x$observed[comparison$column])
+  draws <- x$replicated[, comparison$column, drop = FALSE]
+  n_draws <- colSums(!is.na(draws))
+  tie_weight <- switch(ties, mid = 0.5, include = 1, exclude = 0)
+  departures <- sweep(draws, 2L, observed)
+  tied <- tie_weight * colSums(departures == 0, na.rm = TRUE)
+  upper <- (colSums(departures > 0, na.rm = TRUE) + tied) / n_draws
+  lower <- (colSums(departures < 0, na.rm = TRUE) + tied) / n_draws
+  value <- switch(tail, upper = upper, lower = lower, two.sided = pmin(1, 2 * pmin(upper, lower)))
+  value[is.na(observed) | n_draws == 0] <- NA_real_
+  data.frame(group = comparison$group, statistic = comparison$statistic, observed = observed,
+             n_draws = unname(n_draws), p_value = unname(value))
+}
+
+plot_ppc_groups <- function(x, prob, style) {
+  groups <- unique(x$groups$group)
+  plots <- attr(x, "ppc_group_plots", exact = TRUE)
+  columns <- min(2L, length(groups))
+  rows <- ceiling(length(groups) / columns)
+  children <- lapply(seq_along(groups), function(i) {
+    group <- groups[i]
+    info <- x$groups[x$groups$group == group, , drop = FALSE]
+    part <- x
+    part$observed <- stats::setNames(x$observed[info$column], info$statistic)
+    part$replicated <- x$replicated[, info$column, drop = FALSE]
+    colnames(part$replicated) <- info$statistic
+    if (!is.null(plots)) {
+      part$details <- x$details$by_group[[group]]
+      attr(part, "ppc_plot") <- plots[[group]]
+    }
+    panel <- plot_ppc_comparison(part, prob, style)
+    if (inherits(panel, "ggplot")) panel <- ggplot2::ggplotGrob(panel)
+    grid::grobTree(
+      grid::textGrob(group, gp = grid::gpar(fontface = "bold"),
+                     vp = grid::viewport(layout.pos.row = 1L)),
+      grid::grobTree(panel, vp = grid::viewport(layout.pos.row = 2L)),
+      vp = grid::viewport(
+        layout.pos.row = (i - 1L) %/% columns + 1L,
+        layout.pos.col = (i - 1L) %% columns + 1L,
+        layout = grid::grid.layout(2L, 1L, heights = grid::unit(c(1, 9), "null"))
+      )
+    )
+  })
+  grid::gTree(children = do.call(grid::gList, children),
+              vp = grid::viewport(layout = grid::grid.layout(rows, columns)),
+              cl = "flocker_ppc_distribution")
 }
 
 ppc_interval_data <- function(x, prob) {
@@ -373,9 +628,12 @@ setup_detection_history <- function(obs, type, max_visits, min_visits, min_cohor
       paste(paste0(names(effort_counts), " visits: ", as.integer(effort_counts)),
             collapse = ", ")
     } else "no surveyed units"
-    stop("No detection-history cohort meets min_cohort = ", min_cohort,
-         " for the requested range of visit lengths. Survey effort (units): ",
-         effort_summary, ".", call. = FALSE)
+    stop(errorCondition(
+      paste0("No detection-history cohort meets min_cohort = ", min_cohort,
+             " for the requested range of visit lengths. Survey effort (units): ",
+             effort_summary, "."),
+      class = "flocker_no_history_cohort"
+    ))
   }
 
   counts <- function(obs) {
@@ -402,7 +660,7 @@ setup_detection_history <- function(obs, type, max_visits, min_visits, min_cohor
     align_detection_histories(observed, replicated, details)
   }
   list(statistic = counts, name = "detection_history", details = details,
-       align = align, plot = plot_detection_history)
+       align = align, align_groups = align_grouped_histories, plot = plot_detection_history)
 }
 
 history_matrix <- function(obs, species) {
@@ -422,12 +680,30 @@ align_detection_histories <- function(observed, replicated, details) {
   })
   keys <- unique(c(unlist(possible, use.names = FALSE),
                    unlist(lapply(counts, names), use.names = FALSE)))
-  visits <- as.integer(sub(":.*$", "", keys))
-  history <- sub("^[^:]+:", "", keys)
-  keys <- keys[order(-visits, nchar(gsub("0", "", history)), history)]
+  keys <- order_history_keys(keys)
   out <- matrix(0, length(counts), length(keys), dimnames = list(NULL, keys))
   for (i in seq_along(counts)) out[i, names(counts[[i]])] <- counts[[i]]
   list(observed = out[1L, ], replicated = out[-1L, , drop = FALSE])
+}
+
+order_history_keys <- function(keys) {
+  visits <- as.integer(sub(":.*$", "", keys))
+  history <- sub("^[^:]+:", "", keys)
+  keys[order(-visits, nchar(gsub("0", "", history)), history)]
+}
+
+align_grouped_histories <- function(parts, details) {
+  keys <- order_history_keys(unique(unlist(lapply(parts, function(part) names(part$observed)))))
+  visits <- as.integer(sub(":.*$", "", keys))
+  Map(function(part, detail) {
+    eligible <- keys[visits %in% detail$cohorts$visits]
+    current <- names(part$observed)
+    observed <- stats::setNames(numeric(length(eligible)), eligible)
+    replicated <- matrix(0, nrow(part$replicated), length(eligible), dimnames = list(NULL, eligible))
+    observed[current] <- part$observed
+    replicated[, current] <- part$replicated
+    list(observed = observed, replicated = replicated)
+  }, parts, details)
 }
 
 plot_detection_history <- function(x, prob, style) {
@@ -571,7 +847,8 @@ print.flocker_ppc_distribution <- function(x, ...) {
 #' @param by Optional name of a unit covariate or a column in the `sf`
 #'   coordinates. Count pairs within each group defined by this variable.
 #'   If the name is present in both sources, their group labels must agree at
-#'   surveyed units.
+#'   surveyed units. A site's group must be the same in every surveyed
+#'   season. Grouping can also be supplied to [pp_check_flocker()].
 #' @param statistic Use `"standardized"` (default) for the standardized
 #'   positive join count or `"raw"` for the unstandardized count or weighted sum.
 #' @param weights Optional Gaussian weights from [gaussian_weights()]. NULL
@@ -649,14 +926,22 @@ spatial_join_counts <- function(coordinates, distance_breaks = NULL, by = NULL,
     stop("by must name one unit covariate or sf column.", call. = FALSE)
   }
   locations <- spatial_join_geometry(coordinates)
-  coordinate_group <- if (!is.null(by) && inherits(coordinates, "sf")) coordinates[[by]]
-  if (!is.null(coordinate_group) &&
-      (!is.atomic(coordinate_group) || !is.null(dim(coordinate_group)))) {
-    stop("The sf grouping column must contain one value per unit or site.", call. = FALSE)
-  }
-  structure(function(data) {
+  configured_by <- by
+  structure(function(data, by = NULL) {
+    if (!is.null(configured_by) && !is.null(by) && !identical(configured_by, by)) {
+      stop("Supply the same by value to pp_check_flocker() and spatial_join_counts(), or choose one.",
+           call. = FALSE)
+    }
+    species_requested <- data$type == "augmented" && identical(by, "species")
+    if (is.null(by)) by <- configured_by
+    coordinate_group <- if (!species_requested && is.character(by) && length(by) == 1L &&
+                            inherits(coordinates, "sf")) coordinates[[by]]
+    if (!is.null(coordinate_group) &&
+        (!is.atomic(coordinate_group) || !is.null(dim(coordinate_group)))) {
+      stop("The sf grouping column must contain one value per unit or site.", call. = FALSE)
+    }
     setup_spatial_join_counts(data, locations, distance_breaks, by, statistic,
-                              coordinate_group, weights)
+                              coordinate_group, weights, species_requested)
   }, class = "flocker_ppc_config")
 }
 
@@ -746,7 +1031,7 @@ spatial_join_geometry <- function(coordinates) {
 }
 
 setup_spatial_join_counts <- function(data, locations, distance_breaks, by, statistic,
-                                      coordinate_group, weights) {
+                                      coordinate_group, weights, species_requested) {
   obs <- data$obs
   if (nrow(locations$lonlat) != nrow(obs)) {
     stop("coordinates must have one row per unit or site.", call. = FALSE)
@@ -764,8 +1049,11 @@ setup_spatial_join_counts <- function(data, locations, distance_breaks, by, stat
   slice_names <- if (nested) dimnames(obs)[[3L]]
   if (is.null(slice_names)) slice_names <- as.character(seq_len(n_slice))
   augmented <- data$type == "augmented"
-  if (augmented && identical(by, "species") && is.null(coordinate_group) &&
-      !by %in% names(data$unit_covs)) by <- NULL
+  by_species <- species_requested || (augmented && identical(by, "species") &&
+    is.null(coordinate_group) && !by %in% names(data$unit_covs))
+  if (by_species) by <- NULL
+  site_groups <- if (is.null(by)) list(all = seq_len(n_site)) else
+    ppc_group_sites(data, by, coordinate_group)
   slices <- if (augmented) which(!grepl("^pseudospecies[0-9]+$", slice_names)) else
     seq_len(n_slice)
   dim(obs) <- c(n_site, n_visit, n_slice)
@@ -773,8 +1061,7 @@ setup_spatial_join_counts <- function(data, locations, distance_breaks, by, stat
   # Augmented species share the same survey mask and site covariates.
   layouts <- lapply(if (augmented) utils::head(slices, 1L) else slices, function(s) {
     surveyed <- rowSums(!is.na(obs[, , s, drop = FALSE])) > 0L
-    unit_covs <- if (data$type == "multi") data$unit_covs[[s]] else data$unit_covs
-    spatial_join_groups(surveyed, unit_covs, by, coordinate_group)
+    Filter(length, lapply(site_groups, function(sites) sites[surveyed[sites]]))
   })
   gaussian <- !is.null(weights)
   distances <- if (gaussian) weights$half_weight_km else distance_breaks
@@ -857,9 +1144,17 @@ setup_spatial_join_counts <- function(data, locations, distance_breaks, by, stat
   joins <- do.call(rbind, groups)
   labels <- if (gaussian) paste0("Half-weight ", joins$half_weight_km, " km") else
     paste0(joins$lower, " to ", joins$upper)
-  if (!is.null(by)) labels <- paste(joins$group, labels, sep = ": ")
+  group_table <- NULL
+  if (by_species) {
+    group_table <- data.frame(group = joins$species, statistic = labels)
+  } else if (!is.null(by)) {
+    group_table <- data.frame(group = joins$group,
+                              statistic = if (nested) paste(slice_names[joins$slice], labels, sep = ": ") else labels)
+    labels <- paste(joins$group, labels, sep = ": ")
+  }
   if (nested) labels <- paste(slice_names[joins$slice], labels, sep = ": ")
   joins$statistic <- make.unique(labels)
+  if (!is.null(group_table)) group_table$column <- joins$statistic
   slice_columns <- match(joins$slice, slices)
   joins$slice <- NULL
 
@@ -881,7 +1176,7 @@ setup_spatial_join_counts <- function(data, locations, distance_breaks, by, stat
     }, numeric(1))
     stats::setNames(counts, joins$statistic)
   }
-  list(statistic = evaluate_joins, name = "spatial_join_counts",
+  list(statistic = evaluate_joins, name = "spatial_join_counts", groups = group_table,
        details = list(statistic = statistic, joins = joins,
                       distance_breaks = if (!gaussian) breaks[-1L],
                       half_weight_km = if (gaussian) distances))
@@ -961,24 +1256,6 @@ spatial_join_z <- function(count, k, n, m, variance_terms) {
   }
   if (variance == 0) return(NA_real_)
   (count - m * p2) / sqrt(variance)
-}
-
-spatial_join_groups <- function(surveyed, unit_covs, by, coordinate_group) {
-  sites <- which(surveyed)
-  if (is.null(by)) return(list(all = sites))
-  covariate <- unit_covs[[by]]
-  if (is.null(covariate) && is.null(coordinate_group)) {
-    stop("'", by, "' is unavailable for grouping in the unit covariates or sf coordinates.",
-         call. = FALSE)
-  }
-  if (!is.null(covariate) && !is.null(coordinate_group) &&
-      !identical(as.character(covariate[sites]), as.character(coordinate_group[sites]))) {
-    stop("The unit covariate and sf column '", by, "' disagree at surveyed units.",
-         call. = FALSE)
-  }
-  groups <- if (is.null(covariate)) coordinate_group[sites] else covariate[sites]
-  if (anyNA(groups)) stop("The grouping variable has missing values at surveyed units.", call. = FALSE)
-  split(sites, groups, drop = TRUE)
 }
 
 spatial_auto_distances <- function(groups, locations) {

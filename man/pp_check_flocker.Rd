@@ -11,7 +11,8 @@ pp_check_flocker(
   draw_ids = NULL,
   new_data = NULL,
   history_condition = FALSE,
-  discrepancy_args = NULL
+  discrepancy_args = NULL,
+  by = NULL
 )
 }
 \arguments{
@@ -48,11 +49,23 @@ user-supplied discrepancy. NULL (the default) supplies no extra inputs.
 The inputs are held fixed across replicates.
 The names \code{obs}, \code{unit_covs}, \code{event_covs}, and \code{level2_covs} are
 reserved for inputs supplied by the check.}
+
+\item{by}{Optional name of a unit covariate or vector of group labels in
+site order. A site must have the same group in every season when it was
+surveyed. For augmented models, \code{by = "species"} checks each recorded
+species separately. Grouping holds the visits and seasons of each site
+together. User-supplied discrepancies receive the observations and
+covariates for the current group; \code{discrepancy_args} is passed unchanged.
+Detection-history cohorts are formed within groups. Groups without an
+eligible cohort are recorded in \code{details$skipped_groups}.
+See \code{\link[=plot]{plot()}} and \code{\link[=ppc_pvalues]{ppc_pvalues()}} for grouped results.}
 }
 \value{
 A \code{flocker_pp_check} object with the observed discrepancy
 (\code{observed}), a draw-by-statistic matrix (\code{replicated}), the \code{draw_ids},
 the check and conditioning mode, and any check-specific \code{details}.
+For grouped checks, \code{groups} maps each discrepancy column to a group
+and statistic.
 Use \code{\link[=plot]{plot()}} for a graphical comparison. With \code{check = "help"}, prints
 the list of built-in checks and returns NULL invisibly.
 }
@@ -74,5 +87,9 @@ detections <- function(obs, sites) {
 }
 pp_check_flocker(fit, check = detections,
                  discrepancy_args = list(sites = c(1, 3, 4)), ndraws = 100)
+
+grouped <- pp_check_flocker(fit, check = detection_history(), by = "habitat")
+plot(grouped)
+plot(grouped, style = "p_values", statistic = "4:1100")
 }
 }
