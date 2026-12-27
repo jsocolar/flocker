@@ -785,7 +785,8 @@ setup_spatial_join_counts <- function(data, locations, distance_breaks, by, stat
   site_names <- dimnames(obs)[[1L]]
   if (!is.null(coordinate_names) && !is.null(site_names) &&
       !identical(coordinate_names, site_names)) {
-    stop("Coordinate row names must match the unit or site names in order.", call. = FALSE)
+    stop("If coordinates have names and the units or sites also have names, ",
+         "the names must match in order.", call. = FALSE)
   }
   n_site <- nrow(obs)
   n_visit <- ncol(obs)
