@@ -584,7 +584,7 @@ print.flocker_ppc_distribution <- function(x, ...) {
 #'   band is a circle starting at zero, inclusive. Subsequent bands are
 #'   annuli and exclude their lower boundary. Every band includes its upper
 #'   boundary. NULL (the default) selects the boundaries automatically.
-#'   Supply either explicit breaks or `weights`.
+#'   Supply at most one of `distance_breaks` and `weights`.
 #' @param by Optional name of a unit covariate or a column in the `sf`
 #'   coordinates. Count pairs within each group defined by this variable.
 #'   If the name is present in both sources, the group labels must agree at
@@ -686,19 +686,26 @@ spatial_join_counts <- function(coordinates, distance_breaks = NULL, by = NULL,
 #' @param half_weight_km Strictly increasing, finite, positive half-weight
 #'   distances in kilometers. NULL (the default) uses the automatic
 #'   nearest-neighbor distances described in [spatial_join_counts()].
-#' @param max_distance_km Finite, positive cutoff in kilometers, beyond which weights are treated as zero.
-#'   Can be a scalar distance that is recycled across all half-weight distances, or a vector of the same
-#'   length as `half_weight_km`.
-#'   NULL uses three times each half_weight_km distance.
+#' @param max_distance_km Finite, positive cutoffs in kilometers. Pair
+#'   weights are zero beyond the cutoff. A scalar supplies a common cutoff
+#'   for all half-weight distances. A vector supplies one cutoff per
+#'   explicitly supplied `half_weight_km` distance, in the same order.
+#'   NULL uses three times each half-weight distance. Pairs at the cutoff
+#'   are included.
 #' @return A weights specification for [spatial_join_counts()].
 #' @md
 #' @export
 gaussian_weights <- function(half_weight_km = NULL, max_distance_km = NULL) {
   if (!is.null(half_weight_km)) validate_spatial_distances(half_weight_km, "half_weight_km")
-  if (!is.null(max_distance_km) &&
-      (!is.numeric(max_distance_km) || !is.null(dim(max_distance_km)) ||
-       length(max_distance_km) != 1L || !is.finite(max_distance_km) || max_distance_km <= 0)) {
-    stop("max_distance_km must be a finite positive number.", call. = FALSE)
+  if (!is.null(max_distance_km)) {
+    if (!is.numeric(max_distance_km) || !is.null(dim(max_distance_km)) ||
+        !length(max_distance_km) || any(!is.finite(max_distance_km) | max_distance_km <= 0)) {
+      stop("max_distance_km must contain finite positive distances.", call. = FALSE)
+    }
+    if (length(max_distance_km) != 1L && length(max_distance_km) != length(half_weight_km)) {
+      stop("Supply one max_distance_km or one per explicitly supplied half_weight_km.",
+           call. = FALSE)
+    }
   }
   structure(list(half_weight_km = half_weight_km, max_distance_km = max_distance_km),
             class = "flocker_gaussian_weights")
@@ -807,8 +814,9 @@ setup_spatial_join_counts <- function(data, locations, distance_breaks, by, stat
     distances <- spatial_auto_distances(unlist(layouts, recursive = FALSE), locations)
   }
   breaks <- c(0, distances)
-  cutoffs <- if (is.null(weights$max_distance_km)) pmin(3 * distances, .Machine$double.xmax) else
-    rep(weights$max_distance_km, length(distances))
+  cutoffs <- weights$max_distance_km
+  if (is.null(cutoffs)) cutoffs <- pmin(3 * distances, .Machine$double.xmax)
+  if (length(cutoffs) == 1L) cutoffs <- rep(cutoffs, length(distances))
   max_distance <- if (gaussian) max(cutoffs) else max(distances)
   edges <- lapply(layouts, function(sites) {
     lapply(sites, spatial_neighbor_pairs, locations = locations, max_distance = max_distance)
