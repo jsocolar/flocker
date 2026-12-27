@@ -555,8 +555,9 @@ print.flocker_ppc_distribution <- function(x, ...) {
 
 #' Configure a spatial join-count check
 #'
-#' Count pairs of surveyed units in which both units had at least one
-#' detection. Use the result as the `check` in [pp_check_flocker()].
+#' Compare positive joins between surveyed units. A join is positive when both
+#' neighboring units had at least one detection. Use the result as the `check`
+#' in [pp_check_flocker()].
 #' @param coordinates An `sf` object with POINT geometry or an `sfc_POINT`
 #'   object with a known coordinate reference system. Supply one point per
 #'   unit or site, in the same order as in the comparison data. Explicit row
@@ -568,6 +569,8 @@ print.flocker_ppc_distribution <- function(x, ...) {
 #'   lower boundary.
 #' @param by Optional name of a unit covariate. Count pairs within each level
 #'   of this covariate.
+#' @param statistic Use `"standardized"` (default) for the standardized
+#'   positive join count or `"raw"` for the positive join count.
 #' @details The check fixes neighbor pairs using the coordinates and survey
 #'   schedule, then counts positive pairs in the observed and replicated
 #'   datasets. A unit is positive if any sampled visit has a detection or a
@@ -582,11 +585,19 @@ print.flocker_ppc_distribution <- function(x, ...) {
 #'   for augmented models and a unit covariate for other multispecies fits.
 #'   A covariate omitted from the fitted data can be supplied in `new_data`.
 #'
-#'   The result's `details$joins` table labels each statistic and records the
-#'   number of eligible pairs, surveyed units, and units with detections.
-#'   Excess positive joins can reflect excess clustering or more widespread
-#'   detections overall. The check uses detections, which can cluster because of
-#'   spatial structure in occupancy or in detection.
+#'   Standardization subtracts the expected join count and divides by its
+#'   standard deviation under uniform random placement of the same number of
+#'   detected units among the surveyed units in the comparison, including those
+#'   with no neighbors in the band. This is calculated separately for the
+#'   observed data and each predictive replicate. The standardized value is
+#'   missing when the randomization variance is zero.
+#'
+#'   The result's `details$joins` table labels each comparison and reports the
+#'   number of eligible pairs, surveyed units, units with detections
+#'   (`detected_units`), and observed positive joins (`raw_count`).
+#'   Excess raw joins can reflect clustering or more widespread detections
+#'   overall. Spatial structure in either occupancy or detection can produce
+#'   clustered detections.
 #' @return A check specification for [pp_check_flocker()].
 #' @md
 #' @export
@@ -597,7 +608,9 @@ print.flocker_ppc_distribution <- function(x, ...) {
 #' result <- pp_check_flocker(fit, check)
 #' plot(result, style = "distribution")
 #' }
-spatial_join_counts <- function(coordinates, distance_breaks, by = NULL) {
+spatial_join_counts <- function(coordinates, distance_breaks, by = NULL,
+                                statistic = c("standardized", "raw")) {
+  statistic <- match.arg(statistic)
   if (!is.numeric(distance_breaks) || !is.null(dim(distance_breaks)) ||
       !length(distance_breaks) || any(!is.finite(distance_breaks)) ||
       distance_breaks[1L] <= 0 || any(diff(distance_breaks) <= 0)) {
@@ -610,7 +623,7 @@ spatial_join_counts <- function(coordinates, distance_breaks, by = NULL) {
   locations <- spatial_join_geometry(coordinates)
   breaks <- c(0, distance_breaks)
   structure(function(data) {
-    setup_spatial_join_counts(data, locations, breaks, by)
+    setup_spatial_join_counts(data, locations, breaks, by, statistic)
   }, class = "flocker_ppc_config")
 }
 
@@ -668,7 +681,7 @@ spatial_join_geometry <- function(coordinates) {
   list(lonlat = lonlat, xyz = xyz, a = a, f = 1 - b / a, names = site_names)
 }
 
-setup_spatial_join_counts <- function(data, locations, breaks, by) {
+setup_spatial_join_counts <- function(data, locations, breaks, by, statistic) {
   obs <- data$obs
   if (nrow(locations$lonlat) != nrow(obs)) {
     stop("coordinates must have one row per unit or site.", call. = FALSE)
@@ -692,6 +705,7 @@ setup_spatial_join_counts <- function(data, locations, breaks, by) {
   dim(obs) <- c(n_site, n_visit, n_slice)
   comparisons <- list()
   groups <- list()
+  standardized <- statistic == "standardized"
   for (s in slices) {
     surveyed <- rowSums(!is.na(obs[, , s, drop = FALSE])) > 0L
     detected <- rowSums(obs[, , s, drop = FALSE] > 0L, na.rm = TRUE) > 0L
@@ -699,19 +713,27 @@ setup_spatial_join_counts <- function(data, locations, breaks, by) {
     if (!augmented || s == slices[1L]) {
       unit_covs <- if (data$type == "multi") data$unit_covs[[s]] else data$unit_covs
       sites <- spatial_join_groups(surveyed, unit_covs, by)
-      edges <- lapply(sites, spatial_neighbor_pairs, locations = locations, breaks = breaks)
+      bands <- lapply(sites, function(members) {
+        edges <- spatial_neighbor_pairs(members, locations, breaks)
+        lapply(split(edges, edges$band, drop = TRUE), function(pairs) {
+          list(pairs = pairs, members = members,
+               variance_terms = if (standardized) spatial_join_variance_terms(pairs, members))
+        })
+      })
     }
     for (g in seq_along(sites)) {
-      for (pairs in split(edges[[g]], edges[[g]]$band, drop = TRUE)) {
+      for (comparison in bands[[g]]) {
         k <- length(comparisons) + 1L
-        comparisons[[k]] <- pairs
+        comparisons[[k]] <- comparison
+        pairs <- comparison$pairs
         band <- pairs$band[1L]
         groups[[k]] <- data.frame(
           slice = s, species = if (augmented) slice_names[s] else NA_character_,
           season = if (data$type == "multi") slice_names[s] else NA_character_,
           group = names(sites)[g], lower = breaks[band], upper = breaks[band + 1L],
           pairs = nrow(pairs), surveyed_units = length(sites[[g]]),
-          detected_units = sum(detected[sites[[g]]])
+          detected_units = sum(detected[sites[[g]]]),
+          raw_count = sum(detected[pairs$from] & detected[pairs$to])
         )
       }
     }
@@ -727,19 +749,55 @@ setup_spatial_join_counts <- function(data, locations, breaks, by) {
   slice_columns <- match(joins$slice, slices)
   joins$slice <- NULL
 
-  count_joins <- function(obs) {
+  evaluate_joins <- function(obs) {
     dim(obs) <- c(n_site, n_visit, n_slice)
     detected <- matrix(vapply(slices, function(s) {
       rowSums(obs[, , s, drop = FALSE] > 0L, na.rm = TRUE) > 0L
     }, logical(n_site)), nrow = n_site)
     counts <- vapply(seq_along(comparisons), function(i) {
-      pairs <- comparisons[[i]]
+      comparison <- comparisons[[i]]
+      pairs <- comparison$pairs
       s <- slice_columns[i]
-      sum(detected[pairs$from, s] & detected[pairs$to, s])
+      count <- sum(detected[pairs$from, s] & detected[pairs$to, s])
+      if (!standardized) return(count)
+      k <- sum(detected[comparison$members, s])
+      spatial_join_z(count, k, length(comparison$members), nrow(pairs),
+                     comparison$variance_terms)
     }, numeric(1))
     stats::setNames(counts, joins$statistic)
   }
-  list(statistic = count_joins, name = "spatial_join_counts", details = list(joins = joins))
+  list(statistic = evaluate_joins, name = "spatial_join_counts",
+       details = list(statistic = statistic, joins = joins))
+}
+
+spatial_join_variance_terms <- function(pairs, members) {
+  n <- length(members)
+  m <- nrow(pairs)
+  if (n <= 2L) return(c(degree = 0, residual = 0))
+
+  # Decompose the centered edge weights into additive site effects and a
+  # residual with zero sum at every site. Their randomization variances add.
+  degree <- tabulate(match(c(pairs$from, pairs$to), members), nbins = n)
+  degree_ss <- sum((degree - 2 * m / n)^2) / (n - 2)
+  total_ss <- m * (1 - m / choose(n, 2))
+  residual_ss <- total_ss - degree_ss
+  if (n == 3L || residual_ss <= 8 * .Machine$double.eps * total_ss) residual_ss <- 0
+  c(degree = degree_ss, residual = residual_ss)
+}
+
+spatial_join_z <- function(count, k, n, m, variance_terms) {
+  if (k < 2L || k == n) return(NA_real_)
+  p2 <- (k / n) * ((k - 1) / (n - 1))
+  remaining <- n - k
+  # Sampling k sites without replacement selects both endpoints with
+  # probability p2. These variance terms avoid cancellation for dense graphs.
+  variance <- variance_terms[["degree"]] * p2 * (k - 1) * remaining / (n - 2)
+  if (n > 3L) {
+    variance <- variance + variance_terms[["residual"]] * p2 *
+      (remaining / (n - 2)) * ((remaining - 1) / (n - 3))
+  }
+  if (variance == 0) return(NA_real_)
+  (count - m * p2) / sqrt(variance)
 }
 
 spatial_join_groups <- function(surveyed, unit_covs, by) {

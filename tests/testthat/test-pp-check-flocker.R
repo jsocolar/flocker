@@ -319,13 +319,24 @@ test_that("spatial join counts compare positive pairs within distance bands", {
                      coords = c("lon", "lat"), crs = 4326)
   fit <- ppc_test_fit(make_nmix_data(obs, quiet = TRUE))
   simulated <- rbind(c(4, 0), c(0, 0), c(1, 0), c(1, NA))
+  simulated_fewer <- simulated
+  simulated_fewer[4, 1] <- 0
   local_mocked_bindings(
     validate_flocker_draw_ids = function(fit, draw_ids) draw_ids,
-    predict_nmix = function(...) array(simulated, c(dim(obs), 1L))
+    predict_nmix = function(...) array(c(simulated, simulated_fewer), c(dim(obs), 2L))
   )
-  result <- pp_check_flocker(fit, spatial_join_counts(xy, c(1, 3)), draw_ids = 1)
-  expect_equal(result$observed, c("0 to 1" = 1, "1 to 3" = 2))
-  expect_equal(unname(result$replicated), matrix(c(1, 1), nrow = 1))
+  result <- pp_check_flocker(fit, spatial_join_counts(xy, c(1, 3)), draw_ids = 1:2)
+  expect_equal(result$observed, c("0 to 1" = NA_real_, "1 to 3" = 1))
+  expect_equal(unname(result$replicated),
+               rbind(c(NA_real_, -1), c(-1 / sqrt(2), 1)))
+  expect_identical(result$details$statistic, "standardized")
+  expect_equal(result$details$joins$raw_count, c(1, 2))
+
+  raw <- pp_check_flocker(fit, spatial_join_counts(xy, c(1, 3), statistic = "raw"),
+                          draw_ids = 1:2)
+  expect_equal(raw$observed, c("0 to 1" = 1, "1 to 3" = 2))
+  expect_equal(unname(raw$replicated), rbind(c(1, 1), c(0, 1)))
+  expect_equal(raw$details$joins, result$details$joins)
   expect_equal(result$details$joins$pairs, c(2, 3))
   expect_equal(result$details$joins$detected_units, c(3, 3))
   expect_identical(result$details$joins$statistic, names(result$observed))
@@ -343,7 +354,7 @@ test_that("spatial joins group units without counting cross-group neighbors", {
                      coords = c("lon", "lat"), crs = 4326)
   unit_covs <- data.frame(species = c("owl", "owl", "hawk", "hawk"))
   data <- list(obs = obs, unit_covs = unit_covs, type = "single_C")
-  check <- spatial_join_counts(xy, 1, by = "species")
+  check <- spatial_join_counts(xy, 1, by = "species", statistic = "raw")
   setup <- prepare_ppc_check(check, data)
   expect_equal(setup$statistic(obs), c("hawk: 0 to 1" = 0, "owl: 0 to 1" = 1))
   expect_equal(setup$details$joins$pairs, c(1, 1))
@@ -359,11 +370,11 @@ test_that("spatial joins use recorded species and count dynamic seasons separate
   obs <- array(c(1, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0), c(2, 2, 3),
                dimnames = list(c("one", "two"), NULL, c("owl", "hawk", "pseudospecies1")))
   xy <- sf::st_sfc(sf::st_point(c(0, 0)), sf::st_point(c(.008, 0)), crs = 4326)
-  check <- spatial_join_counts(xy, 1)
+  check <- spatial_join_counts(xy, 1, statistic = "raw")
   setup <- prepare_ppc_check(check, list(obs = obs, type = "augmented"))
   expect_equal(setup$statistic(obs), c("owl: 0 to 1" = 1, "hawk: 0 to 1" = 0))
   expect_identical(setup$details$joins$species, c("owl", "hawk"))
-  by_species <- prepare_ppc_check(spatial_join_counts(xy, 1, by = "species"),
+  by_species <- prepare_ppc_check(spatial_join_counts(xy, 1, by = "species", statistic = "raw"),
                                   list(obs = obs, type = "augmented"))
   expect_identical(by_species$statistic(obs), setup$statistic(obs))
 
@@ -407,4 +418,31 @@ test_that("spatial join counts use the ellipsoid of a known CRS", {
   named <- sf::st_sf(geometry = equator, row.names = c("one", "two"))
   expect_equal(band(named, 112), 112)
   expect_error(band(named[2:1, ], 112), "must match")
+})
+
+test_that("join standardization matches fixed-count permutations", {
+  # Irregular graph with one isolate, so both variance components matter.
+  pairs <- data.frame(from = c(1L, 1L, 1L, 2L, 4L), to = c(2L, 3L, 4L, 3L, 5L))
+  sites <- 1:6
+  terms <- spatial_join_variance_terms(pairs, sites)
+  for (k in 2:5) {
+    counts <- combn(sites, k, FUN = function(detected) {
+      sum(pairs$from %in% detected & pairs$to %in% detected)
+    }, simplify = FALSE)
+    counts <- unlist(counts, use.names = FALSE)
+    expected <- (counts - mean(counts)) / sqrt(mean((counts - mean(counts))^2))
+    actual <- vapply(counts, spatial_join_z, numeric(1), k = k, n = length(sites),
+                     m = nrow(pairs), variance_terms = terms)
+    expect_equal(actual, expected)
+  }
+
+  star <- data.frame(from = 1L, to = 2:6)
+  star_terms <- spatial_join_variance_terms(star, sites)
+  expect_identical(spatial_join_z(0, 3, 6, nrow(star), star_terms), -1)
+  complete <- as.data.frame(t(combn(sites, 2)))
+  names(complete) <- c("from", "to")
+  complete_terms <- spatial_join_variance_terms(complete, sites)
+  expect_identical(spatial_join_z(3, 3, 6, nrow(complete), complete_terms), NA_real_)
+  expect_identical(spatial_join_z(0, 1, 6, nrow(pairs), terms), NA_real_)
+  expect_identical(spatial_join_z(5, 6, 6, nrow(pairs), terms), NA_real_)
 })

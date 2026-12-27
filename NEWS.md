@@ -1,7 +1,9 @@
 # flocker 2.0 (development)
 
 * Added `spatial_join_counts()` to compare observed and replicated positive
-  joins across distance bands in kilometers using `sf` point coordinates.
+  joins across distance bands in kilometers using `sf` point coordinates. The
+  default standardizes for the number of detected units. Use
+  `statistic = "raw"` to compare counts directly.
 
 * Added `pp_check_flocker()` for custom posterior predictive discrepancies on
   occupancy and N-mixture fits, and `detection_history()` for comparing ordered

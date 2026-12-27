@@ -4,7 +4,12 @@
 \alias{spatial_join_counts}
 \title{Configure a spatial join-count check}
 \usage{
-spatial_join_counts(coordinates, distance_breaks, by = NULL)
+spatial_join_counts(
+  coordinates,
+  distance_breaks,
+  by = NULL,
+  statistic = c("standardized", "raw")
+)
 }
 \arguments{
 \item{coordinates}{An \code{sf} object with POINT geometry or an \code{sfc_POINT}
@@ -20,13 +25,17 @@ lower boundary.}
 
 \item{by}{Optional name of a unit covariate. Count pairs within each level
 of this covariate.}
+
+\item{statistic}{Use \code{"standardized"} (default) for the standardized
+positive join count or \code{"raw"} for the positive join count.}
 }
 \value{
 A check specification for \code{\link[=pp_check_flocker]{pp_check_flocker()}}.
 }
 \description{
-Count pairs of surveyed units in which both units had at least one
-detection. Use the result as the \code{check} in \code{\link[=pp_check_flocker]{pp_check_flocker()}}.
+Compare positive joins between surveyed units. A join is positive when both
+neighboring units had at least one detection. Use the result as the \code{check}
+in \code{\link[=pp_check_flocker]{pp_check_flocker()}}.
 }
 \details{
 The check fixes neighbor pairs using the coordinates and survey
@@ -43,11 +52,19 @@ species-level comparisons, \code{by = "species"} uses the species dimension
 for augmented models and a unit covariate for other multispecies fits.
 A covariate omitted from the fitted data can be supplied in \code{new_data}.
 
-The result's \code{details$joins} table labels each statistic and records the
-number of eligible pairs, surveyed units, and units with detections.
-Excess positive joins can reflect excess clustering or more widespread
-detections overall. The check uses detections, which can cluster because of
-spatial structure in occupancy or in detection.
+Standardization subtracts the expected join count and divides by its
+standard deviation under uniform random placement of the same number of
+detected units among the surveyed units in the comparison, including those
+with no neighbors in the band. This is calculated separately for the
+observed data and each predictive replicate. The standardized value is
+missing when the randomization variance is zero.
+
+The result's \code{details$joins} table labels each comparison and reports the
+number of eligible pairs, surveyed units, units with detections
+(\code{detected_units}), and observed positive joins (\code{raw_count}).
+Excess raw joins can reflect clustering or more widespread detections
+overall. Spatial structure in either occupancy or detection can produce
+clustered detections.
 }
 \examples{
 \dontrun{
