@@ -718,8 +718,8 @@ validate_spatial_distances <- function(distances, name) {
   }
 }
 
-#' Convert coordinates to lonlat, xyz coordinates on an ellipsoid (for fast lower bounds
-#' on distances), ellipsoid dimensions, and point/sf names/rownames.
+# Convert coordinates to lonlat, xyz coordinates on an ellipsoid (for fast lower bounds
+# on distances), ellipsoid dimensions, and point/sf names/rownames.
 spatial_join_geometry <- function(coordinates) {
   if (!inherits(coordinates, c("sf", "sfc_POINT"))) {
     stop("coordinates must be an sf object with POINT geometry or an sfc_POINT object.",
