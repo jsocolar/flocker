@@ -662,16 +662,16 @@ spatial_join_counts <- function(coordinates, distance_breaks = NULL, by = NULL,
     if (!is.null(weights)) stop("Supply at most one of distance_breaks or weights.", call. = FALSE)
   }
   if (!is.null(weights) && !inherits(weights, "flocker_gaussian_weights")) {
-    stop("weights must be supplied by gaussian_weights().", call. = FALSE)
+    stop("weights must be NULL or the output of gaussian_weights().", call. = FALSE)
   }
   if (!is.null(by) && (!is.character(by) || length(by) != 1L || is.na(by) || !nzchar(by))) {
-    stop("by must name one unit covariate or sf column.", call. = FALSE)
+    stop("by must be NULL or must name one unit covariate or sf column.", call. = FALSE)
   }
   locations <- spatial_join_geometry(coordinates)
   coordinate_group <- if (!is.null(by) && inherits(coordinates, "sf")) coordinates[[by]]
   if (!is.null(coordinate_group) &&
       (!is.atomic(coordinate_group) || !is.null(dim(coordinate_group)))) {
-    stop("The sf grouping column must contain one value per unit or site.", call. = FALSE)
+    stop("The sf grouping column, if present, must contain one value per unit or site.", call. = FALSE)
   }
   structure(function(data) {
     setup_spatial_join_counts(data, locations, distance_breaks, by, statistic,
@@ -686,9 +686,10 @@ spatial_join_counts <- function(coordinates, distance_breaks = NULL, by = NULL,
 #' @param half_weight_km Strictly increasing, finite, positive half-weight
 #'   distances in kilometers. NULL (the default) uses the automatic
 #'   nearest-neighbor distances described in [spatial_join_counts()].
-#' @param max_distance_km Optional finite, positive cutoff in kilometers,
-#'   applied to every comparison. NULL uses three times each comparison's
-#'   half-weight distance. Pairs at the cutoff are included.
+#' @param max_distance_km Finite, positive cutoff in kilometers, beyond which weights are treated as zero.
+#'   Can be a scalar distance that is recycled across all half-weight distances, or a vector of the same
+#'   length as `half_weight_km`.
+#'   NULL uses three times each half_weight_km distance.
 #' @return A weights specification for [spatial_join_counts()].
 #' @md
 #' @export
