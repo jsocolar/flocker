@@ -341,7 +341,6 @@ fd_augmented <- make_flocker_data(
 augmented <- flock(
   f_occ = ~ (1 | ff_species),
   f_det = ~ uc1 + ec1 + (1 + uc1 + ec1 | ff_species),
-  augmented = TRUE,
   flocker_data = fd_augmented,
   cores = 4,
   silent = 2,
@@ -427,12 +426,11 @@ then to set `history_condition = FALSE` in the call to `get_Z()`.
 ### Posterior prediction
 The function `predict_flocker()` provides posterior predictions. By default, 
 predictions are provided for the covariate data to which the model were fit, but predictions to new data are also possible via the `new_data` argument. The 
-output differs by model type. For single-season rep-constant models, the return 
-is a matrix where rows are iterations, columns are units, and values are the 
-number of detections. For single-season rep-varying models, the return is an 
-array whose first dimension is units, second dimension is sampling events, 
-third dimension is iterations, and values are `1`, `0`, or `NA`, representing 
-detection, nondetection, and no corresponding sampling event. For example:
+single-season return value is an array with units, visits, and posterior draws
+along its three dimensions. Values are `1` for detection, `0` for nondetection,
+and `NA` where no visit was made. For rep-constant models,
+`brms::posterior_predict()` instead returns a draw-by-unit matrix of detection
+counts. For example:
 
 ```{r predict_flocker, eval=FALSE}
 predict_flocker(rep_varying)
@@ -494,6 +492,13 @@ particular model can be retrieved using `brms::prior_summary()`, and the
 names of the parameters and their default priors can be displayed prior to 
 model fitting using `get_flocker_prior()` which is a drop-in replacement for 
 `brms::get_prior()`.
+
+Centered intercepts for detection, occupancy, colonization, extinction, and
+meta-occupancy (species inclusion in augmented models) default to
+`logistic(0, 1)`. This gives each baseline probability a uniform prior when
+offsets and group-level deviations are zero. To override a default, use
+`class = "Intercept"` and omit `dpar` for detection, or specify `"occ"`,
+`"colo"`, `"ex"`, or `"Omega"` for the other components.
 
 ```{r prior-summary}
 get_flocker_prior(
@@ -670,18 +675,24 @@ mod9 <- flock(
 [See here](https://paulbuerkner.com/brms/articles/brms_phylogenetics.html) for further details about specifying phylogenetic effects in `brms`.
 
 ### Spatial and autoregressive structures
-In addition to spatial Gaussian processes, `brms` provides a variety of 
-autoregressive structures, both one-dimensional (see `brms::ar()`, 
-`brms::arma()`) and two-dimensional (see `brms::car()`, `brms::sar()`. [See here](https://paulbuerkner.com/brms/reference/car.html) for details about conditional autoregressive (CAR) models in `brms`, and note that `flock()` 
-accepts a `data2` argument that it can pass to `brms` as necessary.
+In addition to spatial Gaussian processes, `brms` provides conditional
+and simultaneous autoregressive structures (`car()` and `sar()`). Their
+applicability depends on the model family and ecological level of the effect;
+not every structure supported by `brms` is supported by a flocker custom family.
+[See here](https://paulbuerkner.com/brms/reference/car.html) for details about
+conditional autoregressive (CAR) models. `flock()` accepts a `data2` argument
+for supplying matrices required by these structures.
 
-Our principle caution for users is that these autoregressive structures might 
-lead to degenerate models when applied at the visit level (in detection 
-formulas) or at the closure-unit level (in occupancy, colonization, extinction, 
-or autologistic formulas) because observation-level random effects are often 
-degenerate in regressions with Bernoulli responses. Thus we recommend applying
-autoregressive terms to groupings of multiple visits (detection formula) or 
-multiple closure-units (other formulas). However, we note that `flocker` *does* 
+`flocker` rejects brms time-series correlation terms (`ar()`, `ma()`, `arma()`,
+`cosy()`, and `unstr()`) in all model formulas. These terms can reorder rows,
+invalidating the packed data used by the occupancy likelihood. Detection
+AR effects grouped by closure-unit are a possible future extension, but are
+not currently supported.
+
+Latent correlation models for binary observations require care: information
+about their variance and dependence parameters comes from patterns across
+observations, and may be weak for short or sparse detection histories.
+However, we note that `flocker` *does*
 provide a well-identified one-dimensional first-order autoregressive structure 
 for occupancy across closure-units in a single-season model. This is achieved by 
 co-opting the autologistic parameterization of the multi-season model and 

@@ -13,7 +13,10 @@ standard_mfd_checks(
   quiet,
   newdata_checks,
   level2_group = NULL,
-  level2_covs = NULL
+  level2_covs = NULL,
+  model = "occupancy",
+  n_visits = NULL,
+  species = NULL
 )
 }
 \arguments{
@@ -33,7 +36,8 @@ as names on the third dimension. If omitted, observed species are named
 `pseudospecies[digits]` are reserved for augmented pseudospecies.
    The data must be packed so that, for a given unit (site, site-species, 
 site-timestep, site-species-timestep) all realized visits come before any 
-missing visits (NAs are trailing within their rows).}
+missing visits (NAs are trailing within their rows).
+ Use `obs = NULL` to format prediction targets from covariates alone.}
 
 \item{unit_covs}{If \code{type = "single"} or
   \code{type = "twolevel_single"}, a dataframe of covariates for each
@@ -81,8 +85,21 @@ applicable if \code{type = "twolevel_single"}.}
 \item{level2_covs}{An optional dataframe with one row per level-two group
 and no unused levels in its grouping factor. Row order is arbitrary;
 factor-level order determines the internal group order, and every group
-must be represented in \code{unit_covs}. Only applicable if
+must be represented in \code{unit_covs}. If omitted, a minimal table is
+constructed from the groups represented in \code{unit_covs}. Only applicable if
 \code{type = "twolevel_single"}.}
+
+\item{model}{Internal model selector: occupancy or nmix.}
+
+\item{n_visits}{Optional number of prediction visits when \code{obs = NULL}
+and \code{event_covs} is omitted.
+Supply a single positive integer, an integer vector with one element per unit,
+or a unit-by-season matrix for multiseason predictions. When \code{event_covs} is supplied,
+its nonmissing entries define the prediction visits.}
+
+\item{species}{Optional character vector of fitted species names to predict
+in the supplied order when \code{type = "augmented"}.
+Defaults to the full fitted pool, including pseudospecies.}
 }
 \description{
 input checking for make_flocker_data

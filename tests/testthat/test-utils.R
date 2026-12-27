@@ -5,6 +5,13 @@ test_that("flocker_version reports the loaded namespace version", {
   )
 })
 
+test_that("the exported logit transforms handle endpoints and preserve dimensions", {
+  x <- matrix(c(-Inf, -1, 0, Inf), nrow = 2L)
+  p <- stats::plogis(x)
+  expect_identical(flocker::inv_logit(x), p)
+  expect_identical(flocker::logit(p), stats::qlogis(p))
+})
+
 test_that("log_inv_logit handles scalar input", {
   expect_equal(log_inv_logit(0), log(0.5))
   expect_equal(log_inv_logit(10), log(1 / (1 + exp(-10))))
@@ -38,11 +45,6 @@ test_that("array utils work properly", {
   testmat <- matrix(c(NA, 1:3), nrow = 2)
   testdf <- as.data.frame(testmat)
   testarray <- array(1:8, dim = c(2,2,2))
-  
-  # expand_matrix
-  expect_error(expand_matrix(1:4))
-  expect_identical(expand_matrix(testmat), c(NA, 1:3))
-  expect_identical(expand_matrix(testdf), c(NA, 1:3))
   
   # expand_array_3D
   expect_error(expand_array_3D(testarray[,,1]))
@@ -123,12 +125,8 @@ test_that("array utils work properly", {
 })
 
 test_that("bookkeeping works properly", {
-  # flocker_col_names
-  expect_true(all(grepl("^ff_", flocker_col_names(3, 4))))
-  expect_equal(7, length(flocker_col_names(3, 4)) - length(flocker_col_names()))
-  
   # flocker_reserved
-  expect_true(all(grepl(flocker_reserved()[1], flocker_col_names())))
+  expect_true(all(grepl(flocker_reserved()[1], c("ff_y", "ff_unit_size"))))
   expect_true(all(grepl(flocker_reserved()[2], paste0(".", c(".", "foo", 1:2)))))
   expect_true(grepl(flocker_reserved()[3], "Intercept"))
   expect_false(grepl(flocker_reserved()[3], "Intercept_covariate"))
@@ -179,10 +177,9 @@ test_that("group_level_Omega recovers canonical group values", {
     c(0.9, 0.9, 0.4, 0.4)
   )
   twolevel_data <- data.frame(
-    ff_n_group = c(2, -99, -99, -99),
-    ff_n_unit = c(4, -99, -99, -99)
+    ff_group_size = c(2, -99, 2, -99)
   )
-  twolevel_metadata <- list(unit_order = c(3, 1, 4, 2))
+  twolevel_metadata <- list(original_dim = c(4L, 2L), group_representatives = c(3L, 1L))
   expect_equal(
     group_level_Omega(
       fitted_Omega(twolevel_Omega, FALSE), "twolevel_single", twolevel_data,
@@ -219,7 +216,7 @@ test_that("group_level_Omega recovers canonical group values", {
   augmented_Omega[, , , 2] <- array(
     rep(c(0.3, 0.6, 0.8), each = 4), dim = c(2, 2, 3)
   )
-  augmented_data <- data.frame(ff_n_group = c(3, rep(-99, 11)))
+  augmented_data <- data.frame(ff_group_size = rep(c(4, -99, -99, -99), 3))
   expect_equal(
     group_level_Omega(
       fitted_Omega(augmented_Omega, FALSE), "augmented", augmented_data, list()
@@ -287,16 +284,16 @@ test_that("fdtl function returns expected dataframe", {
 test_that("is_flocker_fit works", {
   testthat::skip_if(windows_cran)
 
-  expect_true(is_flocker_fit(example_flocker_model_single2))
+  expect_true(is_flocker_fit(fixture_fit("single")))
   expect_false(is_flocker_fit("foo"))
   expect_false(is_flocker_fit(NULL))
-  expect_false(is_flocker_fit(list(f = example_flocker_model_single2)))
+  expect_false(is_flocker_fit(list(f = fixture_fit("single"))))
 })
 
 test_that("type_flocker_fit function returns expected string", {
   testthat::skip_if(windows_cran)
 
-  expect_identical(type_flocker_fit(example_flocker_model_single2), "single")
+  expect_identical(type_flocker_fit(fixture_fit("single")), "single")
   
   # Create a dummy flocker_fit object
   dummy_flocker_fit <- structure(
@@ -806,53 +803,50 @@ test_that("validate_flock_params works as expected", {
   flocker_data <- fd_single
   multiseason <- NULL
   multi_init <- NULL
-  augmented <- FALSE
   threads <- NULL
   
   expect_silent(validate_flock_params(f_occ, f_det, flocker_data, multiseason, 
-                                      f_col, f_ex, multi_init, f_auto, augmented, threads))
+                                      f_col, f_ex, multi_init, f_auto, threads))
   
   
   f_occ <- ~ uc1 + ec1
   expect_error(validate_flock_params(f_occ, f_det, flocker_data, multiseason, 
-                                      f_col, f_ex, multi_init, f_auto, augmented, threads))
+                                      f_col, f_ex, multi_init, f_auto, threads))
   
   f_occ <- y ~ uc1
   expect_error(validate_flock_params(f_occ, f_det, flocker_data, multiseason, 
-                                      f_col, f_ex, multi_init, f_auto, augmented, threads))
+                                      f_col, f_ex, multi_init, f_auto, threads))
   
   flocker_data <- fd_single_C
   f_occ <- ~ uc1
   f_det <- ~ uc1
   
   expect_silent(validate_flock_params(f_occ, f_det, flocker_data, multiseason, 
-                                     f_col, f_ex, multi_init, f_auto, augmented, threads))
+                                     f_col, f_ex, multi_init, f_auto, threads))
   
   
   flocker_data <- fd_augmented
   f_det <- ~ uc1 + ec1
-  augmented <- TRUE
   
   expect_silent(validate_flock_params(f_occ, f_det, flocker_data, multiseason, 
-                                      f_col, f_ex, multi_init, f_auto, augmented,
-                                      threads))
+                                      f_col, f_ex, multi_init, f_auto, threads))
   expect_error(
     validate_flock_params(
       f_occ, f_det, flocker_data, multiseason, f_col, f_ex, multi_init,
-      f_auto, augmented, threads, f_meta = ~ 1
+      f_auto, threads, f_meta = ~ 1
     ),
     "f_meta must be NULL for augmented models"
   )
   expect_silent(
     validate_flock_params(
       NULL, brms::bf(det ~ 1, occ ~ 1), flocker_data, multiseason, f_col,
-      f_ex, multi_init, f_auto, augmented, threads
+      f_ex, multi_init, f_auto, threads
     )
   )
   expect_error(
     validate_flock_params(
       NULL, brms::bf(det ~ 1, occ ~ 1, Omega ~ 1), flocker_data, multiseason,
-      f_col, f_ex, multi_init, f_auto, augmented, threads
+      f_col, f_ex, multi_init, f_auto, threads
     ),
     "Do not include an Omega formula"
   )
@@ -860,38 +854,35 @@ test_that("validate_flock_params works as expected", {
   
   flocker_data <- fd_multi
   expect_error(validate_flock_params(f_occ, f_det, flocker_data, multiseason, 
-                                      f_col, f_ex, multi_init, f_auto, augmented, threads))
-  augmented <- FALSE
-  expect_error(validate_flock_params(f_occ, f_det, flocker_data, multiseason, 
-                                     f_col, f_ex, multi_init, f_auto, augmented, threads))
+                                      f_col, f_ex, multi_init, f_auto, threads))
   multiseason <- "colex"
   multi_init <- "explicit"
   expect_error(validate_flock_params(f_occ, f_det, flocker_data, multiseason, 
-                                     f_col, f_ex, multi_init, f_auto, augmented, threads))
+                                     f_col, f_ex, multi_init, f_auto, threads))
   f_col <- ~ uc1
   expect_error(validate_flock_params(f_occ, f_det, flocker_data, multiseason, 
-                                     f_col, f_ex, multi_init, f_auto, augmented, threads))
+                                     f_col, f_ex, multi_init, f_auto, threads))
   f_ex <- ~ uc1
   
   expect_silent(validate_flock_params(f_occ, f_det, flocker_data, multiseason, 
-                                      f_col, f_ex, multi_init, f_auto, augmented, threads))
+                                      f_col, f_ex, multi_init, f_auto, threads))
   
   multiseason <- "autologistic"
   multi_init <- "equilibrium"
   
   expect_error(validate_flock_params(f_occ, f_det, flocker_data, multiseason, 
-                                     f_col, f_ex, multi_init, f_auto, augmented, threads))
+                                     f_col, f_ex, multi_init, f_auto, threads))
   f_auto <- ~ uc1
   expect_error(validate_flock_params(f_occ, f_det, flocker_data, multiseason, 
-                                     f_col, f_ex, multi_init, f_auto, augmented, threads))
+                                     f_col, f_ex, multi_init, f_auto, threads))
   f_auto <- NULL
   f_occ <- NULL
   f_ex <- NULL
   expect_error(validate_flock_params(f_occ, f_det, flocker_data, multiseason, 
-                                     f_col, f_ex, multi_init, f_auto, augmented, threads))
+                                     f_col, f_ex, multi_init, f_auto, threads))
   f_auto <- ~ uc1
   expect_silent(validate_flock_params(f_occ, f_det, flocker_data, multiseason, 
-                                     f_col, f_ex, multi_init, f_auto, augmented, threads))
+                                     f_col, f_ex, multi_init, f_auto, threads))
 })
 
 test_that("two-level formula variables respect their data level", {
@@ -1063,59 +1054,16 @@ test_that("is_one_pos_int returns FALSE for a vector of integers", {
   expect_false(is_one_pos_int(integer_vector, m))
 })
 
+test_that("is_one_pos_int rejects nonfinite values", {
+  for (x in c(Inf, -Inf, NA_real_, NaN)) {
+    expect_false(is_one_pos_int(x))
+  }
+})
+
 test_that("is_one_pos_int returns FALSE for a NULL value", {
   null_value <- NULL
   m <- 0
   expect_false(is_one_pos_int(null_value, m))
-})
-
-test_that("shared_elements returns correct shared elements for two non-empty vectors", {
-  vec1 <- c(1, 2, 3, 4, 5, 6)
-  vec2 <- c(4, 5, 6, 7, 8, 9)
-  expected_output <- c(4, 5, 6)
-  expect_equal(shared_elements(vec1, vec2), expected_output)
-})
-
-test_that("shared_elements returns an empty vector when there are no shared elements", {
-  vec1 <- c(1, 2, 3)
-  vec2 <- c(4, 5, 6)
-  expected_output <- integer(0)
-  expect_equal(shared_elements(vec1, vec2), expected_output)
-})
-
-test_that("shared_elements handles vectors with duplicate elements correctly", {
-  vec1 <- c(1, 1, 2, 2, 3, 3)
-  vec2 <- c(2, 2, 3, 3, 4, 4)
-  expected_output <- c(2, 3)
-  expect_equal(shared_elements(vec1, vec2), expected_output)
-})
-
-test_that("shared_elements returns an empty vector when both input vectors are empty", {
-  vec1 <- integer(0)
-  vec2 <- integer(0)
-  expected_output <- integer(0)
-  expect_equal(shared_elements(vec1, vec2), expected_output)
-})
-
-test_that("shared_elements returns an empty vector when one input vector is empty", {
-  vec1 <- c(1, 2, 3)
-  vec2 <- integer(0)
-  expected_output <- integer(0)
-  expect_equal(shared_elements(vec1, vec2), expected_output)
-})
-
-test_that("shared_elements works with character vectors", {
-  vec1 <- c("apple", "banana", "cherry")
-  vec2 <- c("banana", "cherry", "date")
-  expected_output <- c("banana", "cherry")
-  expect_equal(shared_elements(vec1, vec2), expected_output)
-})
-
-test_that("shared_elements works with mixed-type vectors", {
-  vec1 <- c(1, "apple", 2, "banana")
-  vec2 <- c("banana", 2, "date", 3)
-  expected_output <- c(2, "banana")
-  expect_equal(shared_elements(vec1, vec2), expected_output)
 })
 
 test_that("max_position_not_na works correctly", {

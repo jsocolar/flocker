@@ -10,11 +10,11 @@
 #' @return Posterior predictions
 #' @noRd
 posterior_predict_occupancy_single_C <- function(i, prep, ...) {
-  mu <- brms::get_dpar(prep, "mu", i = i)
-  occ <- brms::get_dpar(prep, "occ", i = i)
+  detection <- inv_logit(brms::get_dpar(prep, "mu", i = i))
+  occupancy <- inv_logit(brms::get_dpar(prep, "occ", i = i))
   trials <- prep$data$vint1[i]
-  stats::rbinom(length(mu), 1, boot::inv.logit(mu)) *
-    stats::rbinom(length(mu), trials, boot::inv.logit(occ))
+  stats::rbinom(length(detection), 1, occupancy) *
+    stats::rbinom(length(detection), trials, detection)
 }
 
 #' A posterior epred function for the rep-constant occupancy model, sufficient 
@@ -25,9 +25,7 @@ posterior_predict_occupancy_single_C <- function(i, prep, ...) {
 #' @return Posterior epreds
 #' @noRd
 posterior_epred_occupancy_single_C <- function(prep) {
-  mu <- brms::get_dpar(prep, "mu")
-  occ <- brms::get_dpar(prep, "occ")
-  trials <- prep$data$vint1
-  trials <- matrix(trials, nrow = nrow(mu), ncol = ncol(mu), byrow = TRUE)
-  mu * occ * trials
+  detection <- inv_logit(brms::get_dpar(prep, "mu"))
+  occupancy <- inv_logit(brms::get_dpar(prep, "occ"))
+  sweep(occupancy * detection, 2L, prep$data$vint1, "*")
 }

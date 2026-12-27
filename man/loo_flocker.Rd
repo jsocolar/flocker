@@ -7,7 +7,7 @@
 loo_flocker(x, thin = NULL)
 }
 \arguments{
-\item{x}{a flocker_fit object or a list of flocker_fit objects}
+\item{x}{a flocker_fit object or a nonempty list of flocker_fit objects}
 
 \item{thin}{specify the amount of thinning required. 1 or NULL implies no thinning, 2 implies every other value, 3 every third, etc.}
 }

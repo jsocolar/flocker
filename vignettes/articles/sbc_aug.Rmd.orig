@@ -70,7 +70,7 @@ augmented pool.
 model_name <- paste0(tempdir(), "/sbc_augmented_model.stan")
 
 repeat {
-  omega <- boot::inv.logit(rnorm(1, 0, .1))
+  omega <- flocker::inv_logit(rnorm(1, 0, .1))
   available <- rbinom(1, params$n_pseudospecies_augmented, omega)
   if (available == 0) next
 
@@ -131,14 +131,13 @@ scode <- flocker_stancode(
       brms::set_prior("std_normal()", dpar = "occ") +
       brms::set_prior("std_normal()", class = "sd", dpar = "occ") +
       brms::set_prior("normal(0, 0.1)", class = "Intercept", dpar = "Omega"),
-    backend = "cmdstanr",
-    augmented = TRUE
+    backend = "cmdstanr"
   )
 writeLines(scode, model_name)
 
 aug_generator <- function(N){
   repeat {
-    omega <- boot::inv.logit(rnorm(1, 0, .1))
+    omega <- flocker::inv_logit(rnorm(1, 0, .1))
     available <- rbinom(1, params$n_pseudospecies_augmented, omega)
     if (available == 0) next
 
@@ -197,15 +196,14 @@ aug_generator <- function(N){
       `b[3]` = coef_means[3],
       `b_occ[1]` = coef_means[4],
       `b_occ[2]` = coef_means[5],
-      `Intercept_Omega` = boot::logit(omega)
+      `Intercept_Omega` = flocker::logit(omega)
       # Optional but recommended for “fuller” SBC on the augmented model:
       # `sd_1[1]` = sigma[1], ...
     ),
     generated = flocker_standata(
       f_occ = ~ 0 + Intercept + uc1 + (1 + uc1 || ff_species),
       f_det = ~ 0 + Intercept + uc1 + ec1 + (1 + uc1 + ec1 || ff_species),
-      flocker_data = flocker_data,
-      augmented = TRUE
+      flocker_data = flocker_data
     )
   )
 }

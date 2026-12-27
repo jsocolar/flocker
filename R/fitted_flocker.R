@@ -41,6 +41,8 @@
 #'     repeating unit-level values across visits. For multiseason models, this
 #'     also returns values for never-visited units that are not part of a
 #'     trailing block of never-visited units.
+#'     For data formatted with `obs = NULL` and no prediction visits,
+#'     unit-level output is automatic.
 #' @return A list of sets of expected values (one per component). If `new_data` 
 #'     is a dataframe, each element contains one row per row of `new_data`.
 #'     Otherwise, returns in the shape of the observation matrix/array used 
@@ -70,217 +72,107 @@ fitted_flocker <- function(
     is_one_logical(unit_level),
     msg = "unit_level must be a single logical value"
   )
-  assertthat::assert_that(
-    is_one_logical(summarise),
-    msg = "summarise must be a single logical value"
+  draw_ids <- validate_fitted_params(
+    flocker_fit, new_data, response, summarise, CI, draw_ids,
+    allow_dataframe = TRUE
   )
-  if(summarise){
-    assertthat::assert_that(
-      is.numeric(CI),
-      msg = "CI must be numeric"
-    )
-    assertthat::assert_that(
-      length(CI) == 2,
-      msg = "CI must be of length 2"
-    )
-    assertthat::assert_that(
-      all(CI >= 0) & all(CI <= 1),
-      msg = "CI must be between zero and one inclusive"
-    )
+  new_data <- resolve_prediction_data(flocker_fit, new_data)
+  if (!has_prediction_visits(new_data)) {
+    if (missing(components)) components <- setdiff(components, "det")
+    unit_level <- TRUE
   }
-  ndraws_total <- brms::ndraws(flocker_fit)
-  if(!is.null(draw_ids)) {
-    assertthat::assert_that(
-      max(draw_ids) <= ndraws_total,
-      msg = "A requested draw id is greater than the number of draws contained in flocker_fit"
-    )
-  } else {
-    draw_ids <- seq_len(brms::ndraws(flocker_fit))
-  }
-  
-  if(!is.null(new_data)) {
-    assertthat::assert_that(
-      isTRUE(class(new_data) == "data.frame") | isTRUE(is_flocker_data(new_data)),
-      msg = "new_data must be NULL, a dataframe, or a flocker_data object"
-    )
-    if(is_flocker_data(new_data)) {
-      assertthat::assert_that(
-        new_data$type == attributes(flocker_fit)$data_type,
-        msg = "new_data is formatted for a different model type than flocker_fit"
-      )
-    }
-  }
-  
-  model_type <- type_flocker_fit(flocker_fit)
-  dt <- attributes(flocker_fit)$data_type
-  relevant_components <- params_by_type[[model_type]]
-  if("col" %in% components){components[components == "col"] <- "colo"}
-  
-  use_components <- components[components %in% relevant_components]
-  
+
+  predictors <- occupancy_linear_predictors(
+    flocker_fit, type_flocker_fit(flocker_fit), new_data, draw_ids,
+    allow_new_levels, sample_new_levels, components, re_formula
+  )
+  data_object <- if (is.null(new_data)) flocker_fit else new_data
+  format_occupancy_predictors(
+    predictors, data_object, draw_ids, unit_level, response, summarise, CI
+  )
+}
+
+occupancy_linear_predictors <- function(
+    flocker_fit, likelihood_type, new_data, draw_ids, allow_new_levels,
+    sample_new_levels, components = params_by_type[[likelihood_type]],
+    re_formula = NULL
+    ) {
+  if ("col" %in% components) components[components == "col"] <- "colo"
+  dpars <- c(occ = "occ", colo = "colo", ex = "ex", auto = "autologistic",
+             det = "mu", Omega = "Omega")
+  dpars <- dpars[names(dpars) %in% intersect(components, params_by_type[[likelihood_type]])]
+  if ("det" %in% names(dpars)) require_prediction_visits(new_data)
   assertthat::assert_that(
-    length(use_components) > 0,
+    length(dpars) > 0L,
     msg = "none of the requested components is relevant to the supplied model type"
   )
-  
-  old_data <- flocker_fit$data
-  
-  if(is.null(new_data)) { # new data not provided
-    new_data_fmtd <- old_data
-  } else if(is_flocker_data(new_data)) {
-    new_data_fmtd <- new_data$data
-  } else {
-    new_data_fmtd <- new_data
-  }
-  
-  # Handle models fitted via 0 + Intercept syntax with newdata
-  if(
-    ("Intercept" %in% names(flocker_fit$data)) &
-    !("Intercept" %in% names(new_data_fmtd))){
-    new_data_fmtd$Intercept <- 1
-  }
-  
-  f_form <- flocker_fit$formula
-  
-  component_list <- list()
-  
-  if("occ" %in% use_components) {
-    occ_covs <- all.vars(f_form[[2]]$occ[[3]])
-    linpred_occ <- t(
-      brms::posterior_linpred(
-        flocker_fit, dpar = "occ", draw_ids = draw_ids, newdata = new_data_fmtd, 
-        re_formula = re_formula, allow_new_levels = allow_new_levels, 
-        sample_new_levels = sample_new_levels,
-        req_vars = occ_covs
-        )
-      )
-    if(response){
-      linpred_occ <- boot::inv.logit(linpred_occ)
-    }
-    component_list$linpred_occ <- linpred_occ
-  }
-  if("colo" %in% use_components) {
-    colo_covs <- all.vars(f_form[[2]]$colo[[3]])
-    linpred_colo <- t(
-      brms::posterior_linpred(
-        flocker_fit, dpar = "colo", draw_ids = draw_ids, newdata = new_data_fmtd, 
-        re_formula = re_formula, allow_new_levels = allow_new_levels, 
-        sample_new_levels = sample_new_levels,
-        req_vars = colo_covs
-        )
-      )
-    if(response){
-      linpred_colo <- boot::inv.logit(linpred_colo)
-    }
-    component_list$linpred_col <- linpred_colo
-  }
-  if("ex" %in% use_components) {
-    ex_covs <- all.vars(f_form[[2]]$ex[[3]])
-    linpred_ex <- t(
-      brms::posterior_linpred(
-        flocker_fit, dpar = "ex", draw_ids = draw_ids, newdata = new_data_fmtd, 
-        re_formula = re_formula, allow_new_levels = allow_new_levels, 
-        sample_new_levels = sample_new_levels,
-        req_vars = ex_covs
-        )
-      )
-    if(response){
-      linpred_ex <- boot::inv.logit(linpred_ex)
-    }
-    component_list$linpred_ex <- linpred_ex
-  }
-  if("auto" %in% use_components) {
-    auto_covs <- all.vars(f_form[[2]]$autologistic[[3]])
-    linpred_auto <- t(
-      brms::posterior_linpred(
-        flocker_fit, dpar = "autologistic", draw_ids = draw_ids, newdata = new_data_fmtd, 
-        re_formula = re_formula, allow_new_levels = allow_new_levels, 
-        sample_new_levels = sample_new_levels,
-        req_vars = auto_covs
-        )
-      )
 
-    component_list$linpred_auto <- linpred_auto
-  }
-  if("det" %in% use_components) {
-    det_covs <- all.vars(f_form[[1]][[3]])
-    linpred_det <- t(
-      brms::posterior_linpred(
-        flocker_fit, dpar = "mu", draw_ids = draw_ids, newdata = new_data_fmtd, 
-        re_formula = re_formula, allow_new_levels = allow_new_levels,
-        sample_new_levels = sample_new_levels,
-        req_vars = det_covs
-        )
-      )
-    if(response){
-      linpred_det <- boot::inv.logit(linpred_det)
-    }
-    component_list$linpred_det <- linpred_det
-  }
-  
-  if("Omega" %in% use_components) {
-    Omega_covs <- all.vars(f_form[[2]]$Omega[[3]])
-    
-    linpred_Omega <- t(
-      brms::posterior_linpred(
-        flocker_fit, dpar = "Omega", draw_ids = draw_ids, newdata = new_data_fmtd, 
-        re_formula = re_formula, allow_new_levels = allow_new_levels, 
-        sample_new_levels = sample_new_levels,
-        req_vars = Omega_covs
-        )
-      )
-    if(response){
-      linpred_Omega <- boot::inv.logit(linpred_Omega)
-    }
-    component_list$linpred_Omega <- linpred_Omega
-  }
-  
-  if(summarise) {
-    cl2 <- lapply(component_list, summarise_fun, CI = CI)
-  } else {
-    cl2 <- component_list
-  }
-  
-  if(is.null(new_data)) {
-    gp <- get_positions(flocker_fit, unit_level = unit_level)
-    out <- lapply(cl2, reshape_fun, gp = gp)
-    names(out) <- names(cl2)
+  prediction_data <- if (is.null(new_data)) {
+    flocker_fit$data
   } else if (is_flocker_data(new_data)) {
-    gp <- get_positions(new_data, unit_level = unit_level)
-    out <- lapply(cl2, reshape_fun, gp = gp)
-    names(out) <- names(cl2)
+    new_data$data
   } else {
-    out <- cl2
+    new_data
   }
-  
-  if(is.null(new_data) | is_flocker_data(new_data)) {
-    dn <- list(
-      paste0("site_", seq_len(dim(out[[1]])[1]))
-    )
-    if(!unit_level) {
-      dn <- append(dn, list(paste0("visit_", seq_len(dim(out[[1]])[2]))))
-      multi_ind <- 3
-    } else {
-      multi_ind <- 2
-    }
-    if(dt == "augmented"){
-      dn <- append(dn, list(paste0("species_", seq_len(dim(out[[1]])[multi_ind]))))
-    }
-    if(dt == "multi"){
-      dn <- append(dn, list(paste0("timestep_", seq_len(dim(out[[1]])[multi_ind]))))
-    }
+  prediction_data <- restore_prediction_intercept(prediction_data, flocker_fit$data)
+
+  req_vars <- prediction_required_vars(flocker_fit, dpars)
+
+  # Each component uses the same simulated group-level effects for new levels.
+  prep <- brms::prepare_predictions(
+    flocker_fit, newdata = prediction_data, draw_ids = draw_ids,
+    re_formula = re_formula, allow_new_levels = allow_new_levels,
+    sample_new_levels = sample_new_levels, check_response = FALSE, req_vars = req_vars
+  )
+  predictors <- lapply(dpars, function(dpar) {
+    t(brms::posterior_epred(prep, dpar = dpar, nlpar = NULL, sort = FALSE,
+                           scale = "linear", summary = FALSE))
+  })
+  output_names <- names(dpars)
+  output_names[output_names == "colo"] <- "col"
+  stats::setNames(predictors, paste0("linpred_", output_names))
+}
+
+format_occupancy_predictors <- function(
+    predictors, data_object, draw_ids, unit_level = FALSE, response = TRUE,
+    summarise = FALSE, CI = c(.05, .95)
+    ) {
+  if (response) {
+    probabilities <- names(predictors) != "linpred_auto"
+    predictors[probabilities] <- lapply(predictors[probabilities], inv_logit)
+  }
+  if (summarise) predictors <- lapply(predictors, summarise_fun, CI = CI)
+
+  formatted_data <- !is.data.frame(data_object)
+  if (formatted_data) {
+    metadata <- get_flocker_metadata(data_object)
+    dt <- metadata$type
+    gp <- get_positions(data_object, unit_level = unit_level)
+    out <- lapply(predictors, reshape_fun, gp = gp)
+    prefixes <- "site"
+    if (!unit_level) prefixes <- c(prefixes, "visit")
+    if (dt == "augmented") prefixes <- c(prefixes, "species")
+    if (dt == "multi") prefixes <- c(prefixes, "timestep")
   } else {
-    dn <- list(
-      paste0("row_", seq_len(dim(out[[1]])[1]))
-    )
+    out <- predictors
+    prefixes <- "row"
   }
-  
-  if(summarise){
-    dn <- append(dn, list(c("mean", paste0("Q", c(min(CI)*100, paste0(max(CI)*100))))))
-  } else {
-    dn <- append(dn, list(paste0("draw_", draw_ids)))
+
+  shape <- dim(out[[1L]])
+  dn <- lapply(seq_along(prefixes), function(i) {
+    paste0(prefixes[i], "_", seq_len(shape[i]))
+  })
+  if (formatted_data && (is_prediction_data(data_object) ||
+                         dt %in% c("single", "multi", "augmented"))) {
+    original_names <- metadata$original_dimnames
+    if (dt %in% c("multi", "augmented") && unit_level) original_names <- original_names[c(1, 3)]
+    for (i in seq_along(dn)) {
+      if (!is.null(original_names[[i]])) dn[[i]] <- original_names[[i]]
+    }
   }
-  
+
+  draw_names <- if (summarise) c("mean", paste0("Q", 100 * CI)) else paste0("draw_", draw_ids)
+  dn <- c(dn, list(draw_names))
   for(i in seq_along(out)){
     dimnames(out[[i]]) <- dn
   }
@@ -306,19 +198,9 @@ summarise_fun <- function(x, CI) {
 #' @param gp output of get_positions
 #' @noRd
 reshape_fun <- function(x, gp) {
-  assertthat::assert_that(is.matrix(x) | is.data.frame(x))
-  gp_dim <- dim(gp)
-  if(is.null(gp_dim)) {
-    gp_dim <- length(gp)
-  }
-  ai <- list()
-  for(i in seq_len(ncol(x))) {
-    ai[[i]] <- array(x[,i][gp], dim = gp_dim)
-  }
-  if(ncol(x) > 1) {
-    arr_dim <- length(dim(ai[[1]]))
-    return(abind::abind(ai, along = arr_dim + 1))
-  } else {
-    return(array(ai[[1]], dim = c(dim(ai[[1]]), 1)))
-  }
+  assertthat::assert_that(is.matrix(x) || is.data.frame(x))
+  gp_dim <- if (is.null(dim(gp))) length(gp) else dim(gp)
+  # Apply the packed row index to every draw, retaining singleton dimensions.
+  values <- as.matrix(x)[as.vector(gp), , drop = FALSE]
+  array(values, dim = c(gp_dim, ncol(x)))
 }
