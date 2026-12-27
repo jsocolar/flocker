@@ -1,5 +1,8 @@
 # flocker 2.0 (development)
 
+* Added `spatial_join_counts()` to compare observed and replicated positive
+  joins across distance bands.
+
 * Added `pp_check_flocker()` for custom posterior predictive discrepancies on
   occupancy and N-mixture fits, and `detection_history()` for comparing ordered
   binary histories across cohorts of comparable survey effort. The default

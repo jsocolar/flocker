@@ -57,7 +57,8 @@ pp_check_flocker <- function(fit, check = detection_history(), ndraws = NULL,
                              draw_ids = NULL, new_data = NULL,
                              history_condition = FALSE, discrepancy_args = NULL) {
   if (identical(check, "help")) {
-    cat("Built-in posterior predictive checks:\n  detection_history()\n")
+    cat("Built-in posterior predictive checks:\n",
+        "  detection_history()\n  spatial_join_counts()\n", sep = "")
     return(invisible(NULL))
   }
   nmix_fit <- is_nmix_fit(fit)
@@ -548,4 +549,166 @@ print.flocker_ppc_distribution <- function(x, ...) {
   grid::grid.newpage()
   grid::grid.draw(x)
   invisible(x)
+}
+
+#### Spatial join counts ####
+
+#' Configure a spatial join-count check
+#'
+#' Count pairs of surveyed units in which both units had at least one
+#' detection. Use the result as the `check` in [pp_check_flocker()].
+#' @param coordinates Two numeric columns of projected planar coordinates, in
+#'   the same row order as the units or sites in the comparison data.
+#'   If both have row names, those names must match.
+#' @param distance_breaks A strictly increasing vector of at least two
+#'   nonnegative, finite distances in the coordinate units. Bands include their
+#'   upper boundary. The first band also includes its lower boundary.
+#' @param by Optional name of a unit covariate. Count pairs within each level
+#'   of this covariate.
+#' @details The check fixes neighbor pairs using the coordinates and survey
+#'   schedule, then counts positive pairs in the observed and replicated
+#'   datasets. A unit is positive if any sampled visit has a detection or a
+#'   positive count. Totally unsurveyed units and bands with no pairs do not
+#'   contribute.
+#'
+#'   Augmented models are evaluated separately for each recorded species.
+#'   Dynamic models are evaluated separately for each season. To request
+#'   species-level comparisons, `by = "species"` uses the species dimension
+#'   for augmented models and a unit covariate for other multispecies fits.
+#'   A covariate omitted from the fitted data can be supplied in `new_data`.
+#'
+#'   The result's `details$joins` table labels each statistic and records the
+#'   number of eligible pairs, surveyed units, and units with detections.
+#'   Excess positive joins can reflect excess clustering or more widespread
+#'   detections overall. The check uses detections, which can cluster because of
+#'   spatial structure in occupancy or in detection.
+#' @return A check specification for [pp_check_flocker()].
+#' @md
+#' @export
+#' @examples
+#' \dontrun{
+#' result <- pp_check_flocker(fit, spatial_join_counts(xy, c(0, 500, 1000, 2000),
+#'                                                    by = "species"))
+#' plot(result, style = "distribution")
+#' }
+spatial_join_counts <- function(coordinates, distance_breaks, by = NULL) {
+  coordinates <- as.matrix(coordinates)
+  if (!is.numeric(coordinates) || length(dim(coordinates)) != 2L ||
+      ncol(coordinates) != 2L || any(!is.finite(coordinates))) {
+    stop("coordinates must have two finite numeric columns.", call. = FALSE)
+  }
+  if (!is.numeric(distance_breaks) || !is.null(dim(distance_breaks)) ||
+      length(distance_breaks) < 2L || any(!is.finite(distance_breaks)) ||
+      distance_breaks[1L] < 0 || any(diff(distance_breaks) <= 0)) {
+    stop("distance_breaks must be strictly increasing, finite, and nonnegative.",
+         call. = FALSE)
+  }
+  if (!is.null(by) && (!is.character(by) || length(by) != 1L || is.na(by) || !nzchar(by))) {
+    stop("by must name one unit covariate.", call. = FALSE)
+  }
+  structure(function(data) {
+    setup_spatial_join_counts(data, coordinates, distance_breaks, by)
+  }, class = "flocker_ppc_config")
+}
+
+setup_spatial_join_counts <- function(data, coordinates, breaks, by) {
+  obs <- data$obs
+  if (nrow(coordinates) != nrow(obs)) {
+    stop("coordinates must have one row per unit or site.", call. = FALSE)
+  }
+  coordinate_names <- rownames(coordinates)
+  site_names <- dimnames(obs)[[1L]]
+  if (!is.null(coordinate_names) && !is.null(site_names) &&
+      !identical(coordinate_names, site_names)) {
+    stop("Coordinate row names must match the unit or site names in order.", call. = FALSE)
+  }
+  n_site <- nrow(obs)
+  n_visit <- ncol(obs)
+  nested <- length(dim(obs)) == 3L
+  n_slice <- if (nested) dim(obs)[3L] else 1L
+  slice_names <- if (nested) dimnames(obs)[[3L]]
+  if (is.null(slice_names)) slice_names <- as.character(seq_len(n_slice))
+  augmented <- data$type == "augmented"
+  if (augmented && identical(by, "species")) by <- NULL
+  slices <- if (augmented) which(!grepl("^pseudospecies[0-9]+$", slice_names)) else
+    seq_len(n_slice)
+  dim(obs) <- c(n_site, n_visit, n_slice)
+  comparisons <- list()
+  groups <- list()
+  for (s in slices) {
+    surveyed <- rowSums(!is.na(obs[, , s, drop = FALSE])) > 0L
+    detected <- rowSums(obs[, , s, drop = FALSE] > 0L, na.rm = TRUE) > 0L
+    # Augmented species share the same survey mask and site covariates.
+    if (!augmented || s == slices[1L]) {
+      unit_covs <- if (data$type == "multi") data$unit_covs[[s]] else data$unit_covs
+      sites <- spatial_join_groups(surveyed, unit_covs, by)
+      edges <- lapply(sites, spatial_neighbor_pairs, coordinates = coordinates, breaks = breaks)
+    }
+    for (g in seq_along(sites)) {
+      for (pairs in split(edges[[g]], edges[[g]]$band, drop = TRUE)) {
+        k <- length(comparisons) + 1L
+        comparisons[[k]] <- pairs
+        band <- pairs$band[1L]
+        groups[[k]] <- data.frame(
+          slice = s, species = if (augmented) slice_names[s] else NA_character_,
+          season = if (data$type == "multi") slice_names[s] else NA_character_,
+          group = names(sites)[g], lower = breaks[band], upper = breaks[band + 1L],
+          pairs = nrow(pairs), surveyed_units = length(sites[[g]]),
+          detected_units = sum(detected[sites[[g]]])
+        )
+      }
+    }
+  }
+  if (!length(comparisons)) {
+    stop("No surveyed pairs fall within the requested distance bands.", call. = FALSE)
+  }
+  joins <- do.call(rbind, groups)
+  band_labels <- paste0(joins$lower, " to ", joins$upper)
+  if (!is.null(by)) band_labels <- paste(joins$group, band_labels, sep = ": ")
+  if (nested) band_labels <- paste(slice_names[joins$slice], band_labels, sep = ": ")
+  joins$statistic <- make.unique(band_labels)
+  slice_columns <- match(joins$slice, slices)
+  joins$slice <- NULL
+
+  count_joins <- function(obs) {
+    dim(obs) <- c(n_site, n_visit, n_slice)
+    detected <- matrix(vapply(slices, function(s) {
+      rowSums(obs[, , s, drop = FALSE] > 0L, na.rm = TRUE) > 0L
+    }, logical(n_site)), nrow = n_site)
+    counts <- vapply(seq_along(comparisons), function(i) {
+      pairs <- comparisons[[i]]
+      s <- slice_columns[i]
+      sum(detected[pairs$from, s] & detected[pairs$to, s])
+    }, numeric(1))
+    stats::setNames(counts, joins$statistic)
+  }
+  list(statistic = count_joins, name = "spatial_join_counts", details = list(joins = joins))
+}
+
+spatial_join_groups <- function(surveyed, unit_covs, by) {
+  sites <- which(surveyed)
+  if (is.null(by)) return(list(all = sites))
+  if (!by %in% names(unit_covs)) {
+    stop("The unit covariate '", by, "' is unavailable for grouping.", call. = FALSE)
+  }
+  groups <- unit_covs[[by]][sites]
+  if (anyNA(groups)) stop("The grouping covariate has missing values at surveyed units.", call. = FALSE)
+  split(sites, groups, drop = TRUE)
+}
+
+spatial_neighbor_pairs <- function(sites, coordinates, breaks) {
+  # Sort by x to inspect only pairs within the largest distance in that axis.
+  sites <- sites[order(coordinates[sites, 1L])]
+  x <- coordinates[sites, 1L]
+  y <- coordinates[sites, 2L]
+  end <- findInterval(x + breaks[length(breaks)], x)
+  pairs <- lapply(which(end > seq_along(x)), function(i) {
+    j <- seq.int(i + 1L, end[i])
+    distance <- sqrt((x[j] - x[i])^2 + (y[j] - y[i])^2)
+    band <- cut(distance, breaks, labels = FALSE, include.lowest = TRUE)
+    keep <- !is.na(band)
+    data.frame(from = rep.int(sites[i], sum(keep)), to = sites[j[keep]], band = band[keep])
+  })
+  if (!length(pairs)) return(data.frame(from = integer(), to = integer(), band = integer()))
+  do.call(rbind, pairs)
 }
