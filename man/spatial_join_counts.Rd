@@ -6,9 +6,10 @@
 \usage{
 spatial_join_counts(
   coordinates,
-  distance_breaks,
+  distance_breaks = NULL,
   by = NULL,
-  statistic = c("standardized", "raw")
+  statistic = c("standardized", "raw"),
+  weights = NULL
 )
 }
 \arguments{
@@ -21,7 +22,8 @@ unit or site names when those are available.}
 \item{distance_breaks}{One or more strictly increasing, positive, finite
 upper boundaries in kilometers. The first band starts at zero, inclusive.
 All band intervals are closed at the upper boundary and intervals after
-the first are open at the lower boundary.}
+the first are open at the lower boundary. NULL (the default) selects the
+distances automatically. Supply either explicit breaks or \code{weights}.}
 
 \item{by}{Optional name of a unit covariate or a column in the \code{sf}
 coordinates. Count pairs within each group defined by this variable.
@@ -29,7 +31,10 @@ If the name is present in both sources, their group labels must agree at
 surveyed units.}
 
 \item{statistic}{Use \code{"standardized"} (default) for the standardized
-positive join count or \code{"raw"} for the positive join count.}
+positive join count or \code{"raw"} for the unstandardized count or weighted sum.}
+
+\item{weights}{Optional Gaussian weights from \code{\link[=gaussian_weights]{gaussian_weights()}}. NULL
+(the default) uses unweighted distance bands.}
 }
 \value{
 A check specification for \code{\link[=pp_check_flocker]{pp_check_flocker()}}.
@@ -53,7 +58,24 @@ models and each season separately for dynamic models. If \code{by} is
 supplied, comparisons are further separated by group within each species
 or season. A grouping covariate can also be supplied in \code{new_data}.
 
-Standardization subtracts the expected join count and divides by its
+Automatic distances are the pooled medians of the distances to each
+surveyed site's 1st, 4th, and 16th nearest neighbors within its own
+comparison group. Additional ranks double from 32 up to 25 percent of
+the largest group's size. Sites with too few neighbors skip that rank.
+Only distinct positive median distances are used. Distances are shared
+across groups. A survey layout shared by all species in an augmented
+model contributes once.
+
+Automatic bands are merged with their next neighbor (or the previous
+band for the last band) when fewer than half of the groups support the
+band, until each band meets that rule or only one band remains. A group
+supports a band when at least 20 percent of its surveyed sites participate
+and the effective number of sites is at least 10. The effective number is
+the squared sum of the site degrees divided by their sum of squares. A
+site's degree is the number of pairs in which it participates. Explicit
+breaks and Gaussian comparisons are kept at their requested scales.
+
+Standardization subtracts the expected join count or weighted sum and divides by its
 standard deviation under uniform random placement of the same number of
 detected units among the surveyed units in the comparison, including those
 with no neighbors in the band. This is calculated separately for the
@@ -62,7 +84,11 @@ missing when the randomization variance is zero.
 
 The result's \code{details$joins} table labels each comparison and reports the
 number of eligible pairs, surveyed units, units with detections
-(\code{detected_units}), and observed positive joins (\code{raw_count}).
+(\code{detected_units}), and observed positive joins within the band or cutoff
+(\code{raw_count}). It also reports participating and effective sites and
+whether the comparison meets the support thresholds above. Gaussian
+comparisons report the half-weight distance, cutoff, and observed weighted
+sum (\code{weighted_sum}).
 Excess raw joins can reflect clustering or more widespread detections
 overall. Spatial structure in either occupancy or detection can produce
 clustered detections.
@@ -70,8 +96,10 @@ clustered detections.
 \examples{
 \dontrun{
 locations <- sf::st_as_sf(sites, coords = c("longitude", "latitude"), crs = 4326)
-check <- spatial_join_counts(locations, c(0.5, 1, 2), by = "species")
-result <- pp_check_flocker(fit, check)
+result <- pp_check_flocker(fit, spatial_join_counts(locations, by = "species"))
 plot(result, style = "distribution")
+
+check <- spatial_join_counts(locations, weights = gaussian_weights(c(2, 5, 10)))
+pp_check_flocker(fit, check)
 }
 }

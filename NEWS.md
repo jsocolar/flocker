@@ -2,8 +2,10 @@
 
 * Added `spatial_join_counts()` to compare observed and replicated positive
   joins across distance bands in kilometers using `sf` point coordinates. The
-  default standardizes for the number of detected units. Use
-  `statistic = "raw"` to compare counts directly.
+  default selects distance bands from within-group nearest-neighbor distances
+  and standardizes for the number of detected units. Supply explicit breaks
+  or use `gaussian_weights()` for distance weighting. Use `statistic = "raw"`
+  to compare counts or weighted sums directly.
 
 * Added `pp_check_flocker()` for custom posterior predictive discrepancies on
   occupancy and N-mixture fits, and `detection_history()` for comparing ordered

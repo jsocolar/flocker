@@ -566,13 +566,16 @@ print.flocker_ppc_distribution <- function(x, ...) {
 #' @param distance_breaks One or more strictly increasing, positive, finite
 #'   upper boundaries in kilometers. The first band starts at zero, inclusive.
 #'   All band intervals are closed at the upper boundary and intervals after
-#'   the first are open at the lower boundary.
+#'   the first are open at the lower boundary. NULL (the default) selects the
+#'   distances automatically. Supply either explicit breaks or `weights`.
 #' @param by Optional name of a unit covariate or a column in the `sf`
 #'   coordinates. Count pairs within each group defined by this variable.
 #'   If the name is present in both sources, their group labels must agree at
 #'   surveyed units.
 #' @param statistic Use `"standardized"` (default) for the standardized
-#'   positive join count or `"raw"` for the positive join count.
+#'   positive join count or `"raw"` for the unstandardized count or weighted sum.
+#' @param weights Optional Gaussian weights from [gaussian_weights()]. NULL
+#'   (the default) uses unweighted distance bands.
 #' @details The check fixes neighbor pairs using the coordinates and survey
 #'   schedule, then counts positive pairs in the observed and replicated
 #'   datasets. A unit is positive if any sampled visit has a detection or a
@@ -586,7 +589,24 @@ print.flocker_ppc_distribution <- function(x, ...) {
 #'   supplied, comparisons are further separated by group within each species
 #'   or season. A grouping covariate can also be supplied in `new_data`.
 #'
-#'   Standardization subtracts the expected join count and divides by its
+#'   Automatic distances are the pooled medians of the distances to each
+#'   surveyed site's 1st, 4th, and 16th nearest neighbors within its own
+#'   comparison group. Additional ranks double from 32 up to 25 percent of
+#'   the largest group's size. Sites with too few neighbors skip that rank.
+#'   Only distinct positive median distances are used. Distances are shared
+#'   across groups. A survey layout shared by all species in an augmented
+#'   model contributes once.
+#'
+#'   Automatic bands are merged with their next neighbor (or the previous
+#'   band for the last band) when fewer than half of the groups support the
+#'   band, until each band meets that rule or only one band remains. A group
+#'   supports a band when at least 20 percent of its surveyed sites participate
+#'   and the effective number of sites is at least 10. The effective number is
+#'   the squared sum of the site degrees divided by their sum of squares. A
+#'   site's degree is the number of pairs in which it participates. Explicit
+#'   breaks and Gaussian comparisons are kept at their requested scales.
+#'
+#'   Standardization subtracts the expected join count or weighted sum and divides by its
 #'   standard deviation under uniform random placement of the same number of
 #'   detected units among the surveyed units in the comparison, including those
 #'   with no neighbors in the band. This is calculated separately for the
@@ -595,7 +615,11 @@ print.flocker_ppc_distribution <- function(x, ...) {
 #'
 #'   The result's `details$joins` table labels each comparison and reports the
 #'   number of eligible pairs, surveyed units, units with detections
-#'   (`detected_units`), and observed positive joins (`raw_count`).
+#'   (`detected_units`), and observed positive joins within the band or cutoff
+#'   (`raw_count`). It also reports participating and effective sites and
+#'   whether the comparison meets the support thresholds above. Gaussian
+#'   comparisons report the half-weight distance, cutoff, and observed weighted
+#'   sum (`weighted_sum`).
 #'   Excess raw joins can reflect clustering or more widespread detections
 #'   overall. Spatial structure in either occupancy or detection can produce
 #'   clustered detections.
@@ -605,18 +629,21 @@ print.flocker_ppc_distribution <- function(x, ...) {
 #' @examples
 #' \dontrun{
 #' locations <- sf::st_as_sf(sites, coords = c("longitude", "latitude"), crs = 4326)
-#' check <- spatial_join_counts(locations, c(0.5, 1, 2), by = "species")
-#' result <- pp_check_flocker(fit, check)
+#' result <- pp_check_flocker(fit, spatial_join_counts(locations, by = "species"))
 #' plot(result, style = "distribution")
+#'
+#' check <- spatial_join_counts(locations, weights = gaussian_weights(c(2, 5, 10)))
+#' pp_check_flocker(fit, check)
 #' }
-spatial_join_counts <- function(coordinates, distance_breaks, by = NULL,
-                                statistic = c("standardized", "raw")) {
+spatial_join_counts <- function(coordinates, distance_breaks = NULL, by = NULL,
+                                statistic = c("standardized", "raw"), weights = NULL) {
   statistic <- match.arg(statistic)
-  if (!is.numeric(distance_breaks) || !is.null(dim(distance_breaks)) ||
-      !length(distance_breaks) || any(!is.finite(distance_breaks)) ||
-      distance_breaks[1L] <= 0 || any(diff(distance_breaks) <= 0)) {
-    stop("distance_breaks must be strictly increasing, finite, and positive.",
-         call. = FALSE)
+  if (!is.null(distance_breaks)) {
+    validate_spatial_distances(distance_breaks, "distance_breaks")
+    if (!is.null(weights)) stop("Supply either distance_breaks or weights.", call. = FALSE)
+  }
+  if (!is.null(weights) && !inherits(weights, "flocker_gaussian_weights")) {
+    stop("weights must be supplied by gaussian_weights().", call. = FALSE)
   }
   if (!is.null(by) && (!is.character(by) || length(by) != 1L || is.na(by) || !nzchar(by))) {
     stop("by must name one unit covariate or sf column.", call. = FALSE)
@@ -627,10 +654,41 @@ spatial_join_counts <- function(coordinates, distance_breaks, by = NULL,
       (!is.atomic(coordinate_group) || !is.null(dim(coordinate_group)))) {
     stop("The sf grouping column must contain one value per unit or site.", call. = FALSE)
   }
-  breaks <- c(0, distance_breaks)
   structure(function(data) {
-    setup_spatial_join_counts(data, locations, breaks, by, statistic, coordinate_group)
+    setup_spatial_join_counts(data, locations, distance_breaks, by, statistic,
+                              coordinate_group, weights)
   }, class = "flocker_ppc_config")
+}
+
+#' Configure Gaussian weights for a spatial join-count check
+#'
+#' Each half-weight distance defines a comparison. A pair at distance `d`
+#' receives weight `2^(-(d / h)^2)`, where `h` is its half-weight distance.
+#' @param half_weight_km Strictly increasing, finite, positive half-weight
+#'   distances in kilometers. NULL (the default) uses the automatic
+#'   nearest-neighbor distances described in [spatial_join_counts()].
+#' @param max_distance_km Optional finite, positive cutoff in kilometers,
+#'   applied to every comparison. NULL uses three times each comparison's
+#'   half-weight distance. Pairs at the cutoff are included.
+#' @return A weights specification for [spatial_join_counts()].
+#' @md
+#' @export
+gaussian_weights <- function(half_weight_km = NULL, max_distance_km = NULL) {
+  if (!is.null(half_weight_km)) validate_spatial_distances(half_weight_km, "half_weight_km")
+  if (!is.null(max_distance_km) &&
+      (!is.numeric(max_distance_km) || !is.null(dim(max_distance_km)) ||
+       length(max_distance_km) != 1L || !is.finite(max_distance_km) || max_distance_km <= 0)) {
+    stop("max_distance_km must be a finite positive number.", call. = FALSE)
+  }
+  structure(list(half_weight_km = half_weight_km, max_distance_km = max_distance_km),
+            class = "flocker_gaussian_weights")
+}
+
+validate_spatial_distances <- function(distances, name) {
+  if (!is.numeric(distances) || !is.null(dim(distances)) || !length(distances) ||
+      any(!is.finite(distances)) || distances[1L] <= 0 || any(diff(distances) <= 0)) {
+    stop(name, " must be strictly increasing, finite, and positive.", call. = FALSE)
+  }
 }
 
 spatial_join_geometry <- function(coordinates) {
@@ -687,8 +745,8 @@ spatial_join_geometry <- function(coordinates) {
   list(lonlat = lonlat, xyz = xyz, a = a, f = 1 - b / a, names = site_names)
 }
 
-setup_spatial_join_counts <- function(data, locations, breaks, by, statistic,
-                                      coordinate_group) {
+setup_spatial_join_counts <- function(data, locations, distance_breaks, by, statistic,
+                                      coordinate_group, weights) {
   obs <- data$obs
   if (nrow(locations$lonlat) != nrow(obs)) {
     stop("coordinates must have one row per unit or site.", call. = FALSE)
@@ -711,49 +769,97 @@ setup_spatial_join_counts <- function(data, locations, breaks, by, statistic,
   slices <- if (augmented) which(!grepl("^pseudospecies[0-9]+$", slice_names)) else
     seq_len(n_slice)
   dim(obs) <- c(n_site, n_visit, n_slice)
+
+  # Augmented species share the same survey mask and site covariates.
+  layouts <- lapply(if (augmented) utils::head(slices, 1L) else slices, function(s) {
+    surveyed <- rowSums(!is.na(obs[, , s, drop = FALSE])) > 0L
+    unit_covs <- if (data$type == "multi") data$unit_covs[[s]] else data$unit_covs
+    spatial_join_groups(surveyed, unit_covs, by, coordinate_group)
+  })
+  gaussian <- !is.null(weights)
+  distances <- if (gaussian) weights$half_weight_km else distance_breaks
+  automatic <- is.null(distances)
+  if (automatic) {
+    distances <- spatial_auto_distances(unlist(layouts, recursive = FALSE), locations)
+  }
+  breaks <- c(0, distances)
+  cutoffs <- if (is.null(weights$max_distance_km)) pmin(3 * distances, .Machine$double.xmax) else
+    rep(weights$max_distance_km, length(distances))
+  max_distance <- if (gaussian) max(cutoffs) else max(distances)
+  edges <- lapply(layouts, function(sites) {
+    lapply(sites, spatial_neighbor_pairs, locations = locations, max_distance = max_distance)
+  })
+  if (automatic && !gaussian) {
+    breaks <- spatial_merge_bands(breaks, unlist(layouts, recursive = FALSE),
+                                 unlist(edges, recursive = FALSE))
+  }
+
+  standardized <- statistic == "standardized"
+  bands <- lapply(seq_along(layouts), function(i) {
+    Map(function(pairs, members) {
+      if (gaussian) {
+        parts <- lapply(seq_along(cutoffs), function(j) {
+          included <- pairs[pairs$distance <= cutoffs[j], , drop = FALSE]
+          included$weight <- 2^(-(included$distance / distances[j])^2)
+          included
+        })
+      } else {
+        band <- cut(pairs$distance, breaks, labels = FALSE, include.lowest = TRUE)
+        parts <- split(pairs, factor(band, levels = seq_len(length(breaks) - 1L)))
+      }
+      lapply(parts, function(pairs) {
+        pairs$distance <- NULL
+        degree <- spatial_join_degrees(pairs, members)
+        list(pairs = pairs, members = members, support = spatial_join_support(degree),
+             total_weight = if (gaussian) sum(pairs$weight) else nrow(pairs),
+             variance_terms = if (standardized) spatial_join_variance_terms(pairs, members, degree))
+      })
+    }, edges[[i]], layouts[[i]])
+  })
+  rm(edges)
+
   comparisons <- list()
   groups <- list()
-  standardized <- statistic == "standardized"
-  for (s in slices) {
-    surveyed <- rowSums(!is.na(obs[, , s, drop = FALSE])) > 0L
+  for (i in seq_along(slices)) {
+    s <- slices[i]
+    layout_bands <- bands[[if (augmented) 1L else i]]
     detected <- rowSums(obs[, , s, drop = FALSE] > 0L, na.rm = TRUE) > 0L
-    # Augmented species share the same survey mask and site covariates.
-    if (!augmented || s == slices[1L]) {
-      unit_covs <- if (data$type == "multi") data$unit_covs[[s]] else data$unit_covs
-      sites <- spatial_join_groups(surveyed, unit_covs, by, coordinate_group)
-      bands <- lapply(sites, function(members) {
-        edges <- spatial_neighbor_pairs(members, locations, breaks)
-        lapply(split(edges, edges$band, drop = TRUE), function(pairs) {
-          list(pairs = pairs, members = members,
-               variance_terms = if (standardized) spatial_join_variance_terms(pairs, members))
-        })
-      })
-    }
-    for (g in seq_along(sites)) {
-      for (comparison in bands[[g]]) {
+    for (g in seq_along(layout_bands)) {
+      for (j in seq_along(layout_bands[[g]])) {
+        comparison <- layout_bands[[g]][[j]]
+        pairs <- comparison$pairs
+        if (!nrow(pairs)) next
         k <- length(comparisons) + 1L
         comparisons[[k]] <- comparison
-        pairs <- comparison$pairs
-        band <- pairs$band[1L]
+        positive <- detected[pairs$from] & detected[pairs$to]
         groups[[k]] <- data.frame(
           slice = s, species = if (augmented) slice_names[s] else NA_character_,
           season = if (data$type == "multi") slice_names[s] else NA_character_,
-          group = names(sites)[g], lower = breaks[band], upper = breaks[band + 1L],
-          pairs = nrow(pairs), surveyed_units = length(sites[[g]]),
-          detected_units = sum(detected[sites[[g]]]),
-          raw_count = sum(detected[pairs$from] & detected[pairs$to])
+          group = names(layout_bands)[g], lower = if (gaussian) 0 else breaks[j],
+          upper = if (gaussian) cutoffs[j] else breaks[j + 1L],
+          pairs = nrow(pairs), surveyed_units = length(comparison$members),
+          participating_sites = comparison$support$participating,
+          effective_sites = comparison$support$effective,
+          supported = comparison$support$supported,
+          detected_units = sum(detected[comparison$members]), raw_count = sum(positive)
         )
+        if (gaussian) {
+          groups[[k]]$half_weight_km <- distances[j]
+          groups[[k]]$max_distance_km <- cutoffs[j]
+          groups[[k]]$weighted_sum <- sum(pairs$weight[positive])
+        }
       }
     }
   }
   if (!length(comparisons)) {
-    stop("No surveyed pairs fall within the requested distance bands.", call. = FALSE)
+    stop("No surveyed pairs fall within the requested distance bands or cutoffs.", call. = FALSE)
   }
   joins <- do.call(rbind, groups)
-  band_labels <- paste0(joins$lower, " to ", joins$upper)
-  if (!is.null(by)) band_labels <- paste(joins$group, band_labels, sep = ": ")
-  if (nested) band_labels <- paste(slice_names[joins$slice], band_labels, sep = ": ")
-  joins$statistic <- make.unique(band_labels)
+  labels <- if (gaussian) paste0("Half-weight ", joins$half_weight_km, " km") else
+    paste0(joins$lower, " to ", joins$upper)
+  if (!is.null(by)) labels <- paste(joins$group, labels, sep = ": ")
+  if (nested) labels <- paste(slice_names[joins$slice], labels, sep = ": ")
+  joins$statistic <- make.unique(labels)
   slice_columns <- match(joins$slice, slices)
   joins$slice <- NULL
 
@@ -766,28 +872,77 @@ setup_spatial_join_counts <- function(data, locations, breaks, by, statistic,
       comparison <- comparisons[[i]]
       pairs <- comparison$pairs
       s <- slice_columns[i]
-      count <- sum(detected[pairs$from, s] & detected[pairs$to, s])
+      positive <- detected[pairs$from, s] & detected[pairs$to, s]
+      count <- if (gaussian) sum(pairs$weight[positive]) else sum(positive)
       if (!standardized) return(count)
       k <- sum(detected[comparison$members, s])
-      spatial_join_z(count, k, length(comparison$members), nrow(pairs),
+      spatial_join_z(count, k, length(comparison$members), comparison$total_weight,
                      comparison$variance_terms)
     }, numeric(1))
     stats::setNames(counts, joins$statistic)
   }
   list(statistic = evaluate_joins, name = "spatial_join_counts",
-       details = list(statistic = statistic, joins = joins))
+       details = list(statistic = statistic, joins = joins,
+                      distance_breaks = if (!gaussian) breaks[-1L],
+                      half_weight_km = if (gaussian) distances))
 }
 
-spatial_join_variance_terms <- function(pairs, members) {
+spatial_join_degrees <- function(pairs, members) {
+  tabulate(match(c(pairs$from, pairs$to), members), nbins = length(members))
+}
+
+spatial_join_support <- function(degrees) {
+  participating <- sum(degrees > 0L)
+  effective <- if (participating) sum(degrees)^2 / sum(as.double(degrees)^2) else 0
+  list(participating = participating, effective = effective,
+       supported = participating >= 0.2 * length(degrees) && effective >= 10)
+}
+
+spatial_merge_bands <- function(breaks, groups, edges) {
+  # Keep degree vectors so merging two bands only involves adding their degrees.
+  n_band <- length(breaks) - 1L
+  degrees <- Map(function(members, pairs) {
+    band <- cut(pairs$distance, breaks, labels = FALSE, include.lowest = TRUE)
+    lapply(split(pairs, factor(band, levels = seq_len(n_band))),
+           spatial_join_degrees, members = members)
+  }, groups, edges)
+  while (length(breaks) > 2L) {
+    supported <- lapply(degrees, function(bands) {
+      vapply(bands, function(degree) spatial_join_support(degree)$supported, logical(1))
+    })
+    weak <- which(Reduce("+", supported) < length(groups) / 2)
+    if (!length(weak)) break
+    left <- min(weak[1L], length(breaks) - 2L)
+    degrees <- lapply(degrees, function(bands) {
+      bands[[left]] <- bands[[left]] + bands[[left + 1L]]
+      bands[-(left + 1L)]
+    })
+    breaks <- breaks[-(left + 1L)]
+  }
+  breaks
+}
+
+spatial_join_variance_terms <- function(pairs, members, degree = spatial_join_degrees(pairs, members)) {
   n <- length(members)
-  m <- nrow(pairs)
-  if (n <= 2L) return(c(degree = 0, residual = 0))
+  if (n <= 2L || !nrow(pairs)) return(c(degree = 0, residual = 0))
 
   # Decompose the centered edge weights into additive site effects and a
   # residual with zero sum at every site. Their randomization variances add.
-  degree <- tabulate(match(c(pairs$from, pairs$to), members), nbins = n)
-  degree_ss <- sum((degree - 2 * m / n)^2) / (n - 2)
-  total_ss <- m * (1 - m / choose(n, 2))
+  possible <- choose(n, 2)
+  weights <- pairs$weight
+  if (is.null(weights)) {
+    total <- nrow(pairs)
+    total_ss <- total * (1 - total / possible)
+  } else {
+    total <- sum(weights)
+    mean_weight <- total / possible
+    total_ss <- sum((weights - mean_weight)^2) + (possible - length(weights)) * mean_weight^2
+    endpoints <- match(c(pairs$from, pairs$to), members)
+    sums <- rowsum(rep(weights, 2L), endpoints)
+    degree <- numeric(n)
+    degree[as.integer(rownames(sums))] <- sums[, 1L]
+  }
+  degree_ss <- sum((degree - 2 * total / n)^2) / (n - 2)
   residual_ss <- total_ss - degree_ss
   if (n == 3L || residual_ss <= 8 * .Machine$double.eps * total_ss) residual_ss <- 0
   c(degree = degree_ss, residual = residual_ss)
@@ -826,8 +981,67 @@ spatial_join_groups <- function(surveyed, unit_covs, by, coordinate_group) {
   split(sites, groups, drop = TRUE)
 }
 
-spatial_neighbor_pairs <- function(sites, locations, breaks) {
-  empty <- data.frame(from = integer(), to = integer(), band = integer())
+spatial_auto_distances <- function(groups, locations) {
+  largest <- max(c(0L, lengths(groups)))
+  ranks <- c(1L, 4L, 16L)
+  rank <- 32L
+  while (rank <= largest / 4) {
+    ranks <- c(ranks, rank)
+    rank <- 2 * rank
+  }
+  ranks <- ranks[ranks < largest]
+  pooled <- lapply(groups[lengths(groups) >= 2L], spatial_neighbor_distances,
+                   locations = locations, ranks = ranks)
+  distances <- if (length(pooled)) {
+    apply(do.call(rbind, pooled), 2L, stats::median, na.rm = TRUE)
+  }
+  distances <- sort(unique(distances[distances > 0]))
+  if (!length(distances)) {
+    stop("No positive nearest-neighbor distances are available. Supply explicit distances.",
+         call. = FALSE)
+  }
+  distances
+}
+
+spatial_neighbor_distances <- function(sites, locations, ranks) {
+  n <- length(sites)
+  eligible <- ranks < n
+  needed <- ranks[eligible]
+  k <- max(needed)
+  xyz <- locations$xyz[sites, , drop = FALSE]
+  axis <- which.max(apply(xyz, 2L, function(x) diff(range(x))))
+  sorted <- order(xyz[, axis])
+  sites <- sites[sorted]
+  xyz <- xyz[sorted, , drop = FALSE]
+  x <- xyz[, axis]
+  distances <- matrix(NA_real_, nrow = n, ncol = length(ranks))
+  for (i in seq_len(n)) {
+    # Any k other sites give an upper bound via the largest of their distances.
+    # Seed with nearby sites in the sorted axis, then use the chord to screen
+    # candidates. Only the ellipsoidal distances determine the final ranks.
+    start <- max(1L, min(i - k %/% 2L, n - k))
+    end <- start + k
+    seed <- seq.int(start, end)
+    seed <- seed[seed != i]
+    known <- spatial_geodesic(sites[i], sites[seed], locations)
+    radius <- max(known) + 1e-9
+    limits <- findInterval(x[i] + c(-radius, radius), x)
+    candidates <- seq.int(limits[1L] + 1L, limits[2L])
+    candidates <- candidates[candidates < start | candidates > end]
+    if (length(candidates)) {
+      offset <- sweep(xyz[candidates, , drop = FALSE], 2L, xyz[i, ])
+      candidates <- candidates[rowSums(offset^2) <= radius^2]
+      if (length(candidates)) {
+        known <- c(known, spatial_geodesic(sites[i], sites[candidates], locations))
+      }
+    }
+    distances[i, eligible] <- sort.int(known, partial = needed)[needed]
+  }
+  distances
+}
+
+spatial_neighbor_pairs <- function(sites, locations, max_distance) {
+  empty <- data.frame(from = integer(), to = integer(), distance = numeric())
   if (length(sites) < 2L) return(empty)
   xyz <- locations$xyz[sites, , drop = FALSE]
   axis <- which.max(apply(xyz, 2L, function(x) diff(range(x))))
@@ -836,21 +1050,22 @@ spatial_neighbor_pairs <- function(sites, locations, breaks) {
   xyz <- xyz[sorted, , drop = FALSE]
   x <- xyz[, axis]
 
-  # Allow for rounding in the chord screen. Assign bands using the geodesic alone.
-  radius <- breaks[length(breaks)] + 1e-9
+  # Allow for rounding in the chord screen. Filter using the geodesic alone.
+  radius <- max_distance + 1e-9
   end <- findInterval(x + radius, x)
   pairs <- lapply(which(end > seq_along(x)), function(i) {
     j <- seq.int(i + 1L, end[i])
     offset <- sweep(xyz[j, , drop = FALSE], 2L, xyz[i, ])
     neighbors <- sites[j[rowSums(offset^2) <= radius^2]]
     if (!length(neighbors)) return(NULL)
-    distance <- geosphere::distGeo(
-      locations$lonlat[sites[i], ], locations$lonlat[neighbors, , drop = FALSE],
-      a = locations$a, f = locations$f
-    ) / 1000
-    band <- cut(distance, breaks, labels = FALSE, include.lowest = TRUE)
-    keep <- !is.na(band)
-    data.frame(from = rep.int(sites[i], sum(keep)), to = neighbors[keep], band = band[keep])
+    distance <- spatial_geodesic(sites[i], neighbors, locations)
+    keep <- distance <= max_distance
+    data.frame(from = rep.int(sites[i], sum(keep)), to = neighbors[keep], distance = distance[keep])
   })
   do.call(rbind, c(list(empty), pairs))
+}
+
+spatial_geodesic <- function(from, to, locations) {
+  geosphere::distGeo(locations$lonlat[from, ], locations$lonlat[to, , drop = FALSE],
+                     a = locations$a, f = locations$f) / 1000
 }

@@ -485,3 +485,97 @@ test_that("join standardization matches fixed-count permutations", {
   expect_identical(spatial_join_z(0, 1, 6, nrow(pairs), terms), NA_real_)
   expect_identical(spatial_join_z(5, 6, 6, nrow(pairs), terms), NA_real_)
 })
+
+test_that("Gaussian joins use analytic fixed-count standardization", {
+  skip_if_not_installed("sf")
+  skip_if_not_installed("geosphere")
+  km_per_degree <- 6378137 * pi / 180 / 1000
+  xy <- sf::st_as_sf(data.frame(lon = c(0, 1, 2, 4, 8) / km_per_degree, lat = 0),
+                     coords = c("lon", "lat"), crs = 4326)
+  obs <- matrix(c(1, 1, 0, 1, 0), ncol = 1)
+  data <- list(obs = obs, type = "single_C")
+  config <- gaussian_weights(half_weight_km = c(1, 2), max_distance_km = 3.1)
+  setup <- prepare_ppc_check(spatial_join_counts(xy, weights = config), data)
+  raw <- prepare_ppc_check(spatial_join_counts(xy, weights = config, statistic = "raw"), data)
+  expect_equal(raw$details$joins$half_weight_km, c(1, 2))
+  expect_equal(raw$details$joins$max_distance_km, rep(3.1, 2))
+  expect_equal(raw$details$joins$raw_count, c(2, 2))
+  expect_equal(raw$details$joins$detected_units, c(3, 3))
+  expect_equal(raw$details$joins$weighted_sum, 2^(-(1 / c(1, 2))^2) + 2^(-(3 / c(1, 2))^2))
+  expect_equal(unname(raw$statistic(obs)), raw$details$joins$weighted_sum)
+
+  distances <- c(1, 2, 1, 3, 2)
+  from <- c(1, 1, 2, 2, 3)
+  to <- c(2, 3, 3, 4, 4)
+  for (k in 2:4) {
+    selections <- combn(nrow(obs), k, simplify = FALSE)
+    for (j in 1:2) {
+      weights <- 2^(-(distances / j)^2)
+      sums <- vapply(selections, function(sites) {
+        sum(weights[from %in% sites & to %in% sites])
+      }, numeric(1))
+      expected <- (sums - mean(sums)) / sqrt(mean((sums - mean(sums))^2))
+      actual <- vapply(selections, function(sites) {
+        y <- obs * 0
+        y[sites, 1L] <- 1
+        setup$statistic(y)[[j]]
+      }, numeric(1))
+      expect_equal(actual, expected)
+    }
+  }
+  expect_error(spatial_join_counts(xy, 1, weights = config), "either distance_breaks or weights")
+  expect_error(gaussian_weights(c(2, 1)), "strictly increasing")
+  expect_error(gaussian_weights(max_distance_km = 0), "finite positive")
+})
+
+test_that("automatic distances pool within-group exact neighbor ranks", {
+  skip_if_not_installed("sf")
+  skip_if_not_installed("geosphere")
+  # Overlapping groups: using cross-group neighbors would reduce the pooled ranks.
+  n <- 128
+  longitude <- c(seq_len(n), seq(1.01, 2.01, length.out = 6)) * 0.01
+  region <- rep(c("large", "small"), c(n, 6))
+  xy <- sf::st_as_sf(data.frame(lon = longitude, lat = 0, region),
+                     coords = c("lon", "lat"), crs = 4326)
+  locations <- spatial_join_geometry(xy)
+  groups <- split(seq_along(region), region)
+  km_per_degree <- 6378137 * pi / 180 / 1000
+  expected <- vapply(c(1, 4, 16, 32), function(k) {
+    stats::median(unlist(lapply(groups[lengths(groups) > k], function(sites) {
+      vapply(sites, function(i) {
+        sort(abs(longitude[i] - longitude[setdiff(sites, i)]))[k]
+      }, numeric(1))
+    }))) * km_per_degree
+  }, numeric(1))
+  expect_equal(spatial_auto_distances(groups, locations), expected)
+  data <- list(obs = matrix(rep(c(1, 0), length(region) / 2), ncol = 1),
+               type = "single_C")
+  gaussian <- prepare_ppc_check(
+    spatial_join_counts(xy, by = "region", weights = gaussian_weights()), data
+  )
+  expect_equal(gaussian$details$half_weight_km, expected)
+  expect_equal(gaussian$details$joins$max_distance_km, 3 * gaussian$details$joins$half_weight_km)
+  annuli <- prepare_ppc_check(spatial_join_counts(xy, by = "region"), data)
+  expect_true(length(annuli$details$distance_breaks) >= 1L)
+  expect_true(all(annuli$details$distance_breaks %in% gaussian$details$half_weight_km))
+  expect_identical(tail(annuli$details$distance_breaks, 1L), tail(gaussian$details$half_weight_km, 1L))
+  expect_true(all(annuli$details$joins$supported[annuli$details$joins$group == "large"]))
+  expect_false(any(annuli$details$joins$supported[annuli$details$joins$group == "small"]))
+})
+
+test_that("automatic merging uses participating and effective sites", {
+  hub <- spatial_join_support(c(12, rep(1, 12)))
+  expect_equal(hub$participating, 13)
+  expect_lt(hub$effective, 10)
+  expect_false(hub$supported)
+  expect_false(spatial_join_support(c(rep(1, 10), rep(0, 90)))$supported)
+
+  sites <- list(1:12, 13:24)
+  strong <- data.frame(from = seq(1, 11, 2), to = seq(2, 12, 2), distance = 2)
+  weak <- data.frame(from = 1, to = 2, distance = 1)
+  edges <- list(rbind(weak, strong), transform(rbind(weak, strong), from = from + 12, to = to + 12))
+  expect_equal(spatial_merge_bands(c(0, 1, 2), sites, edges), c(0, 2))
+
+  edges[[1]]$distance <- 1
+  expect_equal(spatial_merge_bands(c(0, 1, 2), sites, edges), c(0, 1, 2))
+})
