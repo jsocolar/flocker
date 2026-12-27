@@ -560,15 +560,16 @@ print.flocker_ppc_distribution <- function(x, ...) {
 #' in [pp_check_flocker()].
 #' @param coordinates An `sf` object with POINT geometry or an `sfc_POINT`
 #'   object with a known coordinate reference system. Supply one point per
-#'   unit or site, in the same order as in the comparison data. Explicit row
+#'   unit or site, in the same order as the rows of `obs`. Explicit row
 #'   names on an `sf` object or names on an `sfc_POINT` object must match the
 #'   unit or site names when those are available.
 #' @param distance_breaks One or more strictly increasing, positive, finite
-#'   upper boundaries in kilometers. The first band starts at zero.
-#'   Each band includes its upper boundary and only the first includes its
-#'   lower boundary.
-#' @param by Optional name of a unit covariate. Count pairs within each level
-#'   of this covariate.
+#'   upper boundaries in kilometers. The first band starts at zero, inclusive. 
+#'   All band intervals are closed at the upper boundary and intervals after 
+#'   the first are open at the lower boundary.
+#' @param by Optional name of a unit covariate or column in the coordinates
+#'   sf object. The check will be faceted by the unique values of this 
+#'   covariate.
 #' @param statistic Use `"standardized"` (default) for the standardized
 #'   positive join count or `"raw"` for the positive join count.
 #' @details The check fixes neighbor pairs using the coordinates and survey
@@ -579,11 +580,10 @@ print.flocker_ppc_distribution <- function(x, ...) {
 #'   coordinate reference system, using only the horizontal coordinates.
 #'   This check requires the `sf` and `geosphere` packages.
 #'
-#'   Augmented models are evaluated separately for each recorded species.
-#'   Dynamic models are evaluated separately for each season. To request
-#'   species-level comparisons, `by = "species"` uses the species dimension
-#'   for augmented models and a unit covariate for other multispecies fits.
-#'   A covariate omitted from the fitted data can be supplied in `new_data`.
+#'   Augmented models are automatically faceted for each recorded species.
+#'   Dynamic models are automatically faceted for each season. Either type
+#'   may optionally be faceted by and additional covariate, which results
+#'   in nested facets.
 #'
 #'   Standardization subtracts the expected join count and divides by its
 #'   standard deviation under uniform random placement of the same number of
