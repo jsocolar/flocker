@@ -364,6 +364,32 @@ test_that("spatial joins group units without counting cross-group neighbors", {
                "unavailable for grouping")
 })
 
+test_that("spatial joins use sf columns and check agreement with unit covariates", {
+  skip_if_not_installed("sf")
+  skip_if_not_installed("geosphere")
+  obs <- matrix(c(1, 1, 0, 1, NA), ncol = 1)
+  habitat <- c("woodland", "woodland", "grassland", "grassland", NA)
+  locations <- sf::st_as_sf(data.frame(lon = c(0, .008, 0, .008, 0), lat = 0, habitat),
+                            coords = c("lon", "lat"), crs = 4326)
+  data <- list(obs = obs, type = "single_C")
+  check <- spatial_join_counts(locations, 1, by = "habitat", statistic = "raw")
+  setup <- prepare_ppc_check(check, data)
+  expected <- c("grassland: 0 to 1" = 0, "woodland: 0 to 1" = 1)
+  expect_equal(setup$statistic(obs), expected)
+  expect_equal(setup$details$joins$pairs, c(1, 1))
+
+  data$unit_covs <- data.frame(habitat = factor(c(habitat[1:4], "unused")))
+  expect_equal(prepare_ppc_check(check, data)$statistic(obs), expected)
+  data$unit_covs$habitat[1L] <- "grassland"
+  expect_error(prepare_ppc_check(check, data),
+               "unit covariate and sf column 'habitat' disagree at surveyed units")
+
+  locations$habitat[1L] <- NA_character_
+  check_missing <- spatial_join_counts(locations, 1, by = "habitat")
+  expect_error(prepare_ppc_check(check_missing, list(obs = obs, type = "single_C")),
+               "grouping variable has missing values at surveyed units")
+})
+
 test_that("spatial joins use recorded species and count dynamic seasons separately", {
   skip_if_not_installed("sf")
   skip_if_not_installed("geosphere")
@@ -382,6 +408,19 @@ test_that("spatial joins use recorded species and count dynamic seasons separate
   setup <- prepare_ppc_check(check, list(obs = obs, type = "multi"))
   expect_equal(setup$statistic(obs), c("owl: 0 to 1" = 1, "pseudospecies1: 0 to 1" = 0))
   expect_identical(setup$details$joins$season, c("owl", "pseudospecies1"))
+
+  # A coordinate group is evaluated independently within each species or season.
+  sites <- sf::st_sf(region = rep(c("north", "south"), each = 2),
+                     geometry = xy[c(1L, 2L, 1L, 2L)])
+  grouped_obs <- array(1, c(4, 1, 2),
+                       dimnames = list(NULL, NULL, c("first", "second")))
+  grouped_check <- spatial_join_counts(sites, 1, by = "region", statistic = "raw")
+  for (type in c("augmented", "multi")) {
+    grouped <- prepare_ppc_check(grouped_check, list(obs = grouped_obs, type = type))
+    expect_identical(grouped$details$joins$group, rep(c("north", "south"), 2))
+    expect_equal(grouped$details$joins$pairs, rep(1, 4))
+    expect_equal(unname(grouped$statistic(grouped_obs)), rep(1, 4))
+  }
 })
 
 test_that("spatial join counts use the ellipsoid of a known CRS", {

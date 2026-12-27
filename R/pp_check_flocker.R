@@ -564,12 +564,13 @@ print.flocker_ppc_distribution <- function(x, ...) {
 #'   names on an `sf` object or names on an `sfc_POINT` object must match the
 #'   unit or site names when those are available.
 #' @param distance_breaks One or more strictly increasing, positive, finite
-#'   upper boundaries in kilometers. The first band starts at zero, inclusive. 
-#'   All band intervals are closed at the upper boundary and intervals after 
+#'   upper boundaries in kilometers. The first band starts at zero, inclusive.
+#'   All band intervals are closed at the upper boundary and intervals after
 #'   the first are open at the lower boundary.
-#' @param by Optional name of a unit covariate or column in the coordinates
-#'   sf object. The check will be faceted by the unique values of this 
-#'   covariate.
+#' @param by Optional name of a unit covariate or a column in the `sf`
+#'   coordinates. Count pairs within each group defined by this variable.
+#'   If the name is present in both sources, their group labels must agree at
+#'   surveyed units.
 #' @param statistic Use `"standardized"` (default) for the standardized
 #'   positive join count or `"raw"` for the positive join count.
 #' @details The check fixes neighbor pairs using the coordinates and survey
@@ -580,10 +581,10 @@ print.flocker_ppc_distribution <- function(x, ...) {
 #'   coordinate reference system, using only the horizontal coordinates.
 #'   This check requires the `sf` and `geosphere` packages.
 #'
-#'   Augmented models are automatically faceted for each recorded species.
-#'   Dynamic models are automatically faceted for each season. Either type
-#'   may optionally be faceted by and additional covariate, which results
-#'   in nested facets.
+#'   The check evaluates each recorded species separately for augmented
+#'   models and each season separately for dynamic models. If `by` is
+#'   supplied, comparisons are further separated by group within each species
+#'   or season. A grouping covariate can also be supplied in `new_data`.
 #'
 #'   Standardization subtracts the expected join count and divides by its
 #'   standard deviation under uniform random placement of the same number of
@@ -618,12 +619,17 @@ spatial_join_counts <- function(coordinates, distance_breaks, by = NULL,
          call. = FALSE)
   }
   if (!is.null(by) && (!is.character(by) || length(by) != 1L || is.na(by) || !nzchar(by))) {
-    stop("by must name one unit covariate.", call. = FALSE)
+    stop("by must name one unit covariate or sf column.", call. = FALSE)
   }
   locations <- spatial_join_geometry(coordinates)
+  coordinate_group <- if (!is.null(by) && inherits(coordinates, "sf")) coordinates[[by]]
+  if (!is.null(coordinate_group) &&
+      (!is.atomic(coordinate_group) || !is.null(dim(coordinate_group)))) {
+    stop("The sf grouping column must contain one value per unit or site.", call. = FALSE)
+  }
   breaks <- c(0, distance_breaks)
   structure(function(data) {
-    setup_spatial_join_counts(data, locations, breaks, by, statistic)
+    setup_spatial_join_counts(data, locations, breaks, by, statistic, coordinate_group)
   }, class = "flocker_ppc_config")
 }
 
@@ -681,7 +687,8 @@ spatial_join_geometry <- function(coordinates) {
   list(lonlat = lonlat, xyz = xyz, a = a, f = 1 - b / a, names = site_names)
 }
 
-setup_spatial_join_counts <- function(data, locations, breaks, by, statistic) {
+setup_spatial_join_counts <- function(data, locations, breaks, by, statistic,
+                                      coordinate_group) {
   obs <- data$obs
   if (nrow(locations$lonlat) != nrow(obs)) {
     stop("coordinates must have one row per unit or site.", call. = FALSE)
@@ -699,7 +706,8 @@ setup_spatial_join_counts <- function(data, locations, breaks, by, statistic) {
   slice_names <- if (nested) dimnames(obs)[[3L]]
   if (is.null(slice_names)) slice_names <- as.character(seq_len(n_slice))
   augmented <- data$type == "augmented"
-  if (augmented && identical(by, "species")) by <- NULL
+  if (augmented && identical(by, "species") && is.null(coordinate_group) &&
+      !by %in% names(data$unit_covs)) by <- NULL
   slices <- if (augmented) which(!grepl("^pseudospecies[0-9]+$", slice_names)) else
     seq_len(n_slice)
   dim(obs) <- c(n_site, n_visit, n_slice)
@@ -712,7 +720,7 @@ setup_spatial_join_counts <- function(data, locations, breaks, by, statistic) {
     # Augmented species share the same survey mask and site covariates.
     if (!augmented || s == slices[1L]) {
       unit_covs <- if (data$type == "multi") data$unit_covs[[s]] else data$unit_covs
-      sites <- spatial_join_groups(surveyed, unit_covs, by)
+      sites <- spatial_join_groups(surveyed, unit_covs, by, coordinate_group)
       bands <- lapply(sites, function(members) {
         edges <- spatial_neighbor_pairs(members, locations, breaks)
         lapply(split(edges, edges$band, drop = TRUE), function(pairs) {
@@ -800,14 +808,21 @@ spatial_join_z <- function(count, k, n, m, variance_terms) {
   (count - m * p2) / sqrt(variance)
 }
 
-spatial_join_groups <- function(surveyed, unit_covs, by) {
+spatial_join_groups <- function(surveyed, unit_covs, by, coordinate_group) {
   sites <- which(surveyed)
   if (is.null(by)) return(list(all = sites))
-  if (!by %in% names(unit_covs)) {
-    stop("The unit covariate '", by, "' is unavailable for grouping.", call. = FALSE)
+  covariate <- unit_covs[[by]]
+  if (is.null(covariate) && is.null(coordinate_group)) {
+    stop("'", by, "' is unavailable for grouping in the unit covariates or sf coordinates.",
+         call. = FALSE)
   }
-  groups <- unit_covs[[by]][sites]
-  if (anyNA(groups)) stop("The grouping covariate has missing values at surveyed units.", call. = FALSE)
+  if (!is.null(covariate) && !is.null(coordinate_group) &&
+      !identical(as.character(covariate[sites]), as.character(coordinate_group[sites]))) {
+    stop("The unit covariate and sf column '", by, "' disagree at surveyed units.",
+         call. = FALSE)
+  }
+  groups <- if (is.null(covariate)) coordinate_group[sites] else covariate[sites]
+  if (anyNA(groups)) stop("The grouping variable has missing values at surveyed units.", call. = FALSE)
   split(sites, groups, drop = TRUE)
 }
 

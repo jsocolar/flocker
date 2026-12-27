@@ -14,17 +14,19 @@ spatial_join_counts(
 \arguments{
 \item{coordinates}{An \code{sf} object with POINT geometry or an \code{sfc_POINT}
 object with a known coordinate reference system. Supply one point per
-unit or site, in the same order as in the comparison data. Explicit row
+unit or site, in the same order as the rows of \code{obs}. Explicit row
 names on an \code{sf} object or names on an \code{sfc_POINT} object must match the
 unit or site names when those are available.}
 
 \item{distance_breaks}{One or more strictly increasing, positive, finite
-upper boundaries in kilometers. The first band starts at zero.
-Each band includes its upper boundary and only the first includes its
-lower boundary.}
+upper boundaries in kilometers. The first band starts at zero, inclusive.
+All band intervals are closed at the upper boundary and intervals after
+the first are open at the lower boundary.}
 
-\item{by}{Optional name of a unit covariate. Count pairs within each level
-of this covariate.}
+\item{by}{Optional name of a unit covariate or a column in the \code{sf}
+coordinates. Count pairs within each group defined by this variable.
+If the name is present in both sources, their group labels must agree at
+surveyed units.}
 
 \item{statistic}{Use \code{"standardized"} (default) for the standardized
 positive join count or \code{"raw"} for the positive join count.}
@@ -46,11 +48,10 @@ contribute. Distances are measured along the ellipsoid of the supplied
 coordinate reference system, using only the horizontal coordinates.
 This check requires the \code{sf} and \code{geosphere} packages.
 
-Augmented models are evaluated separately for each recorded species.
-Dynamic models are evaluated separately for each season. To request
-species-level comparisons, \code{by = "species"} uses the species dimension
-for augmented models and a unit covariate for other multispecies fits.
-A covariate omitted from the fitted data can be supplied in \code{new_data}.
+The check evaluates each recorded species separately for augmented
+models and each season separately for dynamic models. If \code{by} is
+supplied, comparisons are further separated by group within each species
+or season. A grouping covariate can also be supplied in \code{new_data}.
 
 Standardization subtracts the expected join count and divides by its
 standard deviation under uniform random placement of the same number of
