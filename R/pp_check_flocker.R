@@ -822,6 +822,7 @@ setup_spatial_join_counts <- function(data, locations, distance_breaks, by, stat
   if (is.null(cutoffs)) cutoffs <- pmin(3 * distances, .Machine$double.xmax)
   if (length(cutoffs) == 1L) cutoffs <- rep(cutoffs, length(distances))
   max_distance <- if (gaussian) max(cutoffs) else max(distances)
+  # Screen pairs by chord distance, then compute geodesic distances for the survivors.
   edges <- lapply(layouts, function(sites) {
     lapply(sites, spatial_neighbor_pairs, locations = locations, max_distance = max_distance)
   })
@@ -830,6 +831,7 @@ setup_spatial_join_counts <- function(data, locations, distance_breaks, by, stat
   }
 
   standardized <- statistic == "standardized"
+  # Build the edge lists for each annular band or Gaussian scale.
   bands <- lapply(seq_along(layouts), function(i) {
     Map(function(pairs, members) {
       if (gaussian) {
