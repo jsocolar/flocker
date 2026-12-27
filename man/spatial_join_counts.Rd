@@ -69,8 +69,11 @@ A group supports a band if at least five participating sites have
 detections and at least five have no detections. A site participates
 if it has a surveyed neighbor in the same group and within the band.
 If no group supports an automatic band, it is merged with the next
-band, or with the previous band if it is the last. Explicit band
-boundaries and Gaussian scales are used as supplied or selected.
+band, or with the previous band if it is the last. Merging stops when
+every band has support or only one band remains. The check determines
+support from the observed detections and then uses the same boundaries
+for all predictive replicates. Explicit band boundaries and Gaussian
+scales are used as supplied or selected.
 
 The standardized statistic subtracts the randomization mean and divides
 by the randomization standard deviation. The reference distribution
@@ -83,10 +86,11 @@ The result's \code{details$joins} table labels each comparison and reports the
 number of eligible pairs, surveyed units, units with detections
 (\code{detected_units}), and observed positive joins (\code{raw_count}). A join is
 positive when both sites had a detection. The table also reports
-participating and effective sites and whether the comparison meets the
-support criterion. Gaussian comparisons report the half-weight distance,
-the maximum distance at which pairs contribute, and the observed
-weighted sum (\code{weighted_sum}).
+participating sites with and without detections, effective sites, and
+whether the comparison meets the support criterion. The plot includes
+only comparisons that meet the criterion. Gaussian comparisons report
+the half-weight distance, the maximum distance at which pairs contribute,
+and the observed weighted sum (\code{weighted_sum}).
 Excess raw joins can reflect clustering or more widespread detections
 overall. Spatial structure in either occupancy or detection can produce
 clustered detections.

@@ -133,7 +133,7 @@ pp_check_flocker <- function(fit, check = detection_history(), ndraws = NULL,
   structure(list(observed = comparison$observed, replicated = comparison$replicated,
                  draw_ids = draw_ids, check = setup$name, history_condition = history_condition,
                  details = setup$details),
-            class = "flocker_pp_check", ppc_plot = setup$plot)
+            class = "flocker_pp_check", ppc_plot = setup$plot, ppc_visible = setup$visible)
 }
 
 # A configuration prepares a discrepancy from the observed survey once.
@@ -247,12 +247,29 @@ ppc_observed_data <- function(object) {
 #' @md
 #' @export
 plot.flocker_pp_check <- function(x, prob = 0.9, ..., style = NULL) {
+  visible <- ppc_visible_columns(x)
+  if (!length(visible)) return(plot_ppc_no_comparisons())
+  locations <- match(visible, names(x$observed))
+  x$observed <- x$observed[locations]
+  x$replicated <- x$replicated[, locations, drop = FALSE]
   plot_check <- attr(x, "ppc_plot", exact = TRUE)
   if (!is.null(plot_check)) return(plot_check(x, prob, style))
   if (!is.null(style) && match.arg(style, c("interval", "distribution")) == "distribution") {
     return(plot_ppc_distributions(x))
   }
   plot_ppc_intervals(ppc_interval_data(x, prob), names(x$observed), prob)
+}
+
+ppc_visible_columns <- function(x) {
+  visible <- attr(x, "ppc_visible", exact = TRUE)
+  if (is.null(visible)) names(x$observed) else visible
+}
+
+plot_ppc_no_comparisons <- function() {
+  ggplot2::ggplot() +
+    ggplot2::labs(title = "No comparisons meet the support criterion",
+                  subtitle = "See the check's details for the observed site counts.") +
+    ggplot2::theme_void()
 }
 
 ppc_interval_data <- function(x, prob) {
@@ -600,8 +617,11 @@ print.flocker_ppc_distribution <- function(x, ...) {
 #'   detections and at least five have no detections. A site participates
 #'   if it has a surveyed neighbor in the same group and within the band.
 #'   If no group supports an automatic band, it is merged with the next
-#'   band, or with the previous band if it is the last. Explicit band
-#'   boundaries and Gaussian scales are used as supplied or selected.
+#'   band, or with the previous band if it is the last. Merging stops when
+#'   every band has support or only one band remains. The check determines
+#'   support from the observed detections and then uses the same boundaries
+#'   for all predictive replicates. Explicit band boundaries and Gaussian
+#'   scales are used as supplied or selected.
 #'
 #'   The standardized statistic subtracts the randomization mean and divides
 #'   by the randomization standard deviation. The reference distribution
@@ -614,10 +634,11 @@ print.flocker_ppc_distribution <- function(x, ...) {
 #'   number of eligible pairs, surveyed units, units with detections
 #'   (`detected_units`), and observed positive joins (`raw_count`). A join is
 #'   positive when both sites had a detection. The table also reports
-#'   participating and effective sites and whether the comparison meets the
-#'   support criterion. Gaussian comparisons report the half-weight distance,
-#'   the maximum distance at which pairs contribute, and the observed
-#'   weighted sum (`weighted_sum`).
+#'   participating sites with and without detections, effective sites, and
+#'   whether the comparison meets the support criterion. The plot includes
+#'   only comparisons that meet the criterion. Gaussian comparisons report
+#'   the half-weight distance, the maximum distance at which pairs contribute,
+#'   and the observed weighted sum (`weighted_sum`).
 #'   Excess raw joins can reflect clustering or more widespread detections
 #'   overall. Spatial structure in either occupancy or detection can produce
 #'   clustered detections.
@@ -767,6 +788,10 @@ setup_spatial_join_counts <- function(data, locations, distance_breaks, by, stat
   slices <- if (augmented) which(!grepl("^pseudospecies[0-9]+$", slice_names)) else
     seq_len(n_slice)
   dim(obs) <- c(n_site, n_visit, n_slice)
+  observed_detected <- matrix(vapply(slices, function(s) {
+    rowSums(obs[, , s, drop = FALSE] > 0L, na.rm = TRUE) > 0L
+  }, logical(n_site)), nrow = n_site)
+  layout_index <- if (augmented) rep.int(1L, length(slices)) else seq_along(slices)
 
   # Augmented species share the same survey mask and site covariates.
   layouts <- lapply(if (augmented) utils::head(slices, 1L) else slices, function(s) {
@@ -788,8 +813,7 @@ setup_spatial_join_counts <- function(data, locations, distance_breaks, by, stat
     lapply(sites, spatial_neighbor_pairs, locations = locations, max_distance = max_distance)
   })
   if (automatic && !gaussian) {
-    breaks <- spatial_merge_bands(breaks, unlist(layouts, recursive = FALSE),
-                                 unlist(edges, recursive = FALSE))
+    breaks <- spatial_merge_bands(breaks, layouts, edges, observed_detected, layout_index)
   }
 
   standardized <- statistic == "standardized"
@@ -808,7 +832,7 @@ setup_spatial_join_counts <- function(data, locations, distance_breaks, by, stat
       lapply(parts, function(pairs) {
         pairs$distance <- NULL
         degree <- spatial_join_degrees(pairs, members)
-        list(pairs = pairs, members = members, support = spatial_join_support(degree),
+        list(pairs = pairs, members = members, degree = degree,
              total_weight = if (gaussian) sum(pairs$weight) else nrow(pairs),
              variance_terms = if (standardized) spatial_join_variance_terms(pairs, members, degree))
       })
@@ -820,13 +844,19 @@ setup_spatial_join_counts <- function(data, locations, distance_breaks, by, stat
   groups <- list()
   for (i in seq_along(slices)) {
     s <- slices[i]
-    layout_bands <- bands[[if (augmented) 1L else i]]
-    detected <- rowSums(obs[, , s, drop = FALSE] > 0L, na.rm = TRUE) > 0L
+    layout_bands <- bands[[layout_index[i]]]
+    detected <- observed_detected[, i]
     for (g in seq_along(layout_bands)) {
       for (j in seq_along(layout_bands[[g]])) {
         comparison <- layout_bands[[g]][[j]]
         pairs <- comparison$pairs
-        if (!nrow(pairs)) next
+        degree <- comparison$degree
+        participating <- degree > 0L
+        n_detected <- sum(detected[comparison$members[participating]])
+        n_nondetected <- sum(participating) - n_detected
+        effective_sites <- if (any(participating)) {
+          sum(degree)^2 / sum(as.double(degree)^2)
+        } else 0
         k <- length(comparisons) + 1L
         comparisons[[k]] <- comparison
         positive <- detected[pairs$from] & detected[pairs$to]
@@ -836,9 +866,10 @@ setup_spatial_join_counts <- function(data, locations, distance_breaks, by, stat
           group = names(layout_bands)[g], lower = if (gaussian) 0 else breaks[j],
           upper = if (gaussian) cutoffs[j] else breaks[j + 1L],
           pairs = nrow(pairs), surveyed_units = length(comparison$members),
-          participating_sites = comparison$support$participating,
-          effective_sites = comparison$support$effective,
-          supported = comparison$support$supported,
+          participating_sites = sum(participating), effective_sites = effective_sites,
+          participating_detected_sites = n_detected,
+          participating_nondetected_sites = n_nondetected,
+          supported = spatial_join_supported(n_detected, n_nondetected),
           detected_units = sum(detected[comparison$members]), raw_count = sum(positive)
         )
         if (gaussian) {
@@ -850,7 +881,7 @@ setup_spatial_join_counts <- function(data, locations, distance_breaks, by, stat
     }
   }
   if (!length(comparisons)) {
-    stop("No surveyed pairs fall within the requested distance bands or cutoffs.", call. = FALSE)
+    stop("No surveyed groups are available for the spatial join-count check.", call. = FALSE)
   }
   joins <- do.call(rbind, groups)
   labels <- if (gaussian) paste0("Half-weight ", joins$half_weight_km, " km") else
@@ -880,6 +911,7 @@ setup_spatial_join_counts <- function(data, locations, distance_breaks, by, stat
     stats::setNames(counts, joins$statistic)
   }
   list(statistic = evaluate_joins, name = "spatial_join_counts",
+       visible = joins$statistic[joins$supported],
        details = list(statistic = statistic, joins = joins,
                       distance_breaks = if (!gaussian) breaks[-1L],
                       half_weight_km = if (gaussian) distances))
@@ -889,14 +921,14 @@ spatial_join_degrees <- function(pairs, members) {
   tabulate(match(c(pairs$from, pairs$to), members), nbins = length(members))
 }
 
-spatial_join_support <- function(degrees) {
-  participating <- sum(degrees > 0L)
-  effective <- if (participating) sum(degrees)^2 / sum(as.double(degrees)^2) else 0
-  list(participating = participating, effective = effective,
-       supported = participating >= 0.2 * length(degrees) && effective >= 10)
+spatial_join_supported <- function(detected, nondetected) {
+  detected >= 5L & nondetected >= 5L
 }
 
-spatial_merge_bands <- function(breaks, groups, edges) {
+spatial_merge_bands <- function(breaks, layouts, edges, detected, layout_index) {
+  groups <- unlist(layouts, recursive = FALSE)
+  edges <- unlist(edges, recursive = FALSE)
+  slices <- rep(lapply(seq_along(layouts), function(i) which(layout_index == i)), lengths(layouts))
   # Keep degree vectors so merging two bands only involves adding their degrees.
   n_band <- length(breaks) - 1L
   degrees <- Map(function(members, pairs) {
@@ -905,10 +937,14 @@ spatial_merge_bands <- function(breaks, groups, edges) {
            spatial_join_degrees, members = members)
   }, groups, edges)
   while (length(breaks) > 2L) {
-    supported <- lapply(degrees, function(bands) {
-      vapply(bands, function(degree) spatial_join_support(degree)$supported, logical(1))
-    })
-    weak <- which(Reduce("+", supported) < length(groups) / 2)
+    supported <- Map(function(bands, members, columns) {
+      vapply(bands, function(degree) {
+        participating <- members[degree > 0L]
+        n_detected <- colSums(detected[participating, columns, drop = FALSE])
+        any(spatial_join_supported(n_detected, length(participating) - n_detected))
+      }, logical(1))
+    }, degrees, groups, slices)
+    weak <- which(!Reduce("|", supported))
     if (!length(weak)) break
     left <- min(weak[1L], length(breaks) - 2L)
     degrees <- lapply(degrees, function(bands) {
