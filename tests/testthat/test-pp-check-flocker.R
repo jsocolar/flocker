@@ -527,7 +527,18 @@ test_that("Gaussian joins use analytic fixed-count standardization", {
       expect_equal(actual, expected)
     }
   }
-  expect_error(spatial_join_counts(xy, 1, weights = config), "either distance_breaks or weights")
+  per_scale <- gaussian_weights(half_weight_km = c(1, 2), max_distance_km = c(3.1, 1.1))
+  joins <- prepare_ppc_check(spatial_join_counts(xy, weights = per_scale), data)$details$joins
+  expect_equal(joins$max_distance_km, c(3.1, 1.1))
+  expect_equal(joins$pairs, c(5, 2))
+  expect_equal(joins$raw_count, c(2, 1))
+  expect_equal(joins$weighted_sum, c(0.5 + 2^-9, 2^(-1 / 4)))
+
+  expect_error(spatial_join_counts(xy, 1, weights = config), "at most one of distance_breaks or weights")
+  expect_error(gaussian_weights(1:3, c(2, 3)), "one per explicitly supplied")
+  expect_error(gaussian_weights(1:2, c(2, 3, 4)), "one per explicitly supplied")
+  expect_error(gaussian_weights(max_distance_km = c(2, 3)), "one per explicitly supplied")
+  expect_error(gaussian_weights(1:2, c(2, NA)), "finite positive")
   expect_error(gaussian_weights(c(2, 1)), "strictly increasing")
   expect_error(gaussian_weights(max_distance_km = 0), "finite positive")
 })
@@ -559,6 +570,11 @@ test_that("automatic distances pool within-group exact neighbor ranks", {
   )
   expect_equal(gaussian$details$half_weight_km, expected)
   expect_equal(gaussian$details$joins$max_distance_km, 3 * gaussian$details$joins$half_weight_km)
+  fixed_cutoff <- prepare_ppc_check(
+    spatial_join_counts(xy, by = "region", weights = gaussian_weights(max_distance_km = 3)), data
+  )
+  expect_equal(fixed_cutoff$details$half_weight_km, expected)
+  expect_true(all(fixed_cutoff$details$joins$max_distance_km == 3))
   annuli <- prepare_ppc_check(spatial_join_counts(xy, by = "region"), data)
   expect_true(length(annuli$details$distance_breaks) >= 1L)
   expect_true(all(annuli$details$distance_breaks %in% gaussian$details$half_weight_km))
