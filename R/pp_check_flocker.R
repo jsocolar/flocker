@@ -753,6 +753,7 @@ spatial_join_geometry <- function(coordinates) {
   if (any(!is.finite(lonlat)) || any(abs(lonlat[, 2L]) > 90)) {
     stop("Could not transform all coordinates to longitude and latitude.", call. = FALSE)
   }
+  # sf can return 0-360 longitudes. geosphere warns for values above 180.
   wrap <- abs(lonlat[, 1L]) > 180
   lonlat[wrap, 1L] <- (lonlat[wrap, 1L] + 180) %% 360 - 180
 
