@@ -659,7 +659,7 @@ spatial_join_counts <- function(coordinates, distance_breaks = NULL, by = NULL,
   statistic <- match.arg(statistic)
   if (!is.null(distance_breaks)) {
     validate_spatial_distances(distance_breaks, "distance_breaks")
-    if (!is.null(weights)) stop("Supply either distance_breaks or weights.", call. = FALSE)
+    if (!is.null(weights)) stop("Supply at most one of distance_breaks or weights.", call. = FALSE)
   }
   if (!is.null(weights) && !inherits(weights, "flocker_gaussian_weights")) {
     stop("weights must be supplied by gaussian_weights().", call. = FALSE)
