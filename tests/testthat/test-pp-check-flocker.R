@@ -310,3 +310,338 @@ test_that("a two-level discrepancy can receive group covariates in group order",
                                 discrepancy_args = list(level2_covs = groups)),
                "other than obs, unit_covs, event_covs, and level2_covs")
 })
+
+test_that("spatial join counts compare positive pairs within distance bands", {
+  skip_if_not_installed("sf")
+  skip_if_not_installed("geosphere")
+  obs <- rbind(c(2, 0), c(0, 3), c(1, 0), c(0, NA))
+  xy <- sf::st_as_sf(data.frame(lon = c(0, .008, .024, .032), lat = 0),
+                     coords = c("lon", "lat"), crs = 4326)
+  fit <- ppc_test_fit(make_nmix_data(obs, quiet = TRUE))
+  simulated <- rbind(c(4, 0), c(0, 0), c(1, 0), c(1, NA))
+  simulated_fewer <- simulated
+  simulated_fewer[4, 1] <- 0
+  local_mocked_bindings(
+    validate_flocker_draw_ids = function(fit, draw_ids) draw_ids,
+    predict_nmix = function(...) array(c(simulated, simulated_fewer), c(dim(obs), 2L))
+  )
+  result <- pp_check_flocker(fit, spatial_join_counts(xy, c(1, 3)), draw_ids = 1:2)
+  expect_equal(result$observed, c("0 to 1" = NA_real_, "1 to 3" = 1))
+  expect_equal(unname(result$replicated),
+               rbind(c(NA_real_, -1), c(-1 / sqrt(2), 1)))
+  expect_identical(result$details$statistic, "standardized")
+  expect_equal(result$details$joins$raw_count, c(1, 2))
+
+  raw <- pp_check_flocker(fit, spatial_join_counts(xy, c(1, 3), statistic = "raw"),
+                          draw_ids = 1:2)
+  expect_equal(raw$observed, c("0 to 1" = 1, "1 to 3" = 2))
+  expect_equal(unname(raw$replicated), rbind(c(1, 1), c(0, 1)))
+  expect_equal(raw$details$joins, result$details$joins)
+  expect_equal(result$details$joins$pairs, c(2, 3))
+  expect_equal(result$details$joins$detected_units, c(3, 3))
+  expect_identical(result$details$joins$statistic, names(result$observed))
+  expect_equal(result$details$joins$lower, c(0, 1))
+  expect_equal(result$details$joins$upper, c(1, 3))
+  expect_error(spatial_join_counts(xy, c(0, 1)), "strictly increasing, finite, and positive")
+  expect_output(pp_check_flocker(check = "help"), "spatial_join_counts()", fixed = TRUE)
+})
+
+test_that("spatial joins group units without counting cross-group neighbors", {
+  skip_if_not_installed("sf")
+  skip_if_not_installed("geosphere")
+  obs <- rbind(c(1, 0), c(1, 1), c(0, 0), c(0, 1))
+  xy <- sf::st_as_sf(data.frame(lon = c(0, .008, 0, .008), lat = 0),
+                     coords = c("lon", "lat"), crs = 4326)
+  unit_covs <- data.frame(species = c("owl", "owl", "hawk", "hawk"))
+  data <- list(obs = obs, unit_covs = unit_covs, type = "single_C")
+  check <- spatial_join_counts(xy, 1, by = "species", statistic = "raw")
+  setup <- prepare_ppc_check(check, data)
+  expect_equal(setup$statistic(obs), c("hawk: 0 to 1" = 0, "owl: 0 to 1" = 1))
+  expect_equal(setup$details$joins$pairs, c(1, 1))
+  empty <- prepare_ppc_check(spatial_join_counts(xy, 0.5, by = "species"), data)
+  expect_equal(empty$details$joins$pairs, c(0, 0))
+  expect_false(any(empty$details$joins$supported))
+  expect_error(prepare_ppc_check(spatial_join_counts(xy, 1, by = "missing"), data),
+               "unavailable for grouping")
+})
+
+test_that("spatial joins use sf columns and check agreement with unit covariates", {
+  skip_if_not_installed("sf")
+  skip_if_not_installed("geosphere")
+  obs <- matrix(c(1, 1, 0, 1, NA), ncol = 1)
+  habitat <- c("woodland", "woodland", "grassland", "grassland", NA)
+  locations <- sf::st_as_sf(data.frame(lon = c(0, .008, 0, .008, 0), lat = 0, habitat),
+                            coords = c("lon", "lat"), crs = 4326)
+  data <- list(obs = obs, type = "single_C")
+  check <- spatial_join_counts(locations, 1, by = "habitat", statistic = "raw")
+  setup <- prepare_ppc_check(check, data)
+  expected <- c("grassland: 0 to 1" = 0, "woodland: 0 to 1" = 1)
+  expect_equal(setup$statistic(obs), expected)
+  expect_equal(setup$details$joins$pairs, c(1, 1))
+
+  data$unit_covs <- data.frame(habitat = factor(c(habitat[1:4], "unused")))
+  expect_equal(prepare_ppc_check(check, data)$statistic(obs), expected)
+  data$unit_covs$habitat[1L] <- "grassland"
+  expect_error(prepare_ppc_check(check, data),
+               "unit covariate and sf column 'habitat' disagree at surveyed units")
+
+  locations$habitat[1L] <- NA_character_
+  check_missing <- spatial_join_counts(locations, 1, by = "habitat")
+  expect_error(prepare_ppc_check(check_missing, list(obs = obs, type = "single_C")),
+               "grouping variable has missing values at surveyed units")
+})
+
+test_that("spatial joins use recorded species and count dynamic seasons separately", {
+  skip_if_not_installed("sf")
+  skip_if_not_installed("geosphere")
+  obs <- array(c(1, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0), c(2, 2, 3),
+               dimnames = list(c("one", "two"), NULL, c("owl", "hawk", "pseudospecies1")))
+  xy <- sf::st_sfc(sf::st_point(c(0, 0)), sf::st_point(c(.008, 0)), crs = 4326)
+  check <- spatial_join_counts(xy, 1, statistic = "raw")
+  setup <- prepare_ppc_check(check, list(obs = obs, type = "augmented"))
+  expect_equal(setup$statistic(obs), c("owl: 0 to 1" = 1, "hawk: 0 to 1" = 0))
+  expect_identical(setup$details$joins$species, c("owl", "hawk"))
+  by_species <- prepare_ppc_check(spatial_join_counts(xy, 1, by = "species", statistic = "raw"),
+                                  list(obs = obs, type = "augmented"))
+  expect_identical(by_species$statistic(obs), setup$statistic(obs))
+
+  obs[1, , 2] <- NA
+  setup <- prepare_ppc_check(check, list(obs = obs, type = "multi"))
+  expect_equal(setup$statistic(obs), c("owl: 0 to 1" = 1, "hawk: 0 to 1" = 0,
+                                     "pseudospecies1: 0 to 1" = 0))
+  expect_identical(setup$details$joins$season, c("owl", "hawk", "pseudospecies1"))
+  expect_equal(setup$details$joins$pairs, c(1, 0, 1))
+
+  # A coordinate group is evaluated independently within each species or season.
+  sites <- sf::st_sf(region = rep(c("north", "south"), each = 2),
+                     geometry = xy[c(1L, 2L, 1L, 2L)])
+  grouped_obs <- array(1, c(4, 1, 2),
+                       dimnames = list(NULL, NULL, c("first", "second")))
+  grouped_check <- spatial_join_counts(sites, 1, by = "region", statistic = "raw")
+  for (type in c("augmented", "multi")) {
+    grouped <- prepare_ppc_check(grouped_check, list(obs = grouped_obs, type = type))
+    expect_identical(grouped$details$joins$group, rep(c("north", "south"), 2))
+    expect_equal(grouped$details$joins$pairs, rep(1, 4))
+    expect_equal(unname(grouped$statistic(grouped_obs)), rep(1, 4))
+  }
+})
+
+test_that("spatial join counts use the ellipsoid of a known CRS", {
+  skip_if_not_installed("sf")
+  skip_if_not_installed("geosphere")
+  obs <- matrix(1, 2, 2, dimnames = list(c("one", "two"), NULL))
+  data <- list(obs = obs, type = "single_C")
+  band <- function(points, breaks) {
+    setup <- prepare_ppc_check(spatial_join_counts(points, breaks), data)
+    joins <- setup$details$joins
+    joins$upper[joins$pairs > 0]
+  }
+
+  equator <- sf::st_sfc(sf::st_point(c(0, 0)), sf::st_point(c(1, 0)), crs = 4326)
+  # One degree of longitude at the equator spans about 111.3195 km on WGS84.
+  expect_equal(band(equator, c(111.31, 111.32)), 111.32)
+  custom <- sf::st_set_crs(sf::st_set_crs(equator, NA),
+                         "+proj=longlat +a=6000000 +b=5900000")
+  expect_equal(band(custom, c(104.71, 104.72)), 104.72)
+
+  north <- sf::st_sfc(sf::st_point(c(0, 80)), sf::st_point(c(1, 80)), crs = 4326)
+  expect_equal(band(north, c(19.38, 19.40)), 19.40)
+  expect_equal(band(sf::st_transform(north, 3857), c(19.38, 19.40)), 19.40)
+
+  dateline <- sf::st_sfc(sf::st_point(c(179.9, 0)), sf::st_point(c(-179.9, 0)), crs = 4326)
+  expect_equal(band(dateline, c(22.25, 22.27)), 22.27)
+  colocated <- equator[c(1L, 1L)]
+  expect_equal(band(colocated, 1), 1)
+
+  expect_error(spatial_join_counts(matrix(0, 2, 2), 1), "sf object")
+  expect_error(spatial_join_counts(sf::st_set_crs(equator, NA), 1), "known coordinate reference system")
+  expect_error(spatial_join_counts(sf::st_sf(geometry = sf::st_cast(dateline, "MULTIPOINT")), 1),
+               "nonempty POINT geometries")
+
+  named <- sf::st_sf(geometry = equator, row.names = c("one", "two"))
+  expect_equal(band(named, 112), 112)
+  expect_error(band(named[2:1, ], 112), "must match")
+})
+
+test_that("join standardization matches fixed-count permutations", {
+  # Irregular graph with one isolate, so both variance components matter.
+  pairs <- data.frame(from = c(1L, 1L, 1L, 2L, 4L), to = c(2L, 3L, 4L, 3L, 5L))
+  sites <- 1:6
+  terms <- spatial_join_variance_terms(pairs, sites)
+  for (k in 2:5) {
+    counts <- combn(sites, k, FUN = function(detected) {
+      sum(pairs$from %in% detected & pairs$to %in% detected)
+    }, simplify = FALSE)
+    counts <- unlist(counts, use.names = FALSE)
+    expected <- (counts - mean(counts)) / sqrt(mean((counts - mean(counts))^2))
+    actual <- vapply(counts, spatial_join_z, numeric(1), k = k, n = length(sites),
+                     m = nrow(pairs), variance_terms = terms)
+    expect_equal(actual, expected)
+  }
+
+  star <- data.frame(from = 1L, to = 2:6)
+  star_terms <- spatial_join_variance_terms(star, sites)
+  expect_identical(spatial_join_z(0, 3, 6, nrow(star), star_terms), -1)
+  complete <- as.data.frame(t(combn(sites, 2)))
+  names(complete) <- c("from", "to")
+  complete_terms <- spatial_join_variance_terms(complete, sites)
+  expect_identical(spatial_join_z(3, 3, 6, nrow(complete), complete_terms), NA_real_)
+  expect_identical(spatial_join_z(0, 1, 6, nrow(pairs), terms), NA_real_)
+  expect_identical(spatial_join_z(5, 6, 6, nrow(pairs), terms), NA_real_)
+})
+
+test_that("Gaussian joins use analytic fixed-count standardization", {
+  skip_if_not_installed("sf")
+  skip_if_not_installed("geosphere")
+  km_per_degree <- 6378137 * pi / 180 / 1000
+  xy <- sf::st_as_sf(data.frame(lon = c(0, 1, 2, 4, 8) / km_per_degree, lat = 0),
+                     coords = c("lon", "lat"), crs = 4326)
+  obs <- matrix(c(1, 1, 0, 1, 0), ncol = 1)
+  data <- list(obs = obs, type = "single_C")
+  config <- gaussian_weights(half_weight_km = c(1, 2), max_distance_km = 3.1)
+  setup <- prepare_ppc_check(spatial_join_counts(xy, weights = config), data)
+  raw <- prepare_ppc_check(spatial_join_counts(xy, weights = config, statistic = "raw"), data)
+  expect_equal(raw$details$joins$half_weight_km, c(1, 2))
+  expect_equal(raw$details$joins$max_distance_km, rep(3.1, 2))
+  expect_equal(raw$details$joins$raw_count, c(2, 2))
+  expect_equal(raw$details$joins$detected_units, c(3, 3))
+  expect_equal(raw$details$joins$weighted_sum, 2^(-(1 / c(1, 2))^2) + 2^(-(3 / c(1, 2))^2))
+  expect_equal(unname(raw$statistic(obs)), raw$details$joins$weighted_sum)
+
+  distances <- c(1, 2, 1, 3, 2)
+  from <- c(1, 1, 2, 2, 3)
+  to <- c(2, 3, 3, 4, 4)
+  for (k in 2:4) {
+    selections <- combn(nrow(obs), k, simplify = FALSE)
+    for (j in 1:2) {
+      weights <- 2^(-(distances / j)^2)
+      sums <- vapply(selections, function(sites) {
+        sum(weights[from %in% sites & to %in% sites])
+      }, numeric(1))
+      expected <- (sums - mean(sums)) / sqrt(mean((sums - mean(sums))^2))
+      actual <- vapply(selections, function(sites) {
+        y <- obs * 0
+        y[sites, 1L] <- 1
+        setup$statistic(y)[[j]]
+      }, numeric(1))
+      expect_equal(actual, expected)
+    }
+  }
+  per_scale <- gaussian_weights(half_weight_km = c(1, 2), max_distance_km = c(3.1, 1.1))
+  joins <- prepare_ppc_check(spatial_join_counts(xy, weights = per_scale), data)$details$joins
+  expect_equal(joins$max_distance_km, c(3.1, 1.1))
+  expect_equal(joins$pairs, c(5, 2))
+  expect_equal(joins$raw_count, c(2, 1))
+  expect_equal(joins$weighted_sum, c(0.5 + 2^-9, 2^(-1 / 4)))
+
+  boundary <- spatial_geodesic(1L, 2L, spatial_join_geometry(xy))
+  at_cutoff <- spatial_join_counts(xy, weights = gaussian_weights(1, boundary))
+  expect_equal(prepare_ppc_check(at_cutoff, data)$details$joins$raw_count, 1)
+
+  expect_error(spatial_join_counts(xy, 1, weights = config), "at most one of distance_breaks or weights")
+  expect_error(gaussian_weights(1:3, c(2, 3)), "one per explicitly supplied")
+  expect_error(gaussian_weights(1:2, c(2, 3, 4)), "one per explicitly supplied")
+  expect_error(gaussian_weights(max_distance_km = c(2, 3)), "one per explicitly supplied")
+  expect_error(gaussian_weights(1:2, c(2, NA)), "finite positive")
+  expect_error(gaussian_weights(c(2, 1)), "strictly increasing")
+  expect_error(gaussian_weights(max_distance_km = 0), "finite positive")
+})
+
+test_that("automatic distances pool within-group exact neighbor ranks", {
+  skip_if_not_installed("sf")
+  skip_if_not_installed("geosphere")
+  # Overlapping groups: using cross-group neighbors would reduce the pooled ranks.
+  n <- 128
+  longitude <- c(seq_len(n), seq(1.01, 2.01, length.out = 6)) * 0.01
+  region <- rep(c("large", "small"), c(n, 6))
+  xy <- sf::st_as_sf(data.frame(lon = longitude, lat = 0, region),
+                     coords = c("lon", "lat"), crs = 4326)
+  locations <- spatial_join_geometry(xy)
+  groups <- split(seq_along(region), region)
+  km_per_degree <- 6378137 * pi / 180 / 1000
+  expected <- vapply(c(1, 4, 16, 32), function(k) {
+    stats::median(unlist(lapply(groups[lengths(groups) > k], function(sites) {
+      vapply(sites, function(i) {
+        sort(abs(longitude[i] - longitude[setdiff(sites, i)]))[k]
+      }, numeric(1))
+    }))) * km_per_degree
+  }, numeric(1))
+  expect_equal(spatial_auto_distances(groups, locations), expected)
+  data <- list(obs = matrix(rep(c(1, 0), length(region) / 2), ncol = 1),
+               type = "single_C")
+  gaussian <- prepare_ppc_check(
+    spatial_join_counts(xy, by = "region", weights = gaussian_weights()), data
+  )
+  expect_equal(gaussian$details$half_weight_km, expected)
+  expect_equal(gaussian$details$joins$max_distance_km, 3 * gaussian$details$joins$half_weight_km)
+  fixed_cutoff <- prepare_ppc_check(
+    spatial_join_counts(xy, by = "region", weights = gaussian_weights(max_distance_km = 3)), data
+  )
+  expect_equal(fixed_cutoff$details$half_weight_km, expected)
+  expect_true(all(fixed_cutoff$details$joins$max_distance_km == 3))
+  annuli <- prepare_ppc_check(spatial_join_counts(xy, by = "region"), data)
+  expect_true(length(annuli$details$distance_breaks) >= 1L)
+  expect_true(all(annuli$details$distance_breaks %in% gaussian$details$half_weight_km))
+  expect_identical(tail(annuli$details$distance_breaks, 1L), tail(gaussian$details$half_weight_km, 1L))
+  expect_true(all(annuli$details$joins$supported[annuli$details$joins$group == "large"]))
+  expect_false(any(annuli$details$joins$supported[annuli$details$joins$group == "small"]))
+})
+
+test_that("a single group with five detected and five nondetected sites supports a band", {
+  sites <- list(large = 1:12, small_a = 13:14, small_b = 15:16)
+  strong <- data.frame(from = seq(1, 11, 2), to = seq(2, 12, 2), distance = 2)
+  small_a <- data.frame(from = 13, to = 14, distance = 1)
+  small_b <- data.frame(from = 15, to = 16, distance = 1)
+  obs <- matrix(rep(c(TRUE, FALSE), 8), ncol = 1)
+  weak <- data.frame(from = 1, to = 2, distance = 1)
+  edges <- list(list(rbind(weak, strong), small_a, small_b))
+  expect_equal(spatial_merge_bands(c(0, 1, 2), list(sites), edges, obs, 1L), c(0, 2))
+
+  # The larger group supports both bands despite being outnumbered.
+  edges[[1]][[1]] <- rbind(transform(strong, distance = 1), strong)
+  expect_equal(spatial_merge_bands(c(0, 1, 2), list(sites), edges, obs, 1L), c(0, 1, 2))
+
+  # Support uses unique endpoints, including hubs. With the same geometry,
+  # a second species can support the band when the first has no detections.
+  hub <- data.frame(from = 1, to = 2:12, distance = 1)
+  edges <- list(list(rbind(hub, strong), small_a, small_b))
+  expect_equal(spatial_merge_bands(c(0, 1, 2), list(sites), edges, cbind(FALSE, obs), c(1L, 1L)),
+               c(0, 1, 2))
+})
+
+test_that("spatial support is based on observed sites and plots omit unsupported comparisons", {
+  skip_if_not_installed("sf")
+  skip_if_not_installed("geosphere")
+  withr::local_pdf(file = tempfile(fileext = ".pdf"))
+  km_per_degree <- 6378137 * pi / 180 / 1000
+  xy <- sf::st_as_sf(data.frame(lon = c((0:9) / 10, 30 + (0:4) * 1.5) / km_per_degree, lat = 0),
+                     coords = c("lon", "lat"), crs = 4326)
+  obs <- cbind(c(rep(2, 10), rep(0, 5)), 0)
+  fit <- ppc_test_fit(make_nmix_data(obs, quiet = TRUE))
+  simulated <- obs
+  simulated[, 1L] <- 1
+  local_mocked_bindings(
+    spatial_auto_distances = function(...) c(1, 2.1),
+    validate_flocker_draw_ids = function(fit, draw_ids) draw_ids,
+    predict_nmix = function(...) array(simulated, c(dim(obs), 1L))
+  )
+  automatic <- pp_check_flocker(fit, spatial_join_counts(xy, statistic = "raw"), draw_ids = 1)
+  expect_equal(automatic$details$distance_breaks, 2.1)
+  expect_equal(automatic$details$joins$participating_detected_sites, 10)
+  expect_equal(automatic$details$joins$participating_nondetected_sites, 5)
+  expect_equal(unname(automatic$replicated), matrix(49))
+  expect_equal(sum(ggplot2::ggplot_build(plot(automatic, style = "distribution"))$data[[1]]$count), 1)
+
+  explicit <- pp_check_flocker(fit, spatial_join_counts(xy, c(1, 2.1)), draw_ids = 1)
+  expect_equal(explicit$details$distance_breaks, c(1, 2.1))
+  expect_false(any(explicit$details$joins$supported))
+  expect_length(ppc_visible_columns(explicit), 0)
+  expect_equal(plot(explicit)$labels$title, "No comparisons meet the support criterion")
+
+  gaussian <- pp_check_flocker(
+    fit, spatial_join_counts(xy, weights = gaussian_weights(c(.25, .7))), draw_ids = 1
+  )
+  expect_equal(gaussian$details$half_weight_km, c(.25, .7))
+  expect_identical(gaussian$details$joins$supported, c(FALSE, TRUE))
+  expect_identical(ppc_visible_columns(gaussian), "Half-weight 0.7 km")
+})

@@ -40,10 +40,12 @@ Imports:
     withr
 Suggests:
     BH (>= 1.75.0-0),
+    geosphere,
     knitr,
     RcppEigen (>= 0.3.3.9.3),
     rmarkdown,
     rstan (>= 2.26.0),
+    sf,
     spelling,
     testthat (>= 2.1.0),
     tibble
