@@ -555,64 +555,69 @@ print.flocker_ppc_distribution <- function(x, ...) {
 
 #' Configure a spatial join-count check
 #'
-#' Compare spatial autocorrelation in binary detection/nondetection data. Use the result as the `check`
-#' in [pp_check_flocker()].
+#' Compare spatial autocorrelation in binary detection data. Use the result
+#' as the `check` in [pp_check_flocker()].
 #' @param coordinates An `sf` object with POINT geometry or an `sfc_POINT`
 #'   object with a known coordinate reference system. Supply one point per
 #'   unit or site, in the same order as the rows of `obs`. Explicit row
 #'   names on an `sf` object or names on an `sfc_POINT` object must match the
 #'   unit or site names when those are available.
-#' @param distance_breaks Boundaries for the distance bands for unweighted join
-#'   counts. Join counts will be computed with neighbors defined as points within
-#'   a circle (first band) or progressively wider annuli of one another. Supply
-#'   the boundaries as one or more strictly increasing, positive, finite
-#'   upper boundaries in kilometers. The first band starts at zero, inclusive.
-#'   All band intervals are closed at the upper boundary and intervals after
-#'   the first are open at the lower boundary. NULL (the default) selects the
-#'   distances automatically.
+#' @param distance_breaks One or more strictly increasing, positive, finite
+#'   upper boundaries in kilometers for unweighted join counts. The first
+#'   band is a circle starting at zero, inclusive. Subsequent bands are
+#'   annuli and exclude their lower boundary. Every band includes its upper
+#'   boundary. NULL (the default) selects the boundaries automatically.
+#'   Supply either explicit breaks or `weights`.
 #' @param by Optional name of a unit covariate or a column in the `sf`
 #'   coordinates. Count pairs within each group defined by this variable.
-#'   If the name is present in both sources, the elements must match.
+#'   If the name is present in both sources, the group labels must agree at
+#'   surveyed sites.
 #' @param statistic Use `"standardized"` (default) for the standardized
 #'   positive join count or `"raw"` for the unstandardized count or weighted sum.
 #' @param weights Optional Gaussian weights from [gaussian_weights()]. NULL
 #'   (the default) uses unweighted distance bands.
-#' @details Join counts provide a measure of spatial autocorrelation and a rough
-#'   analog of Moran's I for binary data. This check asks whether the model 
-#'   captures the spatial signal in the data of which sites have at least one
-#'   detection. This check requires the `sf` and `geosphere` packages.
+#' @details Join counts measure spatial autocorrelation in binary data and
+#'   are analogous to Moran's I. This check asks whether the model captures
+#'   the spatial pattern of sites with at least one detection. A site counts
+#'   as detected if any sampled visit has a detection or a positive count.
+#'   Distances are measured along the ellipsoid of the supplied coordinate
+#'   reference system. This check requires the `sf` and `geosphere` packages.
 #'
 #'   The check evaluates each recorded species separately for augmented
 #'   models and each season separately for dynamic models. If `by` is
 #'   supplied, comparisons are further separated by group within each species
 #'   or season. A grouping covariate can also be supplied in `new_data`.
 #'
-#'   Automatic distances are the pooled medians of the distances to each
-#'   surveyed site's 1st, 4th, and 16th nearest neighbors within its own
-#'   comparison group, plus additional ranks that double from 32 up to 25 percent of
-#'   the largest group's size. Groups with fewer members than one plus the 
-#'   threshold that defines the distance band don't contribute to the calculation of 
-#'   the median distance.
-#'   If the median distance for, e.g. the 4st and 16th nearest neighbors is 
-#'   identical the bands are merged.
+#'   Automatic distances use the pooled median distance to the first, fourth,
+#'   and 16th nearest neighbors among surveyed sites in the same group.
+#'   Additional ranks double from 32 up to 25 percent of the largest group's
+#'   surveyed site count. For rank `k`, only groups with at least `k + 1`
+#'   surveyed sites contribute to the median. Each distinct positive median
+#'   defines one shared distance. A survey layout shared by the species in
+#'   an augmented model contributes once.
 #'
-#'   Automatic bands are merged with their next neighbor (or the previous
-#'   band for the last band) if no group meets the criterion of having at least
-#'   5 sites with detections and at least 5 sites without detections that each have at least one neighbor in the band. User-supplied breaks are never automaticaly merged or 
-#'   Both automatic and user-supplied scales for Gaussian weights are likewise never modified.
+#'   A group supports a band if at least five participating sites have
+#'   detections and at least five have no detections. A site participates
+#'   if it has a surveyed neighbor in the same group and within the band.
+#'   If no group supports an automatic band, it is merged with the next
+#'   band, or with the previous band if it is the last. Explicit band
+#'   boundaries and Gaussian scales are used as supplied or selected.
 #'
-#'   Standardization converts raw join-counts to the canonical standardized test statistic.
-#'   This is calculated separately for the
-#'   observed data and each predictive replicate. The standardized value is
-#'   missing when the randomization variance is zero.
+#'   The standardized statistic subtracts the randomization mean and divides
+#'   by the randomization standard deviation. The reference distribution
+#'   assigns the same number of detected sites uniformly among all surveyed
+#'   sites in the comparison. Standardization is performed separately for
+#'   the observed data and each predictive replicate. The standardized value
+#'   is missing when the randomization variance is zero.
 #'
 #'   The result's `details$joins` table labels each comparison and reports the
 #'   number of eligible pairs, surveyed units, units with detections
-#'   (`detected_units`), and observed positive joins within the band or cutoff
-#'   (`raw_count`). It also reports participating and effective sites and
-#'   whether the comparison meets the support thresholds above. Gaussian
-#'   comparisons report the half-weight distance, cutoff, and observed weighted
-#'   sum (`weighted_sum`).
+#'   (`detected_units`), and observed positive joins (`raw_count`). A join is
+#'   positive when both sites had a detection. The table also reports
+#'   participating and effective sites and whether the comparison meets the
+#'   support criterion. Gaussian comparisons report the half-weight distance,
+#'   the maximum distance at which pairs contribute, and the observed
+#'   weighted sum (`weighted_sum`).
 #'   Excess raw joins can reflect clustering or more widespread detections
 #'   overall. Spatial structure in either occupancy or detection can produce
 #'   clustered detections.
