@@ -244,9 +244,6 @@ ppc_observed_data <- function(object) {
 #' @md
 #' @export
 plot.flocker_pp_check <- function(x, prob = 0.9, ..., style = NULL) {
-  if (!requireNamespace("ggplot2", quietly = TRUE)) {
-    stop("Install ggplot2 to plot a flocker posterior predictive check.", call. = FALSE)
-  }
   plot_check <- attr(x, "ppc_plot", exact = TRUE)
   if (!is.null(plot_check)) return(plot_check(x, prob, style))
   if (!is.null(style) && match.arg(style, c("distribution", "interval")) != "interval") {

@@ -29,6 +29,7 @@ Imports:
     abind,
     assertthat,
     brms (>= 2.20.3),
+    ggplot2,
     grDevices,
     grid,
     loo (>= 2.0.0),
@@ -39,7 +40,6 @@ Imports:
     withr
 Suggests:
     BH (>= 1.75.0-0),
-    ggplot2,
     knitr,
     RcppEigen (>= 0.3.3.9.3),
     rmarkdown,

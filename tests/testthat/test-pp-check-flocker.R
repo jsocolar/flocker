@@ -111,14 +111,12 @@ test_that("the built-in history check compares observed and predictive counts", 
                c("4:1100" = 1, "4:1001" = 1, "4:1111" = 0, "3:000" = 1))
   expect_equal(result$replicated[, "4:1100"], c(draw_3 = 2, draw_1 = 1))
   expect_equal(rowSums(result$replicated), c(draw_3 = 3, draw_1 = 3))
-  if (requireNamespace("ggplot2", quietly = TRUE)) {
-    expect_s3_class(plot(result), "flocker_ppc_distribution")
-    intervals <- plot(result, style = "interval")
-    expect_s3_class(intervals, "ggplot")
-    bars <- ggplot2::ggplot_build(intervals)$data[[1L]]
-    expect_true(all(bars$ymax - bars$ymin <= 0.2))
-    expect_equal(length(unique(bars$PANEL)), 2)
-  }
+  expect_s3_class(plot(result), "flocker_ppc_distribution")
+  intervals <- plot(result, style = "interval")
+  expect_s3_class(intervals, "ggplot")
+  bars <- ggplot2::ggplot_build(intervals)$data[[1L]]
+  expect_true(all(bars$ymax - bars$ymin <= 0.2))
+  expect_equal(length(unique(bars$PANEL)), 2)
 
   # Omitting the check is equivalent to configuring it with default settings.
   full_obs <- obs[rep(1, 10), ]
