@@ -238,16 +238,18 @@ ppc_observed_data <- function(object) {
 #'   of detections. Panels have their own count scales. `"interval"` shows
 #'   observed counts, predictive medians, intervals, and shallow
 #'   distributions on a shared count scale. Bar heights in both views are
-#'   scaled within each history. Custom discrepancies use interval plots.
-#' @return A grid grob for the distribution view or a ggplot object for the
-#'   interval view.
+#'   scaled within each history. For custom discrepancies, `"interval"` is
+#'   the default. `"distribution"` shows a histogram of replicate values and
+#'   a line at the observed value, with one facet per statistic for vectors.
+#' @return A grid grob for the ordered-history distribution view or a ggplot
+#'   object for the other views.
 #' @md
 #' @export
 plot.flocker_pp_check <- function(x, prob = 0.9, ..., style = NULL) {
   plot_check <- attr(x, "ppc_plot", exact = TRUE)
   if (!is.null(plot_check)) return(plot_check(x, prob, style))
-  if (!is.null(style) && match.arg(style, c("distribution", "interval")) != "interval") {
-    stop("This check only supports the interval plot.", call. = FALSE)
+  if (!is.null(style) && match.arg(style, c("interval", "distribution")) == "distribution") {
+    return(plot_ppc_distributions(x))
   }
   plot_ppc_intervals(ppc_interval_data(x, prob), names(x$observed), prob)
 }
@@ -279,6 +281,25 @@ plot_ppc_intervals <- function(data, labels, prob, x_label = "Discrepancy",
                   caption = paste0("Black points: observed. Blue: predictive median and ",
                                    format(100 * prob), "% interval.", caption)) +
     ggplot2::theme_minimal()
+}
+
+plot_ppc_distributions <- function(x) {
+  labels <- names(x$observed)
+  replicated <- data.frame(value = as.vector(x$replicated),
+    statistic = factor(rep(labels, each = nrow(x$replicated)), levels = labels))
+  observed <- data.frame(value = unname(x$observed),
+                         statistic = factor(labels, levels = labels))
+  out <- ggplot2::ggplot(replicated, ggplot2::aes(x = .data$value)) +
+    ggplot2::geom_histogram(bins = 30, fill = "#79A9C0", na.rm = TRUE) +
+    ggplot2::geom_vline(data = observed, ggplot2::aes(xintercept = .data$value),
+                        na.rm = TRUE) +
+    ggplot2::labs(x = "Discrepancy", y = "Number of replicates",
+                  caption = "Black lines mark the observed values.") +
+    ggplot2::theme_minimal()
+  if (length(labels) > 1L) {
+    out <- out + ggplot2::facet_wrap(ggplot2::vars(.data$statistic), scales = "free_x")
+  }
+  out
 }
 
 utils::globalVariables(".data")

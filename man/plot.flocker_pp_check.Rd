@@ -19,11 +19,13 @@ default) shows a panel for each history, with rows grouped by the number
 of detections. Panels have their own count scales. \code{"interval"} shows
 observed counts, predictive medians, intervals, and shallow
 distributions on a shared count scale. Bar heights in both views are
-scaled within each history. Custom discrepancies use interval plots.}
+scaled within each history. For custom discrepancies, \code{"interval"} is
+the default. \code{"distribution"} shows a histogram of replicate values and
+a line at the observed value, with one facet per statistic for vectors.}
 }
 \value{
-A grid grob for the distribution view or a ggplot object for the
-interval view.
+A grid grob for the ordered-history distribution view or a ggplot
+object for the other views.
 }
 \description{
 Plot a flocker posterior predictive check

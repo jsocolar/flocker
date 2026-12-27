@@ -43,6 +43,25 @@ test_that("custom discrepancies receive only the covariate arguments they declar
                "same length and names")
 })
 
+test_that("custom distributions compare replicate histograms and observed values", {
+  scalar <- structure(list(observed = c(total = 3),
+                           replicated = matrix(c(1, 3, 6, NA), ncol = 1)),
+                      class = "flocker_pp_check")
+  default <- ggplot2::ggplot_build(plot(scalar))
+  expect_length(default$data, 3)
+  histogram <- ggplot2::ggplot_build(plot(scalar, style = "distribution"))
+  expect_equal(nrow(histogram$layout$layout), 1)
+  expect_equal(sum(histogram$data[[1L]]$count), 3)
+  expect_equal(histogram$data[[2L]]$xintercept, 3)
+
+  vector <- scalar
+  vector$observed <- c(total = 3, maximum = 25)
+  vector$replicated <- cbind(scalar$replicated, c(24, 25, 30, 35))
+  histogram <- ggplot2::ggplot_build(plot(vector, style = "distribution"))
+  expect_identical(as.character(histogram$layout$layout$statistic), c("total", "maximum"))
+  expect_equal(histogram$data[[2L]]$xintercept, c(3, 25))
+})
+
 test_that("configured checks prepare once and share the discrepancy pipeline", {
   obs <- rbind(c(1, 0), c(1, NA))
   fit <- ppc_test_fit(make_nmix_data(obs, quiet = TRUE))
