@@ -112,7 +112,8 @@ pp_check_flocker <- function(fit, check = detection_history(), ndraws = NULL,
   replicated_obs <- predict(fit, draw_ids = draw_ids,
                             history_condition = history_condition, new_data = new_data)
   if (!identical(dim(replicated_obs), c(dim(data$obs), length(draw_ids)))) {
-    stop("Replicated observations do not match the observed layout.", call. = FALSE)
+    stop("Replicated observations do not match the observed layout. ",
+         "This should not happen; please report a bug.", call. = FALSE)
   }
   # Arrays store each simulated survey contiguously in draw order.
   size <- length(data$obs)
@@ -120,7 +121,8 @@ pp_check_flocker <- function(fit, check = detection_history(), ndraws = NULL,
   replicated <- lapply(seq_along(draw_ids), function(i) {
     values <- replicated_obs[(i - 1) * size + seq_len(size)]
     if (!identical(is.na(values), mask)) {
-      stop("Replicated observations do not match the observed visit mask.", call. = FALSE)
+      stop("Replicated observations do not match the observed visit mask. ",
+           "This should not happen; please report a bug.", call. = FALSE)
     }
     evaluate(array(values, dim(data$obs), dimnames(data$obs)))
   })
