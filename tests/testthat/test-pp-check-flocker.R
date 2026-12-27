@@ -306,6 +306,8 @@ test_that("a two-level discrepancy can receive group covariates in group order",
   group_total <- function(obs, unit_covs, event_covs, level2_covs) sum(level2_covs$area)
   expect_equal(pp_check_flocker(fit, group_total, draw_ids = 1, new_data = new_data)$observed,
                c(statistic = 300))
+  grouped <- pp_check_flocker(fit, group_total, draw_ids = 1, new_data = new_data, by = "region")
+  expect_equal(grouped$observed, c("north: statistic" = 100, "south: statistic" = 200))
   expect_error(pp_check_flocker(fit, group_total, draw_ids = 1,
                                 discrepancy_args = list(level2_covs = groups)),
                "other than obs, unit_covs, event_covs, and level2_covs")
@@ -624,4 +626,141 @@ test_that("spatial support is based on observed sites and plots omit unsupported
   expect_equal(gaussian$details$half_weight_km, c(.25, .7))
   expect_identical(gaussian$details$joins$supported, c(FALSE, TRUE))
   expect_identical(ppc_visible_columns(gaussian), "Half-weight 0.7 km")
+})
+
+test_that("grouped custom PPCs subset responses and covariates and simulate once", {
+  withr::local_pdf(file = tempfile(fileext = ".pdf"))
+  obs <- matrix(c(1, 2, 3, 4, 0, 0, 0, 0), ncol = 2)
+  units <- data.frame(region = c("east", "west", "east", "west"), area = 1:4)
+  effort <- obs + 1
+  fit <- ppc_test_fit(make_nmix_data(obs, unit_covs = units, event_covs = list(effort = effort),
+                                    quiet = TRUE))
+  predictions <- 0L
+  local_mocked_bindings(
+    validate_flocker_draw_ids = function(fit, draw_ids) draw_ids,
+    predict_nmix = function(...) {
+      predictions <<- predictions + 1L
+      array(c(obs, obs * 2, obs * 0), c(dim(obs), 3L))
+    }
+  )
+  discrepancy <- function(obs, unit_covs, event_covs, scale) {
+    expect_equal(nrow(unit_covs), nrow(obs))
+    expect_equal(dim(event_covs$effort), dim(obs))
+    c(count = scale * sum(obs), effort = sum(event_covs$effort), area = sum(unit_covs$area))
+  }
+  check <- pp_check_flocker(fit, discrepancy, draw_ids = 1:3,
+                            discrepancy_args = list(scale = 2), by = "region")
+  expect_identical(predictions, 1L)
+  expect_equal(unname(check$observed), c(8, 8, 4, 12, 10, 6))
+  expect_identical(check$groups$group, rep(c("east", "west"), each = 3))
+  expect_identical(check$groups$column, names(check$observed))
+  expect_equal(ppc_pvalues(check, "count")$p_value, c(.5, .5))
+  expect_equal(ppc_pvalues(check, "count", ties = "include")$p_value, rep(2 / 3, 2))
+  expect_equal(ppc_pvalues(check, "count", tail = "lower", ties = "exclude")$p_value,
+               rep(1 / 3, 2))
+  expect_s3_class(plot(check), "grob")
+  values <- ggplot2::ggplot_build(plot(check, style = "p_values", statistic = "count"))
+  expect_equal(sum(values$data[[1]]$count), 2)
+})
+
+test_that("dynamic grouping keeps seasons together and rejects switching sites", {
+  obs <- array(1, c(3, 2, 2))
+  obs[3, , 2] <- NA
+  covs <- list(data.frame(region = c("east", "west", "east")),
+               data.frame(region = c("east", "west", NA)))
+  data <- list(obs = obs, type = "multi", unit_covs = covs)
+  check <- prepare_ppc_groups(function(obs) sum(obs, na.rm = TRUE), data, "region")
+  expect_identical(dim(check$checks$east$data$obs), c(2L, 2L, 2L))
+  expect_identical(dim(check$checks$west$data$obs), c(1L, 2L, 2L))
+  data$unit_covs[[2]]$region[1] <- "west"
+  expect_error(prepare_ppc_groups(detection_history(), data, "region"),
+               "cannot change by groups")
+  expect_identical(names(ppc_group_sites(data, c("east", "west", "east"))),
+                   c("east", "west"))
+})
+
+test_that("grouped histories keep cohorts separate and skip insufficient groups", {
+  withr::local_pdf(file = tempfile(fileext = ".pdf"))
+  obs <- rbind(c(1, 1, 0), c(1, 0, 1), c(1, 1, NA), c(0, 0, NA), c(0, 0, 1))
+  fit <- ppc_test_fit(make_flocker_data(obs, quiet = TRUE))
+  local_mocked_bindings(
+    validate_flocker_draw_ids = function(fit, draw_ids) draw_ids,
+    predict_flocker = function(...) array(obs, c(dim(obs), 1L))
+  )
+  result <- pp_check_flocker(fit, detection_history(min_cohort = 2), draw_ids = 1,
+                             by = c("three", "three", "two", "two", "small"))
+  expect_identical(unique(result$groups$group), c("three", "two"))
+  expect_identical(names(result$details$skipped_groups), "small")
+  expect_equal(result$observed[["three: 3:110"]], 1)
+  expect_equal(result$observed[["two: 2:11"]], 1)
+  expect_s3_class(plot(result), "grob")
+  expect_s3_class(plot(result, style = "interval"), "grob")
+})
+
+test_that("grouping by recorded species keeps augmented discrepancy inputs aligned", {
+  obs <- array(c(1, 0, 0, 1, 0, 0, 1, 0, 1, 1, 0, 0), c(2, 3, 2),
+               dimnames = list(NULL, NULL, c("owl", "hawk")))
+  data <- ppc_observed_data(make_flocker_data(obs, type = "augmented", n_aug = 2, quiet = TRUE,
+                                            event_covs = list(effort = matrix(1:6, 2, 3))))
+  grouped <- prepare_ppc_groups(detection_history(min_cohort = 1), data, "species")
+  expect_identical(grouped$groups, c("owl", "hawk"))
+  expect_identical(dimnames(grouped$checks$owl$data$obs)[[3L]], "owl")
+  expect_identical(dim(grouped$checks$owl$data$event_covs$effort), c(2L, 3L))
+  expect_equal(grouped$checks$owl$setup$details$cohorts$units, 2)
+})
+
+test_that("grouped spatial plots and p-values omit comparisons below observed support", {
+  skip_if_not_installed("sf")
+  skip_if_not_installed("geosphere")
+  withr::local_pdf(file = tempfile(fileext = ".pdf"))
+  obs <- cbind(c(rep(1, 5), rep(0, 5), rep(1, 10)), 0)
+  fit <- ppc_test_fit(make_flocker_data(obs, quiet = TRUE))
+  locations <- sf::st_as_sf(data.frame(lon = c(1:10, 41:50) * .0005, lat = 0,
+                                      region = rep(c("east", "west"), each = 10)),
+                             coords = c("lon", "lat"), crs = 4326)
+  local_mocked_bindings(
+    validate_flocker_draw_ids = function(fit, draw_ids) draw_ids,
+    predict_flocker = function(...) array(obs, c(dim(obs), 1L))
+  )
+  result <- pp_check_flocker(fit, spatial_join_counts(locations, 1, statistic = "raw"),
+                             draw_ids = 1, by = "region")
+  expect_equal(unname(result$observed), c(10, 45))
+  expect_identical(result$groups$statistic, rep("0 to 1", 2))
+  expect_identical(result$groups$group, c("east", "west"))
+  expect_identical(result$details$joins$supported, c(TRUE, FALSE))
+  expect_identical(ppc_pvalues(result)$group, "east")
+  panels <- plot(result, style = "distribution")
+  expect_s3_class(panels, "grob")
+  expect_length(panels$children, 1)
+
+  empty <- pp_check_flocker(fit, spatial_join_counts(locations, 0.001),
+                            draw_ids = 1, by = "region")
+  expect_equal(nrow(ppc_pvalues(empty)), 0)
+  expect_equal(plot(empty, style = "p_values")$labels$title,
+               "No comparisons meet the support criterion")
+})
+
+test_that("long histories missing in a group contribute zeros for shared visit lengths", {
+  obs <- rbind(c(1, 1, 0, 0, 0), c(0, 0, 0, 1, 1), c(1, 1, 0, 0, NA))
+  fit <- ppc_test_fit(make_flocker_data(obs, quiet = TRUE))
+  local_mocked_bindings(
+    validate_flocker_draw_ids = function(fit, draw_ids) draw_ids,
+    predict_flocker = function(...) array(obs, c(dim(obs), 1L))
+  )
+  result <- pp_check_flocker(fit, detection_history(5, min_cohort = 1), draw_ids = 1,
+                             by = c("east", "west", "north"))
+  east_history <- ppc_pvalues(result, statistic = "5:11000")
+  expect_identical(east_history$group, c("east", "west"))
+  expect_equal(east_history$observed, c(1, 0))
+  expect_equal(east_history$p_value, c(.5, .5))
+})
+
+test_that("Bayesian p-values handle missing replicates and observations", {
+  x <- structure(list(observed = c(total = 3, average = NA, maximum = 10),
+                      replicated = matrix(c(NA, 3, 4, NA, NA, NA), nrow = 2,
+                                          dimnames = list(NULL, c("total", "average", "maximum")))),
+                 class = "flocker_pp_check")
+  p <- ppc_pvalues(x, tail = "two.sided")
+  expect_equal(p$n_draws, c(1, 1, 0))
+  expect_equal(p$p_value, c(1, NA, NA))
 })

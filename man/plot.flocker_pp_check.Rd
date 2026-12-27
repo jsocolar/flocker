@@ -4,7 +4,15 @@
 \alias{plot.flocker_pp_check}
 \title{Plot a flocker posterior predictive check}
 \usage{
-\method{plot}{flocker_pp_check}(x, prob = 0.9, ..., style = NULL)
+\method{plot}{flocker_pp_check}(
+  x,
+  prob = 0.9,
+  ...,
+  style = NULL,
+  statistic = NULL,
+  tail = c("upper", "lower", "two.sided"),
+  ties = c("mid", "include", "exclude")
+)
 }
 \arguments{
 \item{x}{A result from \code{\link[=pp_check_flocker]{pp_check_flocker()}}.}
@@ -21,11 +29,15 @@ observed counts, predictive medians, intervals, and shallow
 distributions on a shared count scale. Bar heights in both views are
 scaled within each history. For custom discrepancies, \code{"interval"} is
 the default. \code{"distribution"} shows a histogram of replicate values and
-a line at the observed value, with one facet per statistic for vectors.}
+a line at the observed value, with one facet per statistic for vectors.
+For grouped checks these views show each group separately. Use
+\code{"p_values"} to show the distribution of Bayesian p-values by statistic.}
+
+\item{statistic, tail, ties}{Passed to \code{\link[=ppc_pvalues]{ppc_pvalues()}} for \code{style = "p_values"}.}
 }
 \value{
-A grid grob for the ordered-history distribution view or a ggplot
-object for the other views.
+A grid grob for grouped checks and the ordered-history distribution
+view, or a ggplot object for the other views.
 }
 \description{
 Plot a flocker posterior predictive check

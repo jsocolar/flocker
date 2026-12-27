@@ -1,5 +1,9 @@
 # flocker 2.0 (development)
 
+* Posterior predictive checks can group by a unit covariate, an aligned vector
+  of labels, or species in augmented fits. Plot the checks by group or use
+  `ppc_pvalues()` to compare Bayesian p-values across groups.
+
 * Added `spatial_join_counts()` to compare observed and replicated positive
   joins across distance bands in kilometers using `sf` point coordinates. The
   default selects distance bands from within-group nearest-neighbor distances
