@@ -312,8 +312,11 @@ test_that("a two-level discrepancy can receive group covariates in group order",
 })
 
 test_that("spatial join counts compare positive pairs within distance bands", {
+  skip_if_not_installed("sf")
+  skip_if_not_installed("geosphere")
   obs <- rbind(c(2, 0), c(0, 3), c(1, 0), c(0, NA))
-  xy <- cbind(c(0, 1, 3, 4), 0)
+  xy <- sf::st_as_sf(data.frame(lon = c(0, .008, .024, .032), lat = 0),
+                     coords = c("lon", "lat"), crs = 4326)
   fit <- ppc_test_fit(make_nmix_data(obs, quiet = TRUE))
   simulated <- rbind(c(4, 0), c(0, 0), c(1, 0), c(1, NA))
   local_mocked_bindings(
@@ -333,8 +336,11 @@ test_that("spatial join counts compare positive pairs within distance bands", {
 })
 
 test_that("spatial joins group units without counting cross-group neighbors", {
+  skip_if_not_installed("sf")
+  skip_if_not_installed("geosphere")
   obs <- rbind(c(1, 0), c(1, 1), c(0, 0), c(0, 1))
-  xy <- cbind(c(0, 1, 0, 1), 0)
+  xy <- sf::st_as_sf(data.frame(lon = c(0, .008, 0, .008), lat = 0),
+                     coords = c("lon", "lat"), crs = 4326)
   unit_covs <- data.frame(species = c("owl", "owl", "hawk", "hawk"))
   data <- list(obs = obs, unit_covs = unit_covs, type = "single_C")
   check <- spatial_join_counts(xy, 1, by = "species")
@@ -348,9 +354,11 @@ test_that("spatial joins group units without counting cross-group neighbors", {
 })
 
 test_that("spatial joins use recorded species and count dynamic seasons separately", {
+  skip_if_not_installed("sf")
+  skip_if_not_installed("geosphere")
   obs <- array(c(1, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0), c(2, 2, 3),
                dimnames = list(c("one", "two"), NULL, c("owl", "hawk", "pseudospecies1")))
-  xy <- cbind(c(0, 1), 0)
+  xy <- sf::st_sfc(sf::st_point(c(0, 0)), sf::st_point(c(.008, 0)), crs = 4326)
   check <- spatial_join_counts(xy, 1)
   setup <- prepare_ppc_check(check, list(obs = obs, type = "augmented"))
   expect_equal(setup$statistic(obs), c("owl: 0 to 1" = 1, "hawk: 0 to 1" = 0))
@@ -363,4 +371,40 @@ test_that("spatial joins use recorded species and count dynamic seasons separate
   setup <- prepare_ppc_check(check, list(obs = obs, type = "multi"))
   expect_equal(setup$statistic(obs), c("owl: 0 to 1" = 1, "pseudospecies1: 0 to 1" = 0))
   expect_identical(setup$details$joins$season, c("owl", "pseudospecies1"))
+})
+
+test_that("spatial join counts use the ellipsoid of a known CRS", {
+  skip_if_not_installed("sf")
+  skip_if_not_installed("geosphere")
+  obs <- matrix(1, 2, 2, dimnames = list(c("one", "two"), NULL))
+  data <- list(obs = obs, type = "single_C")
+  band <- function(points, breaks) {
+    setup <- prepare_ppc_check(spatial_join_counts(points, breaks), data)
+    setup$details$joins$upper
+  }
+
+  equator <- sf::st_sfc(sf::st_point(c(0, 0)), sf::st_point(c(1, 0)), crs = 4326)
+  # One degree of longitude at the equator spans about 111.3195 km on WGS84.
+  expect_equal(band(equator, c(111.31, 111.32)), 111.32)
+  custom <- sf::st_set_crs(sf::st_set_crs(equator, NA),
+                         "+proj=longlat +a=6000000 +b=5900000")
+  expect_equal(band(custom, c(104.71, 104.72)), 104.72)
+
+  north <- sf::st_sfc(sf::st_point(c(0, 80)), sf::st_point(c(1, 80)), crs = 4326)
+  expect_equal(band(north, c(19.38, 19.40)), 19.40)
+  expect_equal(band(sf::st_transform(north, 3857), c(19.38, 19.40)), 19.40)
+
+  dateline <- sf::st_sfc(sf::st_point(c(179.9, 0)), sf::st_point(c(-179.9, 0)), crs = 4326)
+  expect_equal(band(dateline, c(22.25, 22.27)), 22.27)
+  colocated <- equator[c(1L, 1L)]
+  expect_equal(band(colocated, 1), 1)
+
+  expect_error(spatial_join_counts(matrix(0, 2, 2), 1), "sf object")
+  expect_error(spatial_join_counts(sf::st_set_crs(equator, NA), 1), "known coordinate reference system")
+  expect_error(spatial_join_counts(sf::st_sf(geometry = sf::st_cast(dateline, "MULTIPOINT")), 1),
+               "nonempty POINT geometries")
+
+  named <- sf::st_sf(geometry = equator, row.names = c("one", "two"))
+  expect_equal(band(named, 112), 112)
+  expect_error(band(named[2:1, ], 112), "must match")
 })

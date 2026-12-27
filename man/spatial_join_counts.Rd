@@ -7,12 +7,14 @@
 spatial_join_counts(coordinates, distance_breaks, by = NULL)
 }
 \arguments{
-\item{coordinates}{Two numeric columns of projected planar coordinates, in
-the same row order as the units or sites in the comparison data.
-If both have row names, those names must match.}
+\item{coordinates}{An \code{sf} object with POINT geometry or an \code{sfc_POINT}
+object with a known coordinate reference system. Supply one point per
+unit or site, in the same order as in the comparison data. Explicit row
+names on an \code{sf} object or names on an \code{sfc_POINT} object must match the
+unit or site names when those are available.}
 
 \item{distance_breaks}{One or more strictly increasing, positive, finite
-upper boundaries in the coordinate units. The first band starts at zero.
+upper boundaries in kilometers. The first band starts at zero.
 Each band includes its upper boundary and only the first includes its
 lower boundary.}
 
@@ -31,7 +33,9 @@ The check fixes neighbor pairs using the coordinates and survey
 schedule, then counts positive pairs in the observed and replicated
 datasets. A unit is positive if any sampled visit has a detection or a
 positive count. Totally unsurveyed units and bands with no pairs do not
-contribute.
+contribute. Distances are measured along the ellipsoid of the supplied
+coordinate reference system, using only the horizontal coordinates.
+This check requires the \code{sf} and \code{geosphere} packages.
 
 Augmented models are evaluated separately for each recorded species.
 Dynamic models are evaluated separately for each season. To request
@@ -47,8 +51,9 @@ spatial structure in occupancy or in detection.
 }
 \examples{
 \dontrun{
-result <- pp_check_flocker(fit, spatial_join_counts(xy, c(500, 1000, 2000),
-                                                   by = "species"))
+locations <- sf::st_as_sf(sites, coords = c("longitude", "latitude"), crs = 4326)
+check <- spatial_join_counts(locations, c(0.5, 1, 2), by = "species")
+result <- pp_check_flocker(fit, check)
 plot(result, style = "distribution")
 }
 }

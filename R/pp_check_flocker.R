@@ -557,11 +557,13 @@ print.flocker_ppc_distribution <- function(x, ...) {
 #'
 #' Count pairs of surveyed units in which both units had at least one
 #' detection. Use the result as the `check` in [pp_check_flocker()].
-#' @param coordinates Two numeric columns of projected planar coordinates, in
-#'   the same row order as the units or sites in the comparison data.
-#'   If both have row names, those names must match.
+#' @param coordinates An `sf` object with POINT geometry or an `sfc_POINT`
+#'   object with a known coordinate reference system. Supply one point per
+#'   unit or site, in the same order as in the comparison data. Explicit row
+#'   names on an `sf` object or names on an `sfc_POINT` object must match the
+#'   unit or site names when those are available.
 #' @param distance_breaks One or more strictly increasing, positive, finite
-#'   upper boundaries in the coordinate units. The first band starts at zero.
+#'   upper boundaries in kilometers. The first band starts at zero.
 #'   Each band includes its upper boundary and only the first includes its
 #'   lower boundary.
 #' @param by Optional name of a unit covariate. Count pairs within each level
@@ -570,7 +572,9 @@ print.flocker_ppc_distribution <- function(x, ...) {
 #'   schedule, then counts positive pairs in the observed and replicated
 #'   datasets. A unit is positive if any sampled visit has a detection or a
 #'   positive count. Totally unsurveyed units and bands with no pairs do not
-#'   contribute.
+#'   contribute. Distances are measured along the ellipsoid of the supplied
+#'   coordinate reference system, using only the horizontal coordinates.
+#'   This check requires the `sf` and `geosphere` packages.
 #'
 #'   Augmented models are evaluated separately for each recorded species.
 #'   Dynamic models are evaluated separately for each season. To request
@@ -588,16 +592,12 @@ print.flocker_ppc_distribution <- function(x, ...) {
 #' @export
 #' @examples
 #' \dontrun{
-#' result <- pp_check_flocker(fit, spatial_join_counts(xy, c(500, 1000, 2000),
-#'                                                    by = "species"))
+#' locations <- sf::st_as_sf(sites, coords = c("longitude", "latitude"), crs = 4326)
+#' check <- spatial_join_counts(locations, c(0.5, 1, 2), by = "species")
+#' result <- pp_check_flocker(fit, check)
 #' plot(result, style = "distribution")
 #' }
 spatial_join_counts <- function(coordinates, distance_breaks, by = NULL) {
-  coordinates <- as.matrix(coordinates)
-  if (!is.numeric(coordinates) || length(dim(coordinates)) != 2L ||
-      ncol(coordinates) != 2L || any(!is.finite(coordinates))) {
-    stop("coordinates must have two finite numeric columns.", call. = FALSE)
-  }
   if (!is.numeric(distance_breaks) || !is.null(dim(distance_breaks)) ||
       !length(distance_breaks) || any(!is.finite(distance_breaks)) ||
       distance_breaks[1L] <= 0 || any(diff(distance_breaks) <= 0)) {
@@ -607,18 +607,73 @@ spatial_join_counts <- function(coordinates, distance_breaks, by = NULL) {
   if (!is.null(by) && (!is.character(by) || length(by) != 1L || is.na(by) || !nzchar(by))) {
     stop("by must name one unit covariate.", call. = FALSE)
   }
+  locations <- spatial_join_geometry(coordinates)
   breaks <- c(0, distance_breaks)
   structure(function(data) {
-    setup_spatial_join_counts(data, coordinates, breaks, by)
+    setup_spatial_join_counts(data, locations, breaks, by)
   }, class = "flocker_ppc_config")
 }
 
-setup_spatial_join_counts <- function(data, coordinates, breaks, by) {
+spatial_join_geometry <- function(coordinates) {
+  if (!inherits(coordinates, c("sf", "sfc_POINT"))) {
+    stop("coordinates must be an sf object with POINT geometry or an sfc_POINT object.",
+         call. = FALSE)
+  }
+  for (pkg in c("sf", "geosphere")) {
+    if (!requireNamespace(pkg, quietly = TRUE)) {
+      stop("spatial_join_counts() requires the '", pkg, "' package.", call. = FALSE)
+    }
+  }
+  geometry <- sf::st_geometry(coordinates)
+  if (!inherits(geometry, "sfc_POINT") || !length(geometry) || any(sf::st_is_empty(geometry))) {
+    stop("coordinates must contain nonempty POINT geometries.", call. = FALSE)
+  }
+  crs <- sf::st_crs(geometry)
+  if (is.na(crs)) {
+    stop("coordinates must have a known coordinate reference system.", call. = FALSE)
+  }
+  geographic <- sf::st_crs(crs$gcs_crs)
+  a <- as.numeric(geographic$SemiMajor)
+  b <- as.numeric(geographic$SemiMinor)
+  if (length(a) != 1L || length(b) != 1L || !all(is.finite(c(a, b))) || min(a, b) <= 0) {
+    stop("The coordinate reference system must define an ellipsoid.", call. = FALSE)
+  }
+  xy <- sf::st_coordinates(geometry)[, 1:2, drop = FALSE]
+  if (any(!is.finite(xy))) {
+    stop("coordinates must contain finite horizontal coordinates.", call. = FALSE)
+  }
+
+  # Use the input ellipsoid and normalize to longitude/latitude in degrees.
+  degrees <- sprintf("+proj=longlat +a=%.17g +b=%.17g +type=crs", a, b)
+  lonlat <- sf::sf_project(crs$wkt, degrees, xy, keep = TRUE, authority_compliant = FALSE)
+  if (any(!is.finite(lonlat)) || any(abs(lonlat[, 2L]) > 90)) {
+    stop("Could not transform all coordinates to longitude and latitude.", call. = FALSE)
+  }
+  wrap <- abs(lonlat[, 1L]) > 180
+  lonlat[wrap, 1L] <- (lonlat[wrap, 1L] + 180) %% 360 - 180
+
+  # Cartesian coordinates on the ellipsoid give a lower bound on distance.
+  radians <- lonlat * pi / 180
+  lat <- radians[, 2L]
+  lon <- radians[, 1L]
+  eccentricity_sq <- 1 - (b / a)^2
+  radius <- a / (1000 * sqrt(1 - eccentricity_sq * sin(lat)^2))
+  xyz <- cbind(radius * cos(lat) * cos(lon), radius * cos(lat) * sin(lon),
+               radius * (1 - eccentricity_sq) * sin(lat))
+  site_names <- if (inherits(coordinates, "sf")) {
+    if (.row_names_info(coordinates, 1L) > 0L) rownames(coordinates)
+  } else {
+    names(coordinates)
+  }
+  list(lonlat = lonlat, xyz = xyz, a = a, f = 1 - b / a, names = site_names)
+}
+
+setup_spatial_join_counts <- function(data, locations, breaks, by) {
   obs <- data$obs
-  if (nrow(coordinates) != nrow(obs)) {
+  if (nrow(locations$lonlat) != nrow(obs)) {
     stop("coordinates must have one row per unit or site.", call. = FALSE)
   }
-  coordinate_names <- rownames(coordinates)
+  coordinate_names <- locations$names
   site_names <- dimnames(obs)[[1L]]
   if (!is.null(coordinate_names) && !is.null(site_names) &&
       !identical(coordinate_names, site_names)) {
@@ -644,7 +699,7 @@ setup_spatial_join_counts <- function(data, coordinates, breaks, by) {
     if (!augmented || s == slices[1L]) {
       unit_covs <- if (data$type == "multi") data$unit_covs[[s]] else data$unit_covs
       sites <- spatial_join_groups(surveyed, unit_covs, by)
-      edges <- lapply(sites, spatial_neighbor_pairs, coordinates = coordinates, breaks = breaks)
+      edges <- lapply(sites, spatial_neighbor_pairs, locations = locations, breaks = breaks)
     }
     for (g in seq_along(sites)) {
       for (pairs in split(edges[[g]], edges[[g]]$band, drop = TRUE)) {
@@ -698,19 +753,31 @@ spatial_join_groups <- function(surveyed, unit_covs, by) {
   split(sites, groups, drop = TRUE)
 }
 
-spatial_neighbor_pairs <- function(sites, coordinates, breaks) {
-  # Sort by x to inspect only pairs within the largest distance in that axis.
-  sites <- sites[order(coordinates[sites, 1L])]
-  x <- coordinates[sites, 1L]
-  y <- coordinates[sites, 2L]
-  end <- findInterval(x + breaks[length(breaks)], x)
+spatial_neighbor_pairs <- function(sites, locations, breaks) {
+  empty <- data.frame(from = integer(), to = integer(), band = integer())
+  if (length(sites) < 2L) return(empty)
+  xyz <- locations$xyz[sites, , drop = FALSE]
+  axis <- which.max(apply(xyz, 2L, function(x) diff(range(x))))
+  sorted <- order(xyz[, axis])
+  sites <- sites[sorted]
+  xyz <- xyz[sorted, , drop = FALSE]
+  x <- xyz[, axis]
+
+  # Allow for rounding in the chord screen. Assign bands using the geodesic alone.
+  radius <- breaks[length(breaks)] + 1e-9
+  end <- findInterval(x + radius, x)
   pairs <- lapply(which(end > seq_along(x)), function(i) {
     j <- seq.int(i + 1L, end[i])
-    distance <- sqrt((x[j] - x[i])^2 + (y[j] - y[i])^2)
+    offset <- sweep(xyz[j, , drop = FALSE], 2L, xyz[i, ])
+    neighbors <- sites[j[rowSums(offset^2) <= radius^2]]
+    if (!length(neighbors)) return(NULL)
+    distance <- geosphere::distGeo(
+      locations$lonlat[sites[i], ], locations$lonlat[neighbors, , drop = FALSE],
+      a = locations$a, f = locations$f
+    ) / 1000
     band <- cut(distance, breaks, labels = FALSE, include.lowest = TRUE)
     keep <- !is.na(band)
-    data.frame(from = rep.int(sites[i], sum(keep)), to = sites[j[keep]], band = band[keep])
+    data.frame(from = rep.int(sites[i], sum(keep)), to = neighbors[keep], band = band[keep])
   })
-  if (!length(pairs)) return(data.frame(from = integer(), to = integer(), band = integer()))
-  do.call(rbind, pairs)
+  do.call(rbind, c(list(empty), pairs))
 }
